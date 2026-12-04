@@ -40,7 +40,7 @@ set_target_properties(tst_security PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${CMAKE_BINARY_DIR}/tests
 )
 
-add_test(NAME security COMMAND tst_security)
+add_test(NAME security COMMAND tst_security -o "${CMAKE_CURRENT_BINARY_DIR}/security-results.txt,txt")
 set_tests_properties(security PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(tst_remote unit/tst_remote.cpp)

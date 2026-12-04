@@ -184,6 +184,9 @@ jobs:
             }
           }
           ctest --test-dir build-x64 --output-on-failure -C Release
+          $testExit = $LASTEXITCODE
+          if (Test-Path "build-x64/tests/security-results.txt") { Get-Content "build-x64/tests/security-results.txt" }
+          exit $testExit
 
       - name: Stage x64 Release Payload & Portable ZIP
         shell: pwsh
@@ -413,6 +416,9 @@ jobs:
             }
           }
           ctest --test-dir build-x86 --output-on-failure --verbose --output-junit "$env:GITHUB_WORKSPACE/build-x86/test-results.xml" -C Release
+          $testExit = $LASTEXITCODE
+          if (Test-Path "build-x86/tests/security-results.txt") { Get-Content "build-x86/tests/security-results.txt" }
+          exit $testExit
 
       - name: Upload x86 test diagnostics
         if: always()
@@ -420,6 +426,7 @@ jobs:
         with:
           name: tests-win32
           path: |
+            build-x86/tests/security-results.txt
             build-x86/Testing/Temporary/LastTest.log
             build-x86/test-results.xml
           if-no-files-found: ignore

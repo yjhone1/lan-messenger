@@ -128,10 +128,12 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
       {"최근운영기록_최대200개", QJsonArray{
         QJsonObject{{"time", "2026-11-24T01:55:14.656Z"}, {"category", "network"}, {"result", "error"}, {"detail", detail}},
         QJsonObject{{"detail", injection}}}}};
-  const auto crypto = cryptoDiagnostics();
+  auto crypto = cryptoDiagnostics();
   QVERIFY(!crypto.value("OpenSSL 빌드 버전").toString().isEmpty());
   QVERIFY(!crypto.value("OpenSSL 실행 버전").toString().isEmpty());
   QVERIFY(crypto.value("Qt TLS 지원").isBool());
+  // Exercise the multi-space version strings used by OpenSSL 1.1.1 on every platform.
+  crypto["OpenSSL 실행 버전"] = crypto.value("OpenSSL 실행 버전").toString().replace(" ", "  ");
   snapshot["암호화라이브러리점검"] = crypto;
   window.showAdminDiagnostics("other-peer", snapshot);
   QVERIFY(!raw->toPlainText().contains(detail));
@@ -141,7 +143,8 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   QVERIFY(report->toPlainText().contains("메시지 복호화 실패"));
   QVERIFY(report->toPlainText().contains("OpenSSL 빌드 버전"));
   QVERIFY(report->toPlainText().contains("OpenSSL 실행 버전"));
-  QVERIFY(report->toPlainText().contains(crypto.value("OpenSSL 실행 버전").toString()));
+  // HTML collapses whitespace; OpenSSL 1.1.1 uses two spaces before its release date.
+  QVERIFY(report->toPlainText().simplified().contains(crypto.value("OpenSSL 실행 버전").toString().simplified()));
   QVERIFY(report->toPlainText().contains(detail));
   QVERIFY(report->toPlainText().contains(injection));
   QVERIFY(report->toHtml().contains("&lt;a href="));
