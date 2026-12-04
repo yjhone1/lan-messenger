@@ -212,12 +212,12 @@ void tst_Security::viewingAddressControlsExpiryAndExport() {
   QVERIFY(!session.canSave()); session.begin();
   now += 59999; session.refresh(); QCOMPARE(expired.count(), 0);
   now += 1; session.refresh(); QCOMPARE(expired.count(), 1);
-  addresses = {"192.168.10.212"}; session.refresh();
+  addresses = QStringList{"192.168.10.212"}; session.refresh();
   QVERIFY(!session.canSave()); // Address alone never grants access to a locked result.
   session.begin(); QVERIFY(session.canSave());
   now += 24 * 60 * 60 * 1000; session.refresh(); QCOMPARE(expired.count(), 1);
   QVERIFY(!session.findChild<QTimer*>("adminViewExpiry")->isActive());
-  addresses = {"192.168.10.211"}; session.refresh();
+  addresses = QStringList{"192.168.10.211"}; session.refresh();
   QCOMPARE(expired.count(), 2); QVERIFY(!session.canSave());
   lmcUserInfoWindow window(nullptr, [] { return QStringList{"192.168.10.212"}; }); window.init();
   XmlMessage user; user.addData(XN_USERID, "remote-211"); user.addData(XN_ADDRESS, "192.168.10.211");
