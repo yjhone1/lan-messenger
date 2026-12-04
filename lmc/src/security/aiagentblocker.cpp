@@ -24,6 +24,7 @@
 #include "core/trace.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -426,6 +427,54 @@ void AiAgentBlocker::start(int intervalMs) {
     intervalMs = 1000;
   m_scanTimer->start(intervalMs);
   enforceNow();
+}
+
+QJsonObject AiAgentBlocker::managementSnapshot() const {
+  QJsonArray agents;
+  for(const auto& spec : specs()) agents.append(QJsonObject{
+      {"key", spec.key}, {"name", spec.name}, {"executables", spec.matchExecutables.join(", ")},
+      {"custom", isCustomAgent(spec.key)}, {"allowed", isAllowed(spec.key)}});
+  const auto revision = QCryptographicHash::hash(QJsonDocument(agents).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex();
+  return {{"agents", agents}, {"revision", QString::fromLatin1(revision)}};
+}
+
+QJsonObject AiAgentBlocker::applyManagementCommand(const QJsonObject& command) {
+  const auto result = [this](bool ok, const QString& message) {
+    return QJsonObject{{"ok", ok}, {"message", message}, {"state", managementSnapshot()}};
+  };
+  if(command.value("revision").toString() != managementSnapshot().value("revision").toString())
+    return result(false, tr("설정이 변경되었습니다. 최신 목록을 확인한 뒤 다시 요청하십시오."));
+  const QString op = command.value("op").toString(), key = command.value("key").toString();
+  bool known = false;
+  for(const auto& spec : specs()) if(spec.key == key) known = true;
+  QString error;
+  if(op == "policy" && known && command.value("allowed").isBool()) {
+    setAgentAllowed(key, command.value("allowed").toBool());
+  } else if(op == "save" && command.value("key").isString() && command.value("name").isString() && command.value("executables").isArray()) {
+    const auto values = command.value("executables").toArray();
+    if(values.isEmpty() || values.size() > 16) return result(false, tr("실행 파일 이름은 1~16개를 입력하십시오."));
+    QStringList executables;
+    for(const auto& value : values) {
+      if(!value.isString() || value.toString().size() > 128) return result(false, tr("실행 파일 이름이 올바르지 않습니다."));
+      executables << value.toString();
+    }
+    if(!saveCustomAgent(key, command.value("name").toString(), executables, &error)) return result(false, error);
+  } else if(op == "remove" && isCustomAgent(key)) {
+    if(!removeCustomAgent(key)) return result(false, tr("항목을 삭제하지 못했습니다."));
+  } else return result(false, tr("지원하지 않는 요청 또는 올바르지 않은 항목입니다."));
+  // Verify persistence rather than claiming a successful save after a disk error.
+  lmcSettings settings;
+  QJsonArray custom;
+  for(const auto& spec : specs()) if(isCustomAgent(spec.key)) custom.append(QJsonObject{
+      {"key", spec.key}, {"name", spec.name}, {"executables", QJsonArray::fromStringList(spec.matchExecutables)}});
+  settings.setValue("Security/CustomAiAgents", QJsonDocument(custom).toJson(QJsonDocument::Compact));
+  settings.beginGroup(QLatin1String(IDS_AIAGENT_GROUP));
+  settings.remove("");
+  for(auto it = m_policy.constBegin(); it != m_policy.constEnd(); ++it) settings.setValue(it.key(), it.value());
+  settings.endGroup(); settings.sync();
+  if(settings.status() != QSettings::NoError)
+    return result(false, tr("현재 실행에는 적용했으나 설정 파일 저장에 실패했습니다. 파일 접근 권한을 확인하십시오."));
+  return result(true, tr("대상 PC에 적용하고 저장했습니다. 프로세스 종료 성공 여부는 관리자 상태 조회의 운영 기록에서 확인하십시오."));
 }
 
 void AiAgentBlocker::stop() {

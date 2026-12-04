@@ -2,6 +2,7 @@
 #include "lmc.h"
 #include "security/adminaudit.h"
 #include "security/terminationdiagnostics.h"
+#include "security/agentadministration.h"
 #include <QDateTime>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -9,22 +10,35 @@
 #include <QLineEdit>
 #include <QMessageBox>
 
-void lmcCore::beginAdminAction(const QString& target, const QString& action) {
+void lmcCore::beginAdminAction(const QString& target, const QString& action, const QJsonObject& command) {
   TerminationDiagnostics::activity(action == "diagnostics" ? "관리자 상태 조회 요청" : "관리자 인증 작업 요청");
-  if(!pMessaging->localUser || m_adminRequests.contains(target)) return;
+  if(!pMessaging->localUser) return;
+  if(m_adminRequests.contains(target)) {
+    adminActionStatus(target, action, tr("진행 중인 관리자 요청이 있습니다. 완료 후 다시 시도하십시오."));
+    return;
+  }
   const QString local = pMessaging->localUser->id;
   bool ok = false;
   QString password = QInputDialog::getText(pUserInfoWindow ? static_cast<QWidget*>(pUserInfoWindow.data()) : pMainWindow,
       tr("관리자 인증"), tr("대상 PC에 설정된 관리자 비밀번호를 입력하십시오:"), QLineEdit::Password, {}, &ok);
   if(!ok || password.isEmpty()) {
-    if(pUserInfoWindow) pUserInfoWindow->adminDiagnosticsStatus(target, tr("인증이 취소되었습니다."));
+    adminActionStatus(target, action, tr("인증이 취소되었습니다."));
     return;
   }
   if(target == local) {
     const auto challenge = m_adminAuth.challenge(local, local, action);
     QByteArray key = AdminAuth::derive(password, QByteArray::fromHex(challenge.value("salt").toString().toLatin1()));
     const QString nonce = challenge.value("nonce").toString();
-    if(m_adminAuth.authorize(local, local, action, nonce,
+    if(action.startsWith("agents-")) {
+      const auto payload = action == "agents-write" ? AdminAuth::seal(key,
+          AdminAuth::context(local, local, action + "/request", nonce), QJsonDocument(command).toJson(QJsonDocument::Compact)) : QByteArray();
+      const auto sealed = administerAgents(m_adminAuth, local, local, action, nonce,
+          AdminAuth::proof(key, AdminAuth::context(local, local, action, nonce)), payload);
+      const auto result = QJsonDocument::fromJson(AdminAuth::open(key,
+          AdminAuth::context(local, local, action + "/reply", nonce), sealed)).object();
+      if(result.isEmpty()) adminActionStatus(target, action, tr("인증 실패 또는 응답 검증 실패"));
+      else agentManagementResult(target, result);
+    } else if(m_adminAuth.authorize(local, local, action, nonce,
         AdminAuth::proof(key, AdminAuth::context(local, local, action, nonce)))) {
       if(pUserInfoWindow && action == "diagnostics") pUserInfoWindow->showAdminDiagnostics(target, adminSnapshot());
     } else if(pUserInfoWindow) {
@@ -33,20 +47,21 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action) {
     password.fill(QChar(0));
     return;
   }
-  if(!pMessaging->getUser(const_cast<QString*>(&target))) return;
+  if(!pMessaging->getUser(const_cast<QString*>(&target))) {
+    password.fill(QChar(0));
+    adminActionStatus(target, action, tr("대상 PC의 연결이 끊어졌습니다.")); return;
+  }
   const quint64 serial = ++m_adminSerial;
-  m_adminRequests[target] = {password, action, {}, {}, serial};
+  m_adminRequests[target] = {password, action, {}, {}, serial, command};
   password.fill(QChar(0));
   XmlMessage request;
   request.addData("adminaction", action);
   QString peer = target;
   sendMessage(MT_AdminChallenge, &peer, &request);
-  QTimer::singleShot(15000, this, [this, target, serial] {
+  QTimer::singleShot(15000, this, [this, target, serial, action] {
     if(!m_adminRequests.contains(target) || m_adminRequests.value(target).serial != serial) return;
     m_adminRequests.remove(target);
-    if(pUserInfoWindow) pUserInfoWindow->adminDiagnosticsStatus(target,
-        tr("조회 시간 초과: 상대방의 관리자 비밀번호 설정, 연결 상태, 앱 버전을 확인하십시오."));
-    else QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("상대방의 관리자 인증 응답이 없습니다."));
+    adminActionStatus(target, action, tr("응답 시간 초과: 대상 PC의 연결·앱 버전을 확인하십시오. 변경 결과는 다시 조회해 확인하십시오."));
   });
 }
 
@@ -84,9 +99,10 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     const QByteArray nonceHex = challenge.value("nonce").toString().toLatin1();
     if(saltHex.size() != 32 || QByteArray::fromHex(saltHex).toHex() != saltHex || nonceHex.size() != 48 ||
        QByteArray::fromHex(nonceHex).toHex() != nonceHex || challenge.value("action").toString() != pending.action) {
+      const QString action = pending.action;
       m_adminRequests.remove(*peer);
-      if(pUserInfoWindow) pUserInfoWindow->adminDiagnosticsStatus(*peer,
-          tr("인증 불가: 상대 PC에서 관리자 비밀번호를 설정하고 최신 앱을 사용해야 합니다."));
+      adminActionStatus(*peer, action,
+          tr("인증 불가: 대상 PC에서 관리자 비밀번호를 설정하고 최신 앱을 사용해야 합니다."));
       QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("상대방의 관리자 인증이 준비되지 않았거나 재시도 대기 중입니다."));
       return;
     }
@@ -97,6 +113,10 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     XmlMessage request;
     request.addData("adminnonce", pending.nonce);
     request.addData("adminproof", QString::fromLatin1(AdminAuth::proof(pending.key, aad).toHex()));
+    request.addData("adminaction", pending.action);
+    if(pending.action == "agents-write") request.addData("adminpayload", QString::fromLatin1(AdminAuth::seal(pending.key,
+        AdminAuth::context(local, *peer, pending.action + "/request", pending.nonce),
+        QJsonDocument(pending.command).toJson(QJsonDocument::Compact)).toBase64()));
     if(pending.action == "remote") {
       const quint64 serial = ++remoteRequestSerial;
       pendingRemoteRequests[*peer] = serial;
@@ -109,6 +129,20 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     return;
   }
   if(type == MT_AdminDiagnostics) {
+    const QString action = message->data("adminaction");
+    if(action == "agents-read" || action == "agents-write") {
+      if(message->data("adminpayload").size() > 22000) return;
+      const QString nonce = message->data("adminnonce");
+      const auto sealed = administerAgents(m_adminAuth, *peer, local, action, nonce,
+          QByteArray::fromHex(message->data("adminproof").toLatin1()),
+          QByteArray::fromBase64(message->data("adminpayload").toLatin1()));
+      XmlMessage response;
+      response.addData("adminnonce", nonce);
+      response.addData("adminsnapshot", QString::fromLatin1(sealed.toBase64()));
+      sendMessage(MT_AdminDiagnosticsReply, peer, &response);
+      return;
+    }
+    if(!action.isEmpty() && action != "diagnostics") return;
     QByteArray key;
     const QString nonce = message->data("adminnonce");
     XmlMessage response;
@@ -129,16 +163,48 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
   if(type == MT_AdminDiagnosticsReply) {
     if(!m_adminRequests.contains(*peer)) return;
     const auto pending = m_adminRequests.value(*peer);
-    if(pending.action != "diagnostics" || pending.key.isEmpty() || message->data("adminnonce") != pending.nonce) return;
+    if((pending.action != "diagnostics" && pending.action != "agents-read" && pending.action != "agents-write") || pending.key.isEmpty() || message->data("adminnonce") != pending.nonce) return;
     m_adminRequests.remove(*peer);
-    if(message->data("adminsnapshot").size() > 400000) return;
-    const auto body = AdminAuth::open(pending.key, AdminAuth::context(local, *peer, "diagnostics", pending.nonce),
+    if(message->data("adminsnapshot").size() > 400000) {
+      adminActionStatus(*peer, pending.action, tr("응답 크기 제한 초과. 변경 결과를 다시 조회하십시오.")); return;
+    }
+    const QString purpose = pending.action == "diagnostics" ? pending.action : pending.action + "/reply";
+    const auto body = AdminAuth::open(pending.key, AdminAuth::context(local, *peer, purpose, pending.nonce),
         QByteArray::fromBase64(message->data("adminsnapshot").toLatin1()));
     const auto snapshot = QJsonDocument::fromJson(body).object();
+    if(pending.action.startsWith("agents-")) {
+      if(snapshot.isEmpty()) adminActionStatus(*peer, pending.action, tr("인증 실패 또는 응답 검증 실패. 대상 PC의 비밀번호를 확인하십시오."));
+      else agentManagementResult(*peer, snapshot);
+      return;
+    }
     if(pUserInfoWindow) {
       if(snapshot.isEmpty()) pUserInfoWindow->adminDiagnosticsStatus(*peer,
           tr("인증 실패 또는 응답 검증 실패: 관리자 비밀번호와 상대방 설정을 확인하십시오."));
       else pUserInfoWindow->showAdminDiagnostics(*peer, snapshot);
     }
   }
+}
+
+void lmcCore::adminActionStatus(const QString& target, const QString& action, const QString& text) {
+  if(action.startsWith("agents-")) {
+    if(m_agentManager && m_agentManager->target() == target) m_agentManager->setStatus(text);
+  } else if(pUserInfoWindow) pUserInfoWindow->adminDiagnosticsStatus(target, text);
+}
+
+void lmcCore::agentManagementResult(const QString& target, const QJsonObject& result) {
+  if(m_agentManager && m_agentManager->target() == target) m_agentManager->setResult(result);
+}
+
+void lmcCore::requestAgentManagement(QString* id) {
+  if(!id || id->isEmpty()) return;
+  if(m_agentManager) { m_agentManager->close(); }
+  const QString target = *id;
+  const auto* user = pMessaging->getUser(id);
+  const QString name = user ? user->name + " (" + target + ")" : target;
+  auto* dialog = new AgentManagerDialog(target, name, pUserInfoWindow);
+  m_agentManager = dialog;
+  connect(dialog, &AgentManagerDialog::operationRequested, this, [this, target](const QJsonObject& command) {
+    beginAdminAction(target, command.isEmpty() ? "agents-read" : "agents-write", command);
+  });
+  dialog->show();
 }

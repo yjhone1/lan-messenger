@@ -899,6 +899,8 @@ void lmcCore::showUserInfo(XmlMessage* pMessage) {
 
   connect(pUserInfoWindow, &lmcUserInfoWindow::adminDiagnosticsRequested,
           this, &lmcCore::requestAdminDiagnostics, Qt::UniqueConnection);
+  connect(pUserInfoWindow, &lmcUserInfoWindow::agentManagementRequested,
+          this, &lmcCore::requestAgentManagement, Qt::UniqueConnection);
   connect(pUserInfoWindow, &lmcUserInfoWindow::remoteDesktopRequested,
           this, &lmcCore::startRemoteDesktop, Qt::UniqueConnection);
 

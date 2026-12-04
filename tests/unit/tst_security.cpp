@@ -17,6 +17,8 @@
 #include "app/lmc.h"
 #include "gui/contacts/userinfowindow.h"
 #include <QTextTable>
+#include <QTableWidget>
+#include <QLabel>
 #include <QJsonArray>
 #include <QJsonDocument>
 
@@ -35,6 +37,7 @@ private slots:
   void captureIsAlwaysEnabledUponInstall();
   void customAgentLifecycleAndValidation();
   void diagnosticsReportPreservesRecordsAndClearsOnLock();
+  void agentManagerWaitsForVerifiedResultsAndLocks();
 };
 
 void tst_Security::specsContainElevenAgentsIncludingOpenCode() {
@@ -164,6 +167,38 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   QVERIFY(!report->toPlainText().contains(detail));
   QVERIFY(!raw->toPlainText().contains(detail));
   QVERIFY(!termination->toPlainText().contains("0xC0000005"));
+}
+
+void tst_Security::agentManagerWaitsForVerifiedResultsAndLocks() {
+  AgentManagerDialog dialog("bound-target", "Test PC");
+  QSignalSpy requests(&dialog, &AgentManagerDialog::operationRequested);
+  auto* table = dialog.findChild<QTableWidget*>("agentManagerTable");
+  auto* allow = dialog.findChild<QPushButton*>("agentManagerAllow");
+  auto* refresh = dialog.findChild<QPushButton*>("agentManagerRefresh");
+  QVERIFY(table && allow && refresh);
+  QVERIFY(!allow->isEnabled());
+  refresh->click(); QCOMPARE(requests.count(), 1);
+  QVERIFY(!refresh->isEnabled());
+  QVERIFY(requests.takeFirst().at(0).toJsonObject().isEmpty());
+  QJsonObject state{{"revision", "revision-one"}, {"agents", QJsonArray{QJsonObject{
+      {"key", "custom-test"}, {"name", "Test agent"}, {"executables", "test-only.exe"}, {"allowed", false}, {"custom", true}}}}};
+  dialog.setResult({{"ok", true}, {"state", state}});
+  table->selectRow(0); QVERIFY(allow->isEnabled());
+  allow->click(); QCOMPARE(requests.count(), 1);
+  const auto command = requests.takeFirst().at(0).toJsonObject();
+  QCOMPARE(command.value("revision").toString(), QString("revision-one"));
+  QCOMPARE(command.value("key").toString(), QString("custom-test"));
+  QVERIFY(command.value("allowed").toBool());
+  QCOMPARE(table->item(0, 2)->text(), QString("차단")); // Wait for authenticated response, no optimistic policy change.
+  dialog.setStatus("인증 실패"); QCOMPARE(table->rowCount(), 0);
+  QVERIFY(!allow->isEnabled());
+  dialog.setResult({{"ok", true}, {"state", state}});
+  auto* expiry = dialog.findChild<QTimer*>("agentManagerExpiry");
+  QVERIFY(expiry && expiry->isActive()); QCOMPARE(expiry->interval(), 600000);
+  QVERIFY(QMetaObject::invokeMethod(expiry, "timeout", Qt::DirectConnection));
+  QCOMPARE(table->rowCount(), 0);
+  QVERIFY(dialog.findChild<QLabel*>("agentManagerStatus")->text().contains("잠김"));
+  QCOMPARE(dialog.target(), QString("bound-target"));
 }
 
 void tst_Security::customAgentLifecycleAndValidation() {

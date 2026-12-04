@@ -4,6 +4,9 @@
 #include <QJsonDocument>
 #include "security/adminauth.h"
 #include "security/adminaudit.h"
+#include "security/agentadministration.h"
+#include "security/aiagentblocker.h"
+#include <QJsonArray>
 #include "core/settings.h"
 
 class TstAdminAuth : public QObject {
@@ -108,6 +111,76 @@ private slots:
       auto changed = packet; changed[offset] = char(changed[offset] ^ 1);
       QVERIFY(AdminAuth::open(key, aad, changed).isEmpty());
     }
+  }
+  void agentChangesRequireAuthenticationAndRejectReplayTamperingAndStaleState() {
+    QVERIFY(AdminAuth::setPassword(password));
+    qint64 now = 1000;
+    AdminAuth auth([&now] { return now; });
+    auto* blocker = AiAgentBlocker::instance();
+    const auto initial = blocker->managementSnapshot();
+    QVERIFY(administerAgents(auth, "requester", "target", "agents-write", "missing", {}, {}).isEmpty());
+    QCOMPARE(blocker->managementSnapshot(), initial);
+    QByteArray lastPacket, lastProof, lastKey;
+    QString lastNonce;
+    const auto exchange = [&](const QString& action, const QJsonObject& command, bool tamper = false, bool wrongPassword = false) {
+      now += 31000;
+      const auto challenge = auth.challenge("requester", "target", action);
+      lastNonce = challenge.value("nonce").toString();
+      lastKey = AdminAuth::derive(wrongPassword ? "incorrect" : password,
+          QByteArray::fromHex(challenge.value("salt").toString().toLatin1()));
+      lastProof = AdminAuth::proof(lastKey, AdminAuth::context("requester", "target", action, lastNonce));
+      lastPacket = AdminAuth::seal(lastKey, AdminAuth::context("requester", "target", action + "/request", lastNonce),
+          QJsonDocument(command).toJson(QJsonDocument::Compact));
+      if(tamper) lastPacket[12] = char(lastPacket[12] ^ 1);
+      const auto reply = administerAgents(auth, "requester", "target", action, lastNonce, lastProof, lastPacket);
+      return QJsonDocument::fromJson(AdminAuth::open(lastKey,
+          AdminAuth::context("requester", "target", action + "/reply", lastNonce), reply)).object();
+    };
+    // A read-only challenge cannot authorize writes, even with a valid read proof.
+    const auto readChallenge = auth.challenge("read-only-peer", "target", "agents-read");
+    const auto readNonce = readChallenge.value("nonce").toString();
+    const auto readKey = AdminAuth::derive(password, QByteArray::fromHex(readChallenge.value("salt").toString().toLatin1()));
+    QVERIFY(administerAgents(auth, "read-only-peer", "target", "agents-write", readNonce,
+        AdminAuth::proof(readKey, AdminAuth::context("read-only-peer", "target", "agents-read", readNonce)), {}).isEmpty());
+    QCOMPARE(blocker->managementSnapshot(), initial);
+    auto read = exchange("agents-read", {});
+    QVERIFY(read.value("ok").toBool());
+    QCOMPARE(read.value("state").toObject(), initial);
+    QJsonObject add{{"op", "save"}, {"key", ""}, {"name", "Remote test agent"},
+        {"executables", QJsonArray{"lmc-test-only-no-such-agent.exe"}}, {"revision", initial.value("revision")}};
+    QVERIFY(exchange("agents-write", add, false, true).isEmpty());
+    QCOMPARE(blocker->managementSnapshot(), initial);
+    QVERIFY(!exchange("agents-write", add, true).value("ok").toBool());
+    QCOMPARE(blocker->managementSnapshot(), initial);
+    auto saved = exchange("agents-write", add);
+    QVERIFY(saved.value("ok").toBool());
+    QString key;
+    for(const auto& value : saved.value("state").toObject().value("agents").toArray())
+      if(value.toObject().value("name").toString() == "Remote test agent") key = value.toObject().value("key").toString();
+    QVERIFY(!key.isEmpty()); QVERIFY(blocker->isAllowed(key));
+    QVERIFY(administerAgents(auth, "requester", "target", "agents-write", lastNonce, lastProof, lastPacket).isEmpty());
+    auto before = blocker->managementSnapshot();
+    QJsonObject policy{{"op", "policy"}, {"key", key}, {"allowed", false}, {"revision", initial.value("revision")}};
+    QVERIFY(!exchange("agents-write", policy).value("ok").toBool());
+    QVERIFY(blocker->isAllowed(key));
+    policy["revision"] = before.value("revision");
+    QVERIFY(exchange("agents-write", policy).value("ok").toBool());
+    QVERIFY(!blocker->isAllowed(key));
+    lmcSettings stored;
+    QCOMPARE(stored.value(QString(IDS_AIAGENT_GROUP) + "/" + key).toBool(), false);
+    before = blocker->managementSnapshot();
+    QJsonObject edit{{"op", "save"}, {"key", key}, {"name", "Changed remote agent"},
+        {"executables", QJsonArray{"python.exe"}}, {"revision", before.value("revision")}};
+    QVERIFY(!exchange("agents-write", edit).value("ok").toBool());
+    QCOMPARE(blocker->managementSnapshot(), before);
+    edit["executables"] = QJsonArray{"lmc-test-only-no-such-agent-edited.exe"};
+    QVERIFY(exchange("agents-write", edit).value("ok").toBool());
+    QVERIFY(blocker->isAllowed(key)); // Edited entries reset to allowed.
+    auto remove = QJsonObject{{"op", "remove"}, {"key", "opencode"}, {"revision", blocker->managementSnapshot().value("revision")}};
+    QVERIFY(!exchange("agents-write", remove).value("ok").toBool()); // Built-ins cannot be removed.
+    remove["key"] = key;
+    QVERIFY(exchange("agents-write", remove).value("ok").toBool());
+    QVERIFY(!AiAgentBlocker::isCustomAgent(key));
   }
   void auditWorksWithoutTraceAndDoesNotCollectArbitraryPayloads() {
     const int before = AdminAudit::recent().size();

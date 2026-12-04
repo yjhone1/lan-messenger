@@ -56,6 +56,7 @@ public:
 signals:
   void remoteDesktopRequested(QString* lpszUserId);
   void adminDiagnosticsRequested(QString* lpszUserId);
+  void agentManagementRequested(QString* lpszUserId);
 
 public slots:
   void requestRemoteDesktop(void);

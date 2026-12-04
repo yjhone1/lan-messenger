@@ -236,6 +236,12 @@ void lmcUserInfoWindow::init(void) {
   m_adminRefresh = new QPushButton(tr("관리자 비밀번호로 상태 조회 / 새로고침"), adminTab);
   m_adminRefresh->setObjectName("adminDiagnosticsRefresh");
   adminLayout->addWidget(m_adminRefresh);
+  auto* agents = new QPushButton(tr("AI 에이전트 허용·차단 / 항목 관리…"), adminTab);
+  agents->setObjectName("agentManagementButton");
+  adminLayout->addWidget(agents);
+  connect(agents, &QPushButton::clicked, this, [this] {
+    if(!m_targetUserId.isEmpty()) emit agentManagementRequested(&m_targetUserId);
+  });
   m_adminViews = new QTabWidget(adminTab);
   m_adminReport = new QTextBrowser(m_adminViews);
   m_adminReport->setObjectName("adminDiagnosticsReport");
