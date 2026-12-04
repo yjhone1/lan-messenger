@@ -447,16 +447,21 @@ void lmcChatRoomWindow::userConversationAction_triggered(void) {
 }
 
 void lmcChatRoomWindow::userFileAction_triggered(void) {
+  if(!ui.tvUserList->currentItem()) return;
   QString userId = ui.tvUserList->currentItem()->data(0, IdRole).toString();
   QString dir = pSettings->value(IDS_OPENPATH, IDS_OPENPATH_VAL).toString();
-  QString fileName = QFileDialog::getOpenFileName(this, QString(), dir);
-  if(!fileName.isEmpty()) {
-    pSettings->setValue(IDS_OPENPATH, QFileInfo(fileName).dir().absolutePath());
-    XmlMessage xmlMessage;
-    xmlMessage.addData(XN_FILETYPE, FileTypeNames[FT_Normal]);
-    xmlMessage.addData(XN_FILEOP, FileOpNames[FO_Request]);
-    xmlMessage.addData(XN_FILEPATH, fileName);
-    emit messageSent(MT_File, &userId, &xmlMessage);
+  QFileDialog::Options options;
+  if(!qEnvironmentVariableIsEmpty("LMC_NON_NATIVE_DIALOGS")) options |= QFileDialog::DontUseNativeDialog;
+  const QStringList fileNames = QFileDialog::getOpenFileNames(this, tr("전송할 파일 선택"), dir, QString(), nullptr, options);
+  if(!fileNames.isEmpty()) {
+    pSettings->setValue(IDS_OPENPATH, QFileInfo(fileNames.first()).dir().absolutePath());
+    for(const QString& fileName : fileNames) {
+      XmlMessage xmlMessage;
+      xmlMessage.addData(XN_FILETYPE, FileTypeNames[FT_Normal]);
+      xmlMessage.addData(XN_FILEOP, FileOpNames[FO_Request]);
+      xmlMessage.addData(XN_FILEPATH, fileName);
+      emit messageSent(MT_File, &userId, &xmlMessage);
+    }
   }
 }
 

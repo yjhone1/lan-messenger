@@ -419,10 +419,11 @@ void lmcChatWindow::btnFile_clicked(void) {
   QFileDialog::Options options;
   if(!qEnvironmentVariableIsEmpty("LMC_NON_NATIVE_DIALOGS"))
     options |= QFileDialog::DontUseNativeDialog;
-  QString fileName = QFileDialog::getOpenFileName(this, QString(), dir, QString(), nullptr, options);
-  if(!fileName.isEmpty()) {
-    pSettings->setValue(IDS_OPENPATH, QFileInfo(fileName).dir().absolutePath());
-    sendFile(&fileName);
+  const QStringList fileNames = QFileDialog::getOpenFileNames(this, tr("전송할 파일 선택"), dir, QString(), nullptr, options);
+  if(!fileNames.isEmpty()) {
+    pSettings->setValue(IDS_OPENPATH, QFileInfo(fileNames.first()).dir().absolutePath());
+    for(QString fileName : fileNames)
+      sendFile(&fileName);
   }
 }
 
