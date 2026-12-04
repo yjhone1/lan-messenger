@@ -62,3 +62,5 @@ add_executable(tst_networkrecovery unit/tst_networkrecovery.cpp)
 target_link_libraries(tst_networkrecovery PRIVATE lmc_core Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME networkrecovery COMMAND tst_networkrecovery)
 set_tests_properties(networkrecovery PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
+add_test(NAME version_format COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/version-format.cmake)

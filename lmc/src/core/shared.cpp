@@ -23,6 +23,7 @@
 
 
 #include "shared.h"
+#include <QRegularExpression>
 #ifdef Q_OS_WIN
 #include <Windows.h>
 #include <lmcons.h>
@@ -301,6 +302,9 @@ int Helper::compareVersions(const QString& version1, const QString& version2) {
   if(cleanV1.isEmpty() || cleanV2.isEmpty())
     return 0;
 
+  // PR display suffixes use the numeric fourth component for upgrade ordering.
+  cleanV1.replace(QRegularExpression("\\.pr([0-9]+)$"), ".\\1");
+  cleanV2.replace(QRegularExpression("\\.pr([0-9]+)$"), ".\\1");
   auto expandParts = [](const QString& ver) -> QList<int> {
     QList<int> result;
     const QStringList rawParts = ver.split(".", Qt::SkipEmptyParts);

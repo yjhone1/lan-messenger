@@ -40,6 +40,7 @@ private slots:
   void diagnosticsReportPreservesRecordsAndClearsOnLock();
   void agentManagerWaitsForVerifiedResultsAndLocks();
   void viewingAddressControlsExpiryAndExport();
+  void prVersionsPreserveUpdateOrdering();
 };
 
 void tst_Security::specsContainElevenAgentsIncludingOpenCode() {
@@ -243,6 +244,13 @@ void tst_Security::viewingAddressControlsExpiryAndExport() {
   agents.setResult({{"ok", true}, {"state", QJsonObject{{"agents", QJsonArray{}}}}});
   QVERIFY(agentSave->isEnabled());
   agents.setStatus("인증 실패"); QVERIFY(!agentSave->isEnabled());
+}
+
+void tst_Security::prVersionsPreserveUpdateOrdering() {
+  QVERIFY(Helper::compareVersions("v1.4.0.pr7", "1.4.0.5") > 0);
+  QVERIFY(Helper::compareVersions("1.4.0.pr12", "1.4.0.pr7") > 0);
+  QCOMPARE(Helper::compareVersions("1.4.0.pr7", "1.4.0.7"), 0);
+  QVERIFY(Helper::compareVersions("1.4.0.5", "1.4.0.pr7") < 0);
 }
 
 void tst_Security::customAgentLifecycleAndValidation() {

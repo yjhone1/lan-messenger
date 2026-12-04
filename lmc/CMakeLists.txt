@@ -5,11 +5,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" _lmc_sub_ver LIMIT_COUNT 1)
     string(STRIP "${_lmc_sub_ver}" _lmc_sub_ver)
 else()
-    set(_lmc_sub_ver "1.4.0.5")
+    set(_lmc_sub_ver "1.4.0.pr7")
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LmcVersion.cmake")
+lmc_numeric_version("${_lmc_sub_ver}" _lmc_sub_numeric)
+
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    project(lan-messenger VERSION ${_lmc_sub_ver} LANGUAGES CXX)
+    project(lan-messenger VERSION ${_lmc_sub_numeric} LANGUAGES CXX)
     set(CMAKE_CXX_STANDARD 17)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -183,6 +186,9 @@ else()
         "IDA_VERSION=\"${LMC_VERSION}\""
     )
 endif()
+
+string(REPLACE "." "," _lmc_resource_version "${_lmc_sub_numeric}")
+target_compile_definitions(lmc_core PUBLIC "LMC_FILE_VERSION=${_lmc_resource_version}")
 
 target_include_directories(lmc_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
