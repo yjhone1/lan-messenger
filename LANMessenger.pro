@@ -17,7 +17,7 @@ INCLUDEPATH += \
     $$PWD/lmc/src
 
 LIBS += -lcrypto
-win32: LIBS += -ladvapi32 -lwevtapi -lpsapi
+win32: LIBS += -ladvapi32 -lwevtapi -lpsapi -lwtsapi32
 
 SOURCES += \
     lmcapp/src/application.cpp \
@@ -65,6 +65,7 @@ SOURCES += \
     lmc/src/network/datagram.cpp \
     lmc/src/network/netstreamer.cpp \
     lmc/src/network/network.cpp \
+    lmc/src/network/resumemonitor.cpp \
     lmc/src/network/tcpnetwork.cpp \
     lmc/src/network/udpnetwork.cpp \
     lmc/src/network/webnetwork.cpp \
@@ -129,6 +130,7 @@ HEADERS += \
     lmc/src/network/datagram.h \
     lmc/src/network/netstreamer.h \
     lmc/src/network/network.h \
+    lmc/src/network/resumemonitor.h \
     lmc/src/network/tcpnetwork.h \
     lmc/src/network/udpnetwork.h \
     lmc/src/network/webnetwork.h \

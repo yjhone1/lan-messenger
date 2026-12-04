@@ -256,6 +256,10 @@ void lmcMessaging::network_connectionStateChanged(void) {
     }
   }
   emit connectionStateChanged();
+  if(isConnected()) {
+    update();
+    for(int delay : {1500, 5000}) QTimer::singleShot(delay, this, [this] { if(isConnected()) update(); });
+  }
 }
 
 void lmcMessaging::timer_timeout(void) {

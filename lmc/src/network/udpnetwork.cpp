@@ -71,6 +71,9 @@ void lmcUdpNetwork::stop(void) {
     pUdpReceiver->close();
     lmcTrace::write((left ? "Success" : "Failed"));
   }
+  pUdpReceiver->close();
+  pUdpSender->close();
+  canReceive = false;
   isRunning = false;
 }
 

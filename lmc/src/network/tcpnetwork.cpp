@@ -26,6 +26,7 @@
 #include "tcpnetwork.h"
 #include "datagram.h"
 #include "core/settings.h"
+#include <memory>
 
 lmcTcpNetwork::lmcTcpNetwork(QObject* parent)
     : QObject(parent) {
@@ -64,18 +65,37 @@ void lmcTcpNetwork::start(void) {
 }
 
 void lmcTcpNetwork::stop(void) {
-  server->close();
-  // Close all open sockets
-  if(locMsgStream)
-    locMsgStream->stop();
-  QMap<QString, MsgStream*>::const_iterator index = messageMap.constBegin();
-  while(index != messageMap.constEnd()) {
-    MsgStream* pMsgStream = index.value();
-    if(pMsgStream)
-      pMsgStream->stop();
-    index++;
-  }
   isRunning = false;
+  ++m_generation;
+  server->close();
+  // Closing a stream emits connectionLost synchronously: detach the map first.
+  const auto closing = messageMap;
+  messageMap.clear();
+  auto* local = locMsgStream; locMsgStream = nullptr;
+  for(auto it = closing.begin(); it != closing.end(); ++it) {
+    auto* stream = it.value();
+    if(stream) { disconnect(stream, nullptr, this, nullptr); stream->stop(); stream->deleteLater(); }
+    if(crypto) crypto->removeSession(it.key());
+    QString id = it.key(); emit connectionLost(&id);
+  }
+  if(local && !closing.values().contains(local)) { disconnect(local, nullptr, this, nullptr); local->stop(); local->deleteLater(); }
+  if(crypto) crypto->removeSession(localId);
+  for(auto* socket : server->findChildren<QTcpSocket*>()) {
+    disconnect(socket, nullptr, this, nullptr); socket->abort(); socket->deleteLater();
+  }
+  const auto abortTransfers = [this](auto& list, FileMode mode) {
+    const auto transfers = list; list.clear();
+    for(auto* transfer : transfers) {
+      disconnect(transfer, nullptr, this, nullptr); transfer->stop();
+      XmlMessage message;
+      message.addHeader(XN_FROM, transfer->peerId); message.addHeader(XN_TO, localId);
+      message.addData(XN_MODE, FileModeNames[mode]); message.addData(XN_FILETYPE, FileTypeNames[transfer->type]);
+      message.addData(XN_FILEOP, FileOpNames[FO_Error]); message.addData(XN_FILEID, transfer->id);
+      QString id = transfer->peerId, text = message.toString(); emit progressReceived(&id, &text);
+      transfer->deleteLater();
+    }
+  };
+  abortTransfers(sendList, FM_Send); abortTransfers(receiveList, FM_Receive);
 }
 
 void lmcTcpNetwork::setLocalId(QString* lpszLocalId) {
@@ -91,11 +111,12 @@ void lmcTcpNetwork::addConnection(QString* lpszUserId, QString* lpszAddress, int
     lmcTrace::write("Warning: TCP server not running. Unable to connect");
     return;
   }
+  if(*lpszUserId == localId && locMsgStream) return;
 
   // Avoid overwriting an already active or handshaking stream for the same remote peer
   if(lpszUserId->compare(localId) != 0 && messageMap.contains(*lpszUserId)) {
     MsgStream* existing = messageMap.value(*lpszUserId, NULL);
-    if(existing && crypto && crypto->hasSession(lpszUserId))
+    if(existing)
       return;
   }
 
@@ -103,6 +124,9 @@ void lmcTcpNetwork::addConnection(QString* lpszUserId, QString* lpszAddress, int
   lmcTrace::write("Connecting to user " + *lpszUserId + " at " + *lpszAddress + ":" + QString::number(peerPort));
 
   MsgStream* msgStream = new MsgStream(localId, *lpszUserId, *lpszAddress, peerPort);
+  msgStream->setParent(this);
+  msgStream->setProperty("outgoing", true);
+  msgStream->setProperty("targetPort", peerPort);
   connect(msgStream, &MsgStream::connectionLost, this, &lmcTcpNetwork::msgStream_connectionLost);
   connect(msgStream, &MsgStream::messageReceived, this, &lmcTcpNetwork::receiveMessage);
 
@@ -113,6 +137,10 @@ void lmcTcpNetwork::addConnection(QString* lpszUserId, QString* lpszAddress, int
     messageMap.insert(*lpszUserId, msgStream);
   msgStream->setProperty("strictProtocol", crypto && !crypto->isLegacyCompatibility());
   msgStream->init();
+  QTimer::singleShot(10000, msgStream, [this, msgStream, id = *lpszUserId] {
+    QString peer = id;
+    if((messageMap.value(id) == msgStream || locMsgStream == msgStream) && (!crypto || !crypto->hasSession(&peer))) msgStream->stop();
+  });
 }
 
 void lmcTcpNetwork::sendMessage(QString* lpszReceiverId, QString* lpszData) {
@@ -128,7 +156,7 @@ void lmcTcpNetwork::sendMessage(QString* lpszReceiverId, QString* lpszData) {
   else
     msgStream = messageMap.value(*lpszReceiverId, NULL);
 
-  if(msgStream) {
+  if(msgStream && msgStream->isConnected()) {
     bool legacyCompat = crypto ? crypto->isLegacySession(*lpszReceiverId) : true;
     lmcTrace::write("Sending TCP data stream to user " + *lpszReceiverId +
                     " [" + (legacyCompat ? "Legacy v1.0" : "Strict v3.0") + "]");
@@ -152,15 +180,16 @@ bool lmcTcpNetwork::canSendTo(QString* lpszUserId) {
   if(!isRunning)
     return false;
   if(lpszUserId->compare(localId) == 0)
-    return locMsgStream != NULL && crypto && crypto->hasSession(lpszUserId);
+    return locMsgStream && locMsgStream->isConnected() && crypto && crypto->hasSession(lpszUserId);
   if(!messageMap.contains(*lpszUserId))
     return false;
-  return crypto && crypto->hasSession(lpszUserId);
+  return messageMap.value(*lpszUserId) && messageMap.value(*lpszUserId)->isConnected() && crypto && crypto->hasSession(lpszUserId);
 }
 
 void lmcTcpNetwork::initSendFile(QString* lpszReceiverId, QString* lpszAddress, QString* lpszData, int nPort) {
   XmlMessage xmlMessage(*lpszData);
   int type = Helper::indexOf(FileTypeNames, FT_Max, xmlMessage.data(XN_FILETYPE));
+  if(type < 0 || type >= FT_Max) return;
 
   int peerPort = nPort > 0 ? nPort : IDS_TCPPORT_LEGACY_VAL;
   lmcTrace::write("Sending file " + xmlMessage.data(XN_FILEID) + " to user " + *lpszReceiverId + " at " +
@@ -168,6 +197,7 @@ void lmcTcpNetwork::initSendFile(QString* lpszReceiverId, QString* lpszAddress, 
 
   FileSender* sender = new FileSender(xmlMessage.data(XN_FILEID), localId, *lpszReceiverId, xmlMessage.data(XN_FILEPATH),
                                       xmlMessage.data(XN_FILENAME), xmlMessage.data(XN_FILESIZE).toLongLong(), *lpszAddress, peerPort, (FileType)type);
+  sender->setParent(this);
   connect(sender, &FileSender::progressUpdated, this, &lmcTcpNetwork::update);
   sendList.prepend(sender);
   sender->init();
@@ -176,9 +206,11 @@ void lmcTcpNetwork::initSendFile(QString* lpszReceiverId, QString* lpszAddress, 
 void lmcTcpNetwork::initReceiveFile(QString* lpszSenderId, QString* lpszAddress, QString* lpszData) {
   XmlMessage xmlMessage(*lpszData);
   int type = Helper::indexOf(FileTypeNames, FT_Max, xmlMessage.data(XN_FILETYPE));
+  if(type < 0 || type >= FT_Max) return;
 
   FileReceiver* receiver = new FileReceiver(xmlMessage.data(XN_FILEID), *lpszSenderId, xmlMessage.data(XN_FILEPATH),
                                             xmlMessage.data(XN_FILENAME), xmlMessage.data(XN_FILESIZE).toLongLong(), *lpszAddress, tcpPort, (FileType)type);
+  receiver->setParent(this);
   connect(receiver, &FileReceiver::progressUpdated, this, &lmcTcpNetwork::update);
   receiveList.prepend(receiver);
 }
@@ -244,6 +276,8 @@ int lmcTcpNetwork::serverPort(void) const {
 void lmcTcpNetwork::server_newConnection(void) {
   lmcTrace::write("New connection received");
   QTcpSocket* socket = server->nextPendingConnection();
+  if(!socket) return;
+  socket->setProperty("networkGeneration", QVariant::fromValue(m_generation));
   connect(socket, &QIODevice::readyRead, this, &lmcTcpNetwork::socket_readyRead);
   connect(socket, &QAbstractSocket::disconnected, socket, &QObject::deleteLater);
   QTimer::singleShot(5000, socket, [socket] { if(!socket->property("identified").toBool()) socket->abort(); });
@@ -251,6 +285,7 @@ void lmcTcpNetwork::server_newConnection(void) {
 
 void lmcTcpNetwork::socket_readyRead(void) {
   QTcpSocket* socket = (QTcpSocket*)sender();
+  if(!isRunning || socket->property("networkGeneration").toULongLong() != m_generation) { socket->abort(); return; }
   // Match a complete known ID without consuming partial identifiers or the next frame.
   const QByteArray pending = socket->peek(65536);
   QStringList ids = messageMap.keys();
@@ -298,6 +333,7 @@ void lmcTcpNetwork::socket_readyRead(void) {
     if(!socket->property("legacyScheduled").toBool()) {
       socket->setProperty("legacyScheduled", true);
       QTimer::singleShot(150, socket, [this, socket] {
+        if(!isRunning || socket->property("networkGeneration").toULongLong() != m_generation) { socket->abort(); return; }
         socket->setProperty("legacyScheduled", false);
         if(socket->property("identified").toBool()) return;
         QByteArray raw = socket->peek(1025);
@@ -316,14 +352,11 @@ void lmcTcpNetwork::socket_readyRead(void) {
 
 void lmcTcpNetwork::msgStream_connectionLost(QString* lpszUserId) {
   MsgStream* closingStream = qobject_cast<MsgStream*>(sender());
-  if(closingStream && lpszUserId && lpszUserId->compare(localId) != 0) {
-    MsgStream* activeStream = messageMap.value(*lpszUserId, NULL);
-    if(activeStream && activeStream != closingStream) {
-      // A superseded duplicate stream closed; keep the active stream alive
-      return;
-    }
-    messageMap.remove(*lpszUserId);
-  }
+  if(!closingStream || !lpszUserId) return;
+  if(closingStream == locMsgStream) locMsgStream = nullptr;
+  else if(messageMap.value(*lpszUserId) == closingStream) messageMap.remove(*lpszUserId);
+  else return; // A superseded stream must not remove the current peer or its keys.
+  if(crypto) crypto->removeSession(*lpszUserId);
   emit connectionLost(lpszUserId);
 }
 
@@ -360,6 +393,7 @@ void lmcTcpNetwork::receiveMessage(QString* lpszUserId, QString* lpszAddress, QB
   DatagramHeader* pHeader = NULL;
   if(!Datagram::getHeader(datagram, &pHeader))
     return;
+  std::unique_ptr<DatagramHeader> ownedHeader(pHeader);
 
   pHeader->userId = *lpszUserId;
   pHeader->address = *lpszAddress;
@@ -371,8 +405,8 @@ void lmcTcpNetwork::receiveMessage(QString* lpszUserId, QString* lpszAddress, QB
                   " received from user " + *lpszUserId + " at " + *lpszAddress);
 
   const bool legacyFrame = !datagram.startsWith("PUBKv3") && !datagram.startsWith("HNDv30") && !datagram.startsWith("MSGv30");
-  if(crypto && legacyFrame != crypto->isLegacyCompatibility() && pHeader->type != DT_Message) { delete pHeader; return; }
-  if(crypto && pHeader->type == DT_Message && legacyFrame != crypto->isLegacySession(*lpszUserId)) { delete pHeader; return; }
+  if(crypto && legacyFrame != crypto->isLegacyCompatibility() && pHeader->type != DT_Message) return;
+  if(crypto && pHeader->type == DT_Message && legacyFrame != crypto->isLegacySession(*lpszUserId)) return;
   switch(pHeader->type) {
   case DT_PublicKey:
     //	send a session key back
@@ -410,17 +444,43 @@ void lmcTcpNetwork::addFileSocket(QString* lpszId, QString* lpszUserId, QTcpSock
 }
 
 void lmcTcpNetwork::addMsgSocket(QString* lpszUserId, QTcpSocket* pSocket) {
+  if(!isRunning) { pSocket->abort(); return; }
+  auto* existing = messageMap.value(*lpszUserId);
+  if(existing) {
+    if(existing->property("outgoing").toBool() && localId < *lpszUserId) {
+      const bool established = crypto && crypto->hasSession(lpszUserId);
+      QString id = *lpszUserId, address = pSocket->peerAddress().toString();
+      const int port = existing->property("targetPort").toInt();
+      const auto generation = m_generation;
+      pSocket->abort();
+      if(established) {
+        // A peer may have resumed while our old socket still looks connected.
+        existing->stop();
+        QTimer::singleShot(0, this, [this, id, address, port, generation]() mutable {
+          if(generation == m_generation) addConnection(&id, &address, port);
+        });
+      }
+      return; // Both peers retain the same dialing direction.
+    }
+    disconnect(existing, nullptr, this, nullptr); existing->stop(); existing->deleteLater();
+  }
+  if(crypto) crypto->removeSession(*lpszUserId);
   lmcTrace::write("Accepted connection from user " + *lpszUserId);
   bool ok = false;
   quint32 ipv4 = pSocket->peerAddress().toIPv4Address(&ok);
   QString address = ok ? QHostAddress(ipv4).toString() : pSocket->peerAddress().toString();
   MsgStream* msgStream = new MsgStream(localId, *lpszUserId, address, tcpPort);
+  msgStream->setParent(this);
   connect(msgStream, &MsgStream::connectionLost, this, &lmcTcpNetwork::msgStream_connectionLost);
   connect(msgStream, &MsgStream::messageReceived, this, &lmcTcpNetwork::receiveMessage);
   messageMap.insert(*lpszUserId, msgStream);
   msgStream->init(pSocket);
 
   sendPublicKey(lpszUserId);
+  QTimer::singleShot(10000, msgStream, [this, msgStream, id = *lpszUserId] {
+    QString peer = id;
+    if(messageMap.value(id) == msgStream && (!crypto || !crypto->hasSession(&peer))) msgStream->stop();
+  });
 }
 
 //	Once a new incoming connection is established, the server sends a public key to client

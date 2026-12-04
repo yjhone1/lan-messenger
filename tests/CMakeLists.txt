@@ -57,3 +57,8 @@ add_executable(tst_terminationdiagnostics unit/tst_terminationdiagnostics.cpp)
 target_link_libraries(tst_terminationdiagnostics PRIVATE lmc_core Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME terminationdiagnostics COMMAND tst_terminationdiagnostics)
 set_tests_properties(terminationdiagnostics PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
+add_executable(tst_networkrecovery unit/tst_networkrecovery.cpp)
+target_link_libraries(tst_networkrecovery PRIVATE lmc_core Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME networkrecovery COMMAND tst_networkrecovery)
+set_tests_properties(networkrecovery PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)

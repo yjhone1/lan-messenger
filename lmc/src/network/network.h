@@ -35,6 +35,7 @@
 #include "core/crypto.h"
 #include "core/settings.h"
 #include "messaging/xmlmessage.h"
+#include "resumemonitor.h"
 
 class lmcNetwork : public QObject {
   Q_OBJECT
@@ -58,6 +59,9 @@ public:
   void fileOperation(FileMode mode, QString* lpszUserId, QString* lpszData);
   void sendWebMessage(QString* lpszUrl, QString* lpszData);
   void settingsChanged(void);
+public slots:
+  void requestRecovery(const QString& reason);
+public:
 
   QString ipAddress;
   QString subnetMask;
@@ -83,6 +87,7 @@ private slots:
   void web_receiveMessage(QString* lpszData);
 
 private:
+  void rebuildConnection();
   bool getIPAddress(bool verbose = true);
   bool getIPAddress(QNetworkInterface* pNetworkInterface, QNetworkAddressEntry* pAddressEntry);
   bool getNetworkInterface(QNetworkInterface* pNetworkInterface);
@@ -104,6 +109,11 @@ private:
   QTimer* pTimer;
   QString interfaceName;
   QNetworkInterface networkInterface;
+  ResumeMonitor* m_resumeMonitor;
+  QTimer* m_recoveryTimer;
+  bool m_running = false;
+  bool m_rebuilding = false;
+  qint64 m_lastRepair = 0;
 };
 
 #endif // NETWORK_H

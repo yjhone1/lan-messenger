@@ -29,6 +29,7 @@
 #include <QTcpServer>
 #include <QTimer>
 #include <QFile>
+#include <QPointer>
 #include "core/shared.h"
 
 /****************************************************************************
@@ -145,6 +146,7 @@ public:
   void init(QTcpSocket* socket);
   void stop(void);
   void sendMessage(QByteArray& data);
+  bool isConnected() const;
 
 signals:
   void connectionLost(QString* lpszUserId);
@@ -157,7 +159,7 @@ private slots:
   void bytesWritten(qint64 bytes);
 
 private:
-  QTcpSocket* socket;
+  QPointer<QTcpSocket> socket;
   int port;
   QString localId;
   QString peerId;
@@ -167,6 +169,7 @@ private:
   quint32 outDataLen;
   quint32 inDataLen;
   bool reading;
+  bool m_lostEmitted = false;
 };
 
 #endif // NETSTREAMER_H
