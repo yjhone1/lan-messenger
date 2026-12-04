@@ -24,6 +24,7 @@
 
 #ifndef UDPNETWORK_H
 #define UDPNETWORK_H
+#include <QJsonObject>
 
 #include <QObject>
 #include <QUdpSocket>
@@ -42,6 +43,7 @@ public:
   explicit lmcUdpNetwork(QObject* parent = nullptr);
   ~lmcUdpNetwork(void);
 
+  QJsonObject diagnostics() const;
   void init(int nPort = 0);
   void start(void);
   void stop(void);

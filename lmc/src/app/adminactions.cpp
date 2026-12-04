@@ -61,6 +61,7 @@ QJsonObject lmcCore::adminSnapshot() const {
       {"현재에이전트정책_종료성공과는별개", policy},
       {"최근운영기록_최대200개", AdminAudit::recent()},
       {"종료원인점검", TerminationDiagnostics::snapshot()},
+      {"목록연결설정점검", pMessaging->connectionDiagnostics()},
       {"안내", "읽기 전용입니다. 차단 성공/실패와 오류는 category/result/detail을 확인하십시오. Linux의 차단 성공은 SIGTERM 전달 성공이며 실제 종료와는 다를 수 있습니다."}};
 }
 

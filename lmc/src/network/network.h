@@ -36,6 +36,7 @@
 #include "core/settings.h"
 #include "messaging/xmlmessage.h"
 #include "resumemonitor.h"
+#include <QJsonObject>
 
 class lmcNetwork : public QObject {
   Q_OBJECT
@@ -52,6 +53,7 @@ public:
   void sendBroadcast(QString* lpszData);
   void addConnection(QString* lpszUserId, QString* lpszAddress, int nPort = 0);
   int tcpServerPort(void) const;
+  QJsonObject diagnostics() const;
   void sendMessage(QString* lpszReceiverId, QString* lpszAddress, QString* lpszData);
   bool canSendTo(QString* lpszReceiverId);
   void initSendFile(QString* lpszReceiverId, QString* lpszAddress, QString* lpszData, int nPort = 0);
@@ -114,6 +116,8 @@ private:
   bool m_running = false;
   bool m_rebuilding = false;
   qint64 m_lastRepair = 0;
+  quint64 m_discoveryCount = 0;
+  QString m_lastDiscoveryUtc;
 };
 
 #endif // NETWORK_H

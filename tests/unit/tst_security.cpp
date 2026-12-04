@@ -137,7 +137,16 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   QCOMPARE(QJsonDocument::fromJson(raw->toPlainText().toUtf8()).object(), snapshot);
   int tables = 0;
   for(auto* frame : report->document()->rootFrame()->childFrames()) if(qobject_cast<QTextTable*>(frame)) ++tables;
-  QCOMPARE(tables, 3);
+  QCOMPARE(tables, 4);
+  auto* expiry = window.findChild<QTimer*>("adminReportExpiry");
+  QVERIFY(expiry && expiry->isActive());
+  QCOMPARE(expiry->interval(), 600000);
+  QVERIFY(QMetaObject::invokeMethod(expiry, "timeout", Qt::DirectConnection));
+  QVERIFY(report->toPlainText().contains("조회 시간이 만료"));
+  QCOMPARE(raw->toPlainText(), report->toPlainText());
+  QCOMPARE(termination->toPlainText(), report->toPlainText());
+  QVERIFY(!expiry->isActive());
+  window.showAdminDiagnostics("report-peer", snapshot);
   window.adminDiagnosticsStatus("report-peer", "인증 실패");
   QCOMPARE(report->toPlainText(), QString("인증 실패"));
   QCOMPARE(raw->toPlainText(), QString("인증 실패"));

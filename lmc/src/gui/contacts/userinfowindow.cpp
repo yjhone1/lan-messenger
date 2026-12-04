@@ -78,6 +78,23 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
     row(key == "메신저연결" ? "메신저 연결" : key == "수신가능" ? "수신 가능" : "에이전트 감시 동작",
         value.isBool() ? (value.toBool() ? "예" : "아니요") : "정보 없음");
   }
+  html += "</table><h3>사용자 목록·연결 설정 점검</h3><p>조회 결과는 인증 후 10분 동안 표시됩니다.</p>";
+  const auto connection = snapshot.value("목록연결설정점검").toObject();
+  html += "<table border='1' cellspacing='0' cellpadding='6' width='100%'>";
+  const auto showObject = [&](const QJsonObject& object, const QString& prefix) {
+    for(auto it = object.begin(); it != object.end(); ++it) {
+      if(it.value().isObject()) continue;
+      row(prefix + it.key(), it.value().isBool() ? (it.value().toBool() ? "예" : "아니요") : it.value().toVariant().toString());
+    }
+  };
+  showObject(connection, {});
+  showObject(connection.value("실제UDP").toObject(), "UDP / ");
+  const auto saved = connection.value("저장설정").toObject();
+  for(auto it = saved.begin(); it != saved.end(); ++it) {
+    const auto field = it.value().toObject();
+    row(it.key(), field.value("출처").toString() + " / " + field.value("값").toString());
+  }
+  if(connection.isEmpty()) row("수집 상태", "상대 PC에서 설정 점검 자료를 제공하지 않았습니다.");
   html += "</table><h3>AI 에이전트 정책</h3><p>허용·차단 설정이며, 실제 프로세스 종료 성공 여부와는 별개입니다.</p>"
       "<table border='1' cellspacing='0' cellpadding='6' width='100%'><tr><th>에이전트 식별자</th><th>정책</th></tr>";
   const auto policy = snapshot.value("현재에이전트정책_종료성공과는별개").toObject();
@@ -341,17 +358,23 @@ void lmcUserInfoWindow::showAdminDiagnostics(const QString& target, const QJsonO
   m_terminationReport->setHtml(terminationReport(snapshot));
   m_adminViews->setCurrentIndex(0);
   if(width() < 900) resize(900, qMax(height(), 640));
-  const quint64 generation = ++m_diagnosticsGeneration;
-  QTimer::singleShot(60000, this, [this, generation] {
-    if(generation == m_diagnosticsGeneration && m_adminDetails)
+  ++m_diagnosticsGeneration;
+  if(!m_reportExpiry) {
+    m_reportExpiry = new QTimer(this);
+    m_reportExpiry->setObjectName("adminReportExpiry");
+    m_reportExpiry->setSingleShot(true);
+    connect(m_reportExpiry, &QTimer::timeout, this, [this] {
       clearAdminDiagnostics(tr("잠김: 조회 시간이 만료되었습니다. 다시 인증하십시오."));
-  });
+    });
+  }
+  m_reportExpiry->start(10 * 60 * 1000);
 }
 void lmcUserInfoWindow::adminDiagnosticsStatus(const QString& target, const QString& text) {
   if(target == m_targetUserId && m_adminDetails) { ++m_diagnosticsGeneration; clearAdminDiagnostics(text); }
 }
 
 void lmcUserInfoWindow::clearAdminDiagnostics(const QString& text) {
+  if(m_reportExpiry) m_reportExpiry->stop();
   if(m_adminDetails) m_adminDetails->setPlainText(text);
   if(m_adminReport) m_adminReport->setPlainText(text);
   if(m_terminationReport) m_terminationReport->setPlainText(text);

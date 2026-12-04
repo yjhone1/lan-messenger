@@ -515,3 +515,9 @@ void lmcMessaging::resendMessage(MessageType type, qint64 msgId, QString* lpszUs
 
   prepareMessage(type, msgId, true, lpszUserId, pMessage);
 }
+
+QJsonObject lmcMessaging::connectionDiagnostics() const {
+  auto result = pNetwork->diagnostics();
+  result["인식한사용자수"] = int(userList.size());
+  return result;
+}
