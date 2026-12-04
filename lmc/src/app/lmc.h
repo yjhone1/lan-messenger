@@ -51,6 +51,7 @@
 #include "remote/remoteviewerwindow.h"
 #include "security/aiagentblocker.h"
 #include "security/adminauth.h"
+#include "security/agentmanagerdialog.h"
 
 class lmcCore : public QObject {
   Q_OBJECT
@@ -90,6 +91,7 @@ private slots:
   void chatRoomWindow_closed(QString* lpszThreadId);
   void startRemoteDesktop(QString* lpszUserId);
   void requestAdminDiagnostics(QString* lpszUserId);
+  void requestAgentManagement(QString* lpszUserId);
   void onViewerClosed(const QString& targetUserId);
   void onAgentProcessBlocked(const QString& agentKey,
                              const QString& agentName,
@@ -97,7 +99,9 @@ private slots:
                              qint64 pid);
 
 private:
-  void beginAdminAction(const QString& target, const QString& action);
+  void beginAdminAction(const QString& target, const QString& action, const QJsonObject& command = {});
+  void agentManagementResult(const QString& target, const QJsonObject& result);
+  void adminActionStatus(const QString& target, const QString& action, const QString& text);
   void processAdminMessage(MessageType type, QString* peer, XmlMessage* message);
   QJsonObject adminSnapshot() const;
   void stop(void);
@@ -140,7 +144,8 @@ private:
   QPointer<RemoteServer> pRemoteServer;
   QString remoteHostPeer;
   AdminAuth m_adminAuth;
-  struct AdminRequest { QString password, action, nonce; QByteArray key; quint64 serial; };
+  struct AdminRequest { QString password, action, nonce; QByteArray key; quint64 serial; QJsonObject command; };
+  QPointer<AgentManagerDialog> m_agentManager;
   QMap<QString, AdminRequest> m_adminRequests;
   quint64 m_adminSerial = 0;
   QMap<QString, quint64> pendingRemoteRequests;

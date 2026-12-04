@@ -23,6 +23,7 @@
 #define AIAGENTBLOCKER_H
 
 #include <QList>
+#include <QJsonObject>
 #include <QMap>
 #include <QObject>
 #include <QString>
@@ -74,6 +75,9 @@ public:
   void start(int intervalMs = 3000);
   void stop();
   bool monitoring() const { return m_scanTimer->isActive(); }
+  QJsonObject managementSnapshot() const;
+  // Caller must authenticate the target administrator before accepting a command.
+  QJsonObject applyManagementCommand(const QJsonObject& command);
 
 public slots:
   int enforceNow();

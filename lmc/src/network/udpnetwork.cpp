@@ -215,3 +215,15 @@ void lmcUdpNetwork::setDefaultBroadcast(void) {
   quint32 invMask = ~(subnetMask.toIPv4Address());
   defBroadcast = QHostAddress((ipv4 | invMask));
 }
+
+QJsonObject lmcUdpNetwork::diagnostics() const {
+  QStringList targets;
+  for(const auto& address : broadcastList) {
+    if(targets.size() >= 32) break;
+    targets << address.toString();
+  }
+  return {{"설정포트", int(nUdpPort)}, {"수신소켓포트", int(pUdpReceiver->localPort())},
+      {"수신소켓바인딩", pUdpReceiver->state() == QAbstractSocket::BoundState},
+      {"멀티캐스트주소", multicastAddress.toString()},
+      {"기본브로드캐스트", defBroadcast.toString()}, {"추가브로드캐스트_최대32개", targets.join(", ")}};
+}

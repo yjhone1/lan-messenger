@@ -235,6 +235,8 @@ void lmcNetwork::rebuildConnection() {
 }
 
 void lmcNetwork::udp_receiveBroadcast(DatagramHeader* pHeader, QString* lpszData) {
+  ++m_discoveryCount;
+  m_lastDiscoveryUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
   emit broadcastReceived(pHeader, lpszData);
 }
 
@@ -456,4 +458,33 @@ bool lmcNetwork::getNetworkAddressEntry(QNetworkAddressEntry* pAddressEntry) {
   }
 
   return false;
+}
+
+QJsonObject lmcNetwork::diagnostics() const {
+  QJsonObject saved;
+  // Explicit allowlist: never export credentials, personal settings or chat history.
+  const auto field = [&](const char* key, const QVariant& fallback) {
+    const auto value = pSettings->value(key, fallback);
+    saved[QString::fromLatin1(key)] = QJsonObject{
+        {"출처", pSettings->contains(key) ? "저장된 설정" : "기본값"},
+        {"값", value.toString().left(512)}};
+  };
+  if(pSettings) {
+    field(IDS_CONNECTION, IDS_CONNECTION_VAL);
+    field(IDS_PROTOCOLMODE, IDS_PROTOCOLMODE_VAL);
+    field(IDS_LEGACYCOMPAT, IDS_LEGACYCOMPAT_VAL);
+    field(IDS_UDPPORT, IDS_UDPPORT_VAL);
+    field(IDS_TCPPORT, IDS_TCPPORT_VAL);
+    field(IDS_MULTICAST, IDS_MULTICAST_VAL);
+    field(IDS_HISTORY, IDS_HISTORY_VAL);
+  }
+  return {{"설정파일", pSettings ? pSettings->fileName() : QString()},
+      {"설정읽기상태", pSettings ? int(pSettings->status()) : -1},
+      {"저장설정", saved}, {"실제프로토콜", pCrypto->isLegacyCompatibility() ? "Legacy v1.0" : "Strict v3.0"},
+      {"실제TCP수신포트", pTcpNetwork->serverPort()},
+      {"실제UDP", pUdpNetwork->diagnostics()},
+      {"현재IP", ipAddress}, {"현재서브넷", subnetMask},
+      {"현재어댑터", networkInterface.humanReadableName()},
+      {"검색신호수신횟수", double(m_discoveryCount)}, {"마지막검색신호_UTC", m_lastDiscoveryUtc},
+      {"안내", "현재 실행에서 관측한 값입니다. 검색 신호 수신은 사용자 등록 성공을 의미하지 않습니다. 설정·히스토리 삭제 후 목록이 복구되었더라도 원인을 확정할 수 없습니다. 초기화 전후 보고서를 비교하십시오. 채팅 내용은 수집하지 않으며 설정을 자동 삭제하지 않습니다."}};
 }

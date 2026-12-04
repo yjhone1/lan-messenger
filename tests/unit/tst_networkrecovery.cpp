@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
 #include <QTemporaryDir>
+#include <QJsonDocument>
 #include "network/resumemonitor.h"
 #include "network/tcpnetwork.h"
 #include "network/network.h"
+#include "messaging/messaging.h"
+#include "messaging/message.h"
 
 static quint16 freePort() {
   QTcpServer server;
@@ -19,6 +22,30 @@ private slots:
     QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
     QStandardPaths::setTestModeEnabled(true);
     qRegisterMetaType<QString*>("QString*");
+  }
+  void diagnosticsDistinguishDefaultsAndExcludeSecrets() {
+    lmcSettings saved;
+    saved.remove(IDS_PROTOCOLMODE);
+    saved.setValue("Security/TestCredential", "diagnostic-secret-sentinel");
+    saved.setValue("History/TestMessage", "private-chat-sentinel");
+    saved.sync();
+    lmcNetwork network;
+    XmlMessage init;
+    network.init(&init);
+    auto snapshot = network.diagnostics();
+    QCOMPARE(snapshot.value("저장설정").toObject().value(IDS_PROTOCOLMODE).toObject().value("출처").toString(), QString("기본값"));
+    const auto json = QJsonDocument(snapshot).toJson();
+    QVERIFY(!json.contains("diagnostic-secret-sentinel"));
+    QVERIFY(!json.contains("private-chat-sentinel"));
+    saved.setValue(IDS_PROTOCOLMODE, "Strict v3.0"); saved.sync();
+    lmcNetwork strict; strict.init(&init);
+    snapshot = strict.diagnostics();
+    QCOMPARE(snapshot.value("실제프로토콜").toString(), QString("Strict v3.0"));
+    QCOMPARE(snapshot.value("저장설정").toObject().value(IDS_PROTOCOLMODE).toObject().value("출처").toString(), QString("저장된 설정"));
+    QCOMPARE(snapshot.value("검색신호수신횟수").toInt(), 0);
+    QCOMPARE(snapshot.value("실제TCP수신포트").toInt(), 0);
+    saved.remove("Security/TestCredential"); saved.remove("History/TestMessage");
+    saved.remove(IDS_PROTOCOLMODE); saved.sync();
   }
   void saverDoesNotDisconnectAndResumeSignalsAreObservable() {
     ResumeMonitor monitor;
@@ -61,8 +88,14 @@ private slots:
     network.start(); QVERIFY(network.serverPort()>0); network.stop();
     qDeleteAll(clients);
   }
+  void freshAuthenticatedMessagingWorksAfterTransportRestart_data() {
+    QTest::addColumn<bool>("legacy");
+    QTest::newRow("strict") << false;
+    QTest::newRow("legacy") << true;
+  }
   void freshAuthenticatedMessagingWorksAfterTransportRestart() {
-    lmcCrypto ca,cb; ca.setLegacyCompatibility(false); cb.setLegacyCompatibility(false);
+    QFETCH(bool,legacy);
+    lmcCrypto ca,cb; ca.setLegacyCompatibility(legacy); cb.setLegacyCompatibility(legacy);
     QVERIFY(!ca.generateRSA().isEmpty()); QVERIFY(!cb.generateRSA().isEmpty());
     lmcTcpNetwork a,b;
     QString aid("a-peer"),bid("b-peer"),host("127.0.0.1");
@@ -138,6 +171,34 @@ private slots:
     QCOMPARE(errors,1);
     QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
     QCOMPARE(network.findChildren<FileSender*>().size(),0);
+  }
+  void contactListsPopulateAfterLegacyDiscovery() {
+    lmcSettings settings;
+    settings.setValue(IDS_PROTOCOLMODE,"Legacy v1.0");
+    settings.setValue(IDS_LEGACYCOMPAT,true);
+    const auto setup = [&](lmcMessaging& messenger,const QString& id) {
+      QUdpSocket reserve;
+      if(!reserve.bind(QHostAddress(QHostAddress::LocalHost),quint16(0))) return false;
+      const int port=reserve.localPort(); reserve.close();
+      settings.setValue(IDS_TCPPORT,QString::number(freePort())); settings.setValue(IDS_UDPPORT,port); settings.sync();
+      XmlMessage init; messenger.init(&init);
+      messenger.localUser->id=id; messenger.localUser->name=id;
+      messenger.findChild<lmcNetwork*>()->setLocalId(&messenger.localUser->id);
+      messenger.start(); messenger.localUser->address="127.0.0.1";
+      return messenger.isConnected()&&messenger.canReceive();
+    };
+    lmcMessaging a,b;
+    if(!setup(a,"a-legacy-fixture") || !setup(b,"b-legacy-fixture")) { a.stop(); b.stop(); QSKIP("No local adapter for bind-only discovery test"); }
+    const auto announce = [](lmcMessaging& target,lmcMessaging& peer) {
+      XmlMessage announce;
+      announce.addData(XN_TCPPORT,QString::number(peer.findChild<lmcNetwork*>()->tcpServerPort()));
+      QString wire=Message::addHeader(MT_Announce,1,&peer.localUser->id,nullptr,&announce);
+      DatagramHeader header(DT_Broadcast,peer.localUser->id,"127.0.0.1");
+      return QMetaObject::invokeMethod(&target,"receiveBroadcast",Qt::DirectConnection,Q_ARG(DatagramHeader*,&header),Q_ARG(QString*,&wire));
+    };
+    QVERIFY(announce(a,b)); QVERIFY(announce(b,a));
+    QTRY_VERIFY_WITH_TIMEOUT(a.getUser(&b.localUser->id)!=nullptr && b.getUser(&a.localUser->id)!=nullptr,15000);
+    a.stop(); b.stop();
   }
 };
 QTEST_MAIN(TstNetworkRecovery)

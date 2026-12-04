@@ -142,6 +142,7 @@ public:
   void start(void);
   void update(void);
   void stop(void);
+  QJsonObject connectionDiagnostics() const;
   bool isConnected(void);
   bool canReceive(void);
   void setLoopback(bool on);
