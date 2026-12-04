@@ -403,6 +403,16 @@ bool lmcCrypto::hasSession(QString* lpszUserId) {
   return encryptMap.contains(*lpszUserId);
 }
 
+void lmcCrypto::removeSession(const QString& id) {
+  encryptMap.remove(id); decryptMap.remove(id);
+  sessionKeyMap.remove(id); sessionIvMap.remove(id); strictSessions.remove(id);
+  sendKeys.remove(id); receiveKeys.remove(id); sendSequences.remove(id); receiveSequences.remove(id);
+}
+void lmcCrypto::clearSessions() {
+  const auto ids = encryptMap.keys();
+  for(const auto& id : ids) removeSession(id);
+}
+
 // Strict sessions use directional keys and monotonically increasing authenticated sequence numbers.
 void lmcCrypto::initAuthenticatedSession(const QString& id, const QByteArray& key, bool initiator) {
   strictSessions[id] = !legacyCompatMode;

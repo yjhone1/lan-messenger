@@ -24,6 +24,8 @@
 
 #include "core/trace.h"
 #include "network.h"
+#include "security/adminaudit.h"
+#include "security/terminationdiagnostics.h"
 
 lmcNetwork::lmcNetwork(QObject* parent)
     : QObject(parent) {
@@ -44,9 +46,19 @@ lmcNetwork::lmcNetwork(QObject* parent)
   interfaceName = QString();
   isConnected = false;
   canReceive = false;
+  pSettings = nullptr;
+  m_resumeMonitor = new ResumeMonitor(this);
+  m_recoveryTimer = new QTimer(this);
+  m_recoveryTimer->setSingleShot(true);
+  connect(m_resumeMonitor, &ResumeMonitor::recoveryRequested, this, &lmcNetwork::requestRecovery);
+  connect(m_recoveryTimer, &QTimer::timeout, this, &lmcNetwork::rebuildConnection);
 }
 
 lmcNetwork::~lmcNetwork(void) {
+  stop();
+  pTcpNetwork->setCrypto(nullptr);
+  delete pCrypto;
+  delete pSettings;
 }
 
 void lmcNetwork::init(XmlMessage* pInitParams) {
@@ -75,11 +87,15 @@ void lmcNetwork::init(XmlMessage* pInitParams) {
 }
 
 void lmcNetwork::start(void) {
+  if(m_running) return;
+  m_running = true;
   lmcTrace::write("Network started");
   pCrypto->generateRSA();
 
-  pTimer = new QTimer(this);
-  connect(pTimer, &QTimer::timeout, this, &lmcNetwork::timer_timeout);
+  if(!pTimer) {
+    pTimer = new QTimer(this);
+    connect(pTimer, &QTimer::timeout, this, &lmcNetwork::timer_timeout);
+  }
   pTimer->start(2000);
 
   pUdpNetwork->setCrypto(pCrypto);
@@ -92,13 +108,19 @@ void lmcNetwork::start(void) {
     pTcpNetwork->start();
     canReceive = pUdpNetwork->canReceive;
   }
+  m_resumeMonitor->start();
 }
 
 void lmcNetwork::stop(void) {
-  pTimer->stop();
+  m_running = false;
+  m_recoveryTimer->stop();
+  m_resumeMonitor->stop();
+  if(pTimer) pTimer->stop();
 
   pUdpNetwork->stop();
   pTcpNetwork->stop();
+  pCrypto->clearSessions();
+  isConnected = false; canReceive = false;
 
   lmcTrace::write("Network stopped");
 }
@@ -173,28 +195,43 @@ void lmcNetwork::settingsChanged(void) {
 }
 
 void lmcNetwork::timer_timeout(void) {
-  bool prev = isConnected;
-  isConnected = getIPAddress(false);
+  if(!m_running || m_rebuilding || m_recoveryTimer->isActive()) return;
+  const QString previous = interfaceName + "/" + ipAddress + "/" + subnetMask;
+  const bool adapterReady = getIPAddress(false);
+  const bool changed = previous != interfaceName + "/" + ipAddress + "/" + subnetMask;
+  const bool needsRepair = changed || adapterReady != isConnected || (adapterReady && (!canReceive || pTcpNetwork->serverPort() == 0));
+  if(needsRepair && (changed || QDateTime::currentMSecsSinceEpoch() - m_lastRepair >= 5000)) rebuildConnection();
+}
 
-  if(prev != isConnected) {
-    lmcTrace::write("Network interface selected: " + (networkInterface.isValid() ? networkInterface.humanReadableName() : "None") +
-                    "\nIP address obtained: " + (ipAddress.isEmpty() ? "NULL" : ipAddress) +
-                    "\nSubnet mask obtained: " + (subnetMask.isEmpty() ? "NULL" : subnetMask) +
-                    "\nConnection status: " + (isConnected ? "OK" : "Fail"));
-
-    if(isConnected) {
-      pUdpNetwork->setMulticastInterface(networkInterface);
-      pUdpNetwork->setIPAddress(ipAddress, subnetMask);
-      pUdpNetwork->start();
-      pTcpNetwork->setIPAddress(ipAddress);
-      pTcpNetwork->start();
-      canReceive = pUdpNetwork->canReceive;
-    } else {
-      pUdpNetwork->stop();
-      pTcpNetwork->stop();
-    }
-    emit connectionStateChanged();
+void lmcNetwork::requestRecovery(const QString& reason) {
+  if(!m_running || m_rebuilding || m_recoveryTimer->isActive()) return;
+  if(isConnected && QDateTime::currentMSecsSinceEpoch() - m_lastRepair < 2000) return;
+  AdminAudit::record("network", "recovery", reason.left(180));
+  TerminationDiagnostics::activity("통신 복구 요청: " + reason);
+  m_recoveryTimer->start(750); // Merge automatic-resume, user-resume and unlock notifications.
+}
+void lmcNetwork::rebuildConnection() {
+  if(!m_running || m_rebuilding) return;
+  m_rebuilding = true;
+  m_lastRepair = QDateTime::currentMSecsSinceEpoch();
+  const bool wasConnected = isConnected;
+  isConnected = false; canReceive = false;
+  if(wasConnected) emit connectionStateChanged();
+  pUdpNetwork->stop();
+  pTcpNetwork->stop();
+  pCrypto->clearSessions();
+  if(getIPAddress(false)) {
+    pUdpNetwork->setMulticastInterface(networkInterface);
+    pUdpNetwork->setIPAddress(ipAddress, subnetMask);
+    pUdpNetwork->settingsChanged(); // Rebuild subnet broadcast targets, not accumulated old addresses.
+    pUdpNetwork->start();
+    pTcpNetwork->setIPAddress(ipAddress); pTcpNetwork->start();
+    canReceive = pUdpNetwork->canReceive;
+    isConnected = canReceive && pTcpNetwork->serverPort() > 0;
   }
+  AdminAudit::record("network", isConnected ? "recovered" : "retry", isConnected ? "통신 소켓 재생성 완료. 상대방 재검색 시작" : "네트워크 준비 대기. 자동 재시도 예정");
+  if(isConnected) emit connectionStateChanged();
+  m_rebuilding = false;
 }
 
 void lmcNetwork::udp_receiveBroadcast(DatagramHeader* pHeader, QString* lpszData) {
@@ -206,7 +243,7 @@ void lmcNetwork::tcp_newConnection(QString* lpszUserId, QString* lpszAddress) {
 }
 
 void lmcNetwork::tcp_connectionLost(QString* lpszUserId) {
-  emit connectionLost(lpszUserId);
+  if(m_running) emit connectionLost(lpszUserId);
 }
 
 void lmcNetwork::tcp_receiveMessage(DatagramHeader* pHeader, QString* lpszData) {
@@ -214,7 +251,7 @@ void lmcNetwork::tcp_receiveMessage(DatagramHeader* pHeader, QString* lpszData) 
 }
 
 void lmcNetwork::tcp_receiveProgress(QString* lpszUserId, QString* lpszData) {
-  emit progressReceived(lpszUserId, lpszData);
+  if(m_running) emit progressReceived(lpszUserId, lpszData);
 }
 
 void lmcNetwork::web_receiveMessage(QString* lpszData) {
@@ -231,9 +268,8 @@ bool lmcNetwork::getIPAddress(bool verbose) {
       subnetMask = addressEntry.netmask().toString();
       return true;
     }
-    ipAddress = QString();
-    subnetMask = QString();
-    return false;
+    // The remembered adapter may stay present but down after sleep or a Wi-Fi/Ethernet switch.
+    interfaceName.clear();
   }
 
   // Currently, not using preferred connection, since using preferred connection is not

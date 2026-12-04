@@ -143,6 +143,13 @@ void lmcMessaging::newConnection(QString* lpszUserId, QString* lpszAddress) {
 void lmcMessaging::connectionLost(QString* lpszUserId) {
   lmcTrace::write("Connection to user " + *lpszUserId + " lost");
   removeUser(*lpszUserId);
+  if(!m_discoveryScheduled) {
+    m_discoveryScheduled = true;
+    QTimer::singleShot(1000, this, [this] {
+      m_discoveryScheduled = false;
+      if(isConnected()) sendBroadcast(MT_Announce, nullptr);
+    });
+  }
 }
 
 void lmcMessaging::sendUserData(MessageType type, QueryOp op, QString* lpszUserId, QString* lpszAddress) {

@@ -217,6 +217,7 @@ private:
   int nTimeout;
   int nMaxRetry;
   bool loopback;
+  bool m_discoveryScheduled = false;
   QMap<QString, QString> userGroupMap;
 };
 

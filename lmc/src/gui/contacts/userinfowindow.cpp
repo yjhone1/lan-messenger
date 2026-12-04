@@ -44,7 +44,8 @@ QString reportLabel(const QString& value) {
   static const QMap<QString, QString> labels = {
     {"network", "통신"}, {"admin", "관리자"}, {"agent", "AI 에이전트"}, {"agents", "AI 에이전트"},
     {"state", "상태"}, {"error", "오류"}, {"failure", "실패"}, {"success", "성공"},
-    {"configuration", "설정"}, {"authentication", "인증"}, {"read", "조회"}, {"denied", "거부"}};
+    {"configuration", "설정"}, {"authentication", "인증"}, {"read", "조회"}, {"denied", "거부"},
+    {"recovery", "통신 복구 요청"}, {"recovered", "통신 복구 완료"}, {"retry", "재시도 대기"}};
   return labels.value(value, value.isEmpty() ? QStringLiteral("정보 없음") : value);
 }
 QString reportDetail(const QString& value) {

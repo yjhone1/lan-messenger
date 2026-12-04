@@ -87,6 +87,7 @@ private:
   QString localId;
   lmcCrypto* crypto;
   QHostAddress ipAddress;
+  quint64 m_generation = 0;
 };
 
 #endif // TCPNETWORK_H

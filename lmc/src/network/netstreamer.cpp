@@ -353,6 +353,9 @@ void MsgStream::init(void) {
   connect(socket, &QAbstractSocket::disconnected, this, &MsgStream::disconnected);
   connect(socket, &QIODevice::readyRead, this, &MsgStream::readyRead);
   connect(socket, &QIODevice::bytesWritten, this, &MsgStream::bytesWritten);
+  connect(socket, &QAbstractSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
+    if(socket && socket->state() == QAbstractSocket::UnconnectedState) disconnected();
+  });
 
   QHostAddress hostAddress(peerAddress);
   socket->connectToHost(hostAddress, port);
@@ -360,17 +363,21 @@ void MsgStream::init(void) {
 
 void MsgStream::init(QTcpSocket* socket) {
   this->socket = socket;
+  socket->setParent(this);
   connect(socket, &QAbstractSocket::disconnected, this, &MsgStream::disconnected);
   connect(this->socket, &QIODevice::readyRead, this, &MsgStream::readyRead);
   connect(socket, &QIODevice::bytesWritten, this, &MsgStream::bytesWritten);
 }
 
 void MsgStream::stop(void) {
-  if(socket && socket->isOpen())
-    socket->close();
+  if(socket) socket->abort();
+  disconnected();
 }
 
+bool MsgStream::isConnected() const { return socket && socket->state() == QAbstractSocket::ConnectedState; }
+
 void MsgStream::sendMessage(QByteArray& data) {
+  if(!isConnected()) return;
   qint32 dataLen = sizeof(quint32) + data.length();
   outDataLen += dataLen;
   outData.resize(dataLen);
@@ -397,12 +404,15 @@ void MsgStream::connected(void) {
 }
 
 void MsgStream::disconnected(void) {
+  if(m_lostEmitted) return;
+  m_lostEmitted = true;
   emit connectionLost(&peerId);
+  deleteLater();
 }
 
 void MsgStream::readyRead(void) {
-  qint64 available = socket->bytesAvailable();
-  while(available > 0) {
+  while(socket && socket->bytesAvailable() > 0) {
+    qint64 available = socket->bytesAvailable();
     if(!reading) {
       if(available < (qint64)sizeof(quint32))
         break;
