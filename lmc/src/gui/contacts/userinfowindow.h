@@ -33,6 +33,7 @@
 #include <QJsonObject>
 #include <QTextBrowser>
 #include <QTimer>
+#include "security/adminviewsession.h"
 #include "ui_userinfowindow.h"
 #include "core/shared.h"
 #include "core/settings.h"
@@ -44,7 +45,7 @@ class lmcUserInfoWindow : public QDialog {
   Q_OBJECT
 
 public:
-  lmcUserInfoWindow(QWidget* parent = 0);
+  lmcUserInfoWindow(QWidget* parent = 0, AdminViewSession::AddressProvider addresses = {});
   ~lmcUserInfoWindow();
 
   void init(void);
@@ -82,7 +83,8 @@ private:
   QTabWidget* m_adminViews = nullptr;
   QPushButton* m_adminRefresh = nullptr;
   quint64 m_diagnosticsGeneration = 0;
-  QTimer* m_reportExpiry = nullptr;
+  AdminViewSession* m_reportSession;
+  QJsonObject m_savedSnapshot;
 };
 
 #endif // USERINFOWINDOW_H

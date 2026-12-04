@@ -25,6 +25,7 @@
 #include "userinfowindow.h"
 #include "capture/capturewindow.h"
 #include <QFrame>
+#include <QTextCursor>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QTimer>
@@ -78,7 +79,7 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
     row(key == "메신저연결" ? "메신저 연결" : key == "수신가능" ? "수신 가능" : "에이전트 감시 동작",
         value.isBool() ? (value.toBool() ? "예" : "아니요") : "정보 없음");
   }
-  html += "</table><h3>사용자 목록·연결 설정 점검</h3><p>조회 결과는 인증 후 10분 동안 표시됩니다.</p>";
+  html += "</table><h3>사용자 목록·연결 설정 점검</h3><p>조회 PC가 192.168.10.212이면 자동 잠금 없이 저장할 수 있으며, 다른 PC는 1분 후 잠깁니다.</p>";
   const auto connection = snapshot.value("목록연결설정점검").toObject();
   html += "<table border='1' cellspacing='0' cellpadding='6' width='100%'>";
   const auto showObject = [&](const QJsonObject& object, const QString& prefix) {
@@ -198,10 +199,14 @@ QString terminationReport(const QJsonObject& snapshot) {
 }
 }
 
-lmcUserInfoWindow::lmcUserInfoWindow(QWidget* parent)
+lmcUserInfoWindow::lmcUserInfoWindow(QWidget* parent, AdminViewSession::AddressProvider addresses)
     : QDialog(parent),
       pSettings(nullptr),
       m_isLocalUser(false) {
+  m_reportSession = new AdminViewSession(this, std::move(addresses));
+  connect(m_reportSession, &AdminViewSession::expired, this, [this] {
+    clearAdminDiagnostics(tr("잠김: 조회 시간이 만료되었습니다. 다시 인증하십시오."));
+  });
   ui.setupUi(this);
   layout()->setSizeConstraint(QLayout::SetMinimumSize);
   //	remove the help button from window button group
@@ -253,6 +258,25 @@ void lmcUserInfoWindow::init(void) {
   m_adminDetails->setObjectName("adminDiagnosticsDetails");
   m_adminViews->addTab(m_adminDetails, tr("원문 JSON"));
   adminLayout->addWidget(m_adminViews);
+  const auto addSave = [this](QVBoxLayout* layout, QWidget* parent, const QString& name) {
+    auto* save = new QPushButton(tr("조회 결과 저장…"), parent);
+    save->setObjectName(name);
+    const auto availability = [this, save] {
+      save->setVisible(m_reportSession->designated());
+      save->setEnabled(m_reportSession->canSave());
+    };
+    connect(m_reportSession, &AdminViewSession::availabilityChanged, save, availability);
+    availability(); layout->addWidget(save);
+    connect(save, &QPushButton::clicked, this, [this] {
+      if(!m_reportSession->canSave()) return;
+      QTextDocument document;
+      QTextCursor cursor(&document);
+      cursor.insertHtml(m_adminReport->toHtml()); cursor.insertBlock();
+      cursor.insertHtml(m_terminationReport->toHtml());
+      saveAdminView(this, m_reportSession, document.toHtml(), m_savedSnapshot);
+    });
+  };
+  addSave(adminLayout, adminTab, "adminDiagnosticsSave");
   ui.tabWidget->addTab(adminTab, tr("관리자 상태 조회"));
   auto* terminationTab = new QWidget(ui.tabWidget);
   auto* terminationLayout = new QVBoxLayout(terminationTab);
@@ -263,6 +287,7 @@ void lmcUserInfoWindow::init(void) {
   m_terminationReport->setObjectName("terminationDiagnosticsReport");
   m_terminationReport->setOpenLinks(false); m_terminationReport->setOpenExternalLinks(false);
   terminationLayout->addWidget(m_terminationReport);
+  addSave(terminationLayout, terminationTab, "terminationDiagnosticsSave");
   ui.tabWidget->addTab(terminationTab, tr("종료 원인 점검"));
   const auto requestDiagnostics = [this] {
     ++m_diagnosticsGeneration;
@@ -365,22 +390,18 @@ void lmcUserInfoWindow::showAdminDiagnostics(const QString& target, const QJsonO
   m_adminViews->setCurrentIndex(0);
   if(width() < 900) resize(900, qMax(height(), 640));
   ++m_diagnosticsGeneration;
-  if(!m_reportExpiry) {
-    m_reportExpiry = new QTimer(this);
-    m_reportExpiry->setObjectName("adminReportExpiry");
-    m_reportExpiry->setSingleShot(true);
-    connect(m_reportExpiry, &QTimer::timeout, this, [this] {
-      clearAdminDiagnostics(tr("잠김: 조회 시간이 만료되었습니다. 다시 인증하십시오."));
-    });
-  }
-  m_reportExpiry->start(10 * 60 * 1000);
+  m_savedSnapshot = snapshot;
+  m_savedSnapshot["조회대상"] = QJsonObject{{"사용자ID", m_targetUserId}, {"사용자명", userInfo.data(XN_NAME)},
+      {"PC이름", userInfo.data(XN_HOST)}, {"IP주소", userInfo.data(XN_ADDRESS)}};
+  m_reportSession->begin();
 }
 void lmcUserInfoWindow::adminDiagnosticsStatus(const QString& target, const QString& text) {
   if(target == m_targetUserId && m_adminDetails) { ++m_diagnosticsGeneration; clearAdminDiagnostics(text); }
 }
 
 void lmcUserInfoWindow::clearAdminDiagnostics(const QString& text) {
-  if(m_reportExpiry) m_reportExpiry->stop();
+  m_reportSession->clear();
+  m_savedSnapshot = {};
   if(m_adminDetails) m_adminDetails->setPlainText(text);
   if(m_adminReport) m_adminReport->setPlainText(text);
   if(m_terminationReport) m_terminationReport->setPlainText(text);

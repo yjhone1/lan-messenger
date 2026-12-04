@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "agentmanagerdialog.h"
 #include <QDialogButtonBox>
+#include <QDateTime>
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -14,8 +15,9 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& name, QWidget* parent)
+AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& name, QWidget* parent, AdminViewSession::AddressProvider addresses)
     : QDialog(parent), m_target(target) {
+  m_session = new AdminViewSession(this, std::move(addresses));
   setAttribute(Qt::WA_DeleteOnClose);
   setWindowTitle(tr("AI 에이전트 관리 — %1").arg(name));
   resize(800, 540);
@@ -73,13 +75,26 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
     if(QMessageBox::question(this, tr("항목 삭제"), tr("%1 항목을 삭제하고 이 항목의 차단을 해제하시겠습니까?").arg(entry.value("name").toString())) == QMessageBox::Yes)
       submit({{"op", "remove"}, {"key", entry.value("key")}});
   });
-  auto* expiry = new QTimer(this);
-  expiry->setSingleShot(true);
-  expiry->setObjectName("agentManagerExpiry");
-  expiry->setInterval(600000);
-  connect(expiry, &QTimer::timeout, this, [this] {
-    m_state = {}; m_table->setRowCount(0);
-    setStatus(tr("잠김: 10분이 지났습니다. 다시 조회하십시오."));
+  auto* save = new QPushButton(tr("조회 결과 저장…"), this);
+  save->setObjectName("agentManagerSave");
+  layout->addWidget(save);
+  const auto availability = [this, save] {
+    save->setVisible(m_session->designated()); save->setEnabled(m_session->canSave() && !m_busy);
+  };
+  connect(m_session, &AdminViewSession::availabilityChanged, save, availability);
+  availability();
+  connect(save, &QPushButton::clicked, this, [this] {
+    QString html = "<html><head><meta charset='utf-8'></head><body><h2>AI 에이전트 조회 결과</h2><p>" + windowTitle().toHtmlEscaped() + "</p><table border='1'>";
+    for(int row = 0; row < m_table->rowCount(); ++row) {
+      html += "<tr>";
+      for(int column = 0; column < 4; ++column) html += "<td>" + m_table->item(row, column)->text().toHtmlEscaped() + "</td>";
+      html += "</tr>";
+    }
+    html += "</table><p>응답 수신 시각 (UTC): " + m_receivedUtc.toHtmlEscaped() + "</p></body></html>";
+    saveAdminView(this, m_session, html, {{"target", m_target}, {"receivedUtc", m_receivedUtc}, {"state", m_state}});
+  });
+  connect(m_session, &AdminViewSession::expired, this, [this] {
+    setStatus(tr("잠김: 1분이 지났습니다. 다시 조회하십시오."));
   });
   updateControls();
 }
@@ -87,18 +102,20 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
 void AgentManagerDialog::submit(QJsonObject command) {
   if(m_busy) return;
   if(!command.isEmpty()) command["revision"] = m_state.value("revision");
-  m_busy = true; updateControls();
+  m_busy = true; m_session->clear(); updateControls();
   m_status->setText(tr("대상 PC의 관리자 인증 및 응답 대기 중…"));
   emit operationRequested(command);
 }
 
 void AgentManagerDialog::setStatus(const QString& text) {
+  m_receivedUtc.clear();
   m_state = {}; m_table->setRowCount(0);
-  findChild<QTimer*>("agentManagerExpiry")->stop();
+  m_session->clear();
   m_busy = false; m_status->setText(text); updateControls();
 }
 
 void AgentManagerDialog::setResult(const QJsonObject& result) {
+  m_receivedUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
   m_state = result.value("state").toObject();
   const auto entries = m_state.value("agents").toArray();
   m_table->setRowCount(0);
@@ -109,8 +126,8 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
         entry.value("allowed").toBool() ? tr("허용") : tr("차단"), entry.value("custom").toBool() ? tr("사용자 추가") : tr("기본 제공")};
     for(int column = 0; column < 4; ++column) m_table->setItem(row, column, new QTableWidgetItem(fields.at(column)));
   }
-  findChild<QTimer*>("agentManagerExpiry")->start();
   m_busy = false;
+  m_session->begin();
   m_status->setText(result.value("message").toString(tr("대상 PC의 현재 설정을 조회했습니다.")));
   updateControls();
 }

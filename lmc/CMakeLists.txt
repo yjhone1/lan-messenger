@@ -95,6 +95,8 @@ add_library(lmc_core STATIC
     src/security/adminaudit.cpp
     src/security/terminationdiagnostics.cpp
     src/security/utilitydialog.cpp
+    src/security/adminviewsession.cpp
+    src/security/adminviewsession.h
     src/security/agentmanagerdialog.cpp
     src/security/agentmanagerdialog.h
     src/security/agentadministration.cpp

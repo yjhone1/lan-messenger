@@ -38,6 +38,7 @@ private slots:
   void customAgentLifecycleAndValidation();
   void diagnosticsReportPreservesRecordsAndClearsOnLock();
   void agentManagerWaitsForVerifiedResultsAndLocks();
+  void viewingAddressControlsExpiryAndExport();
 };
 
 void tst_Security::specsContainElevenAgentsIncludingOpenCode() {
@@ -108,7 +109,7 @@ void tst_Security::captureIsAlwaysEnabledUponInstall() {
 }
 
 void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
-  lmcUserInfoWindow window;
+  lmcUserInfoWindow window(nullptr, [] { return QStringList{"192.168.10.211"}; });
   window.init();
   XmlMessage user;
   user.addData(XN_USERID, "report-peer");
@@ -141,10 +142,10 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   int tables = 0;
   for(auto* frame : report->document()->rootFrame()->childFrames()) if(qobject_cast<QTextTable*>(frame)) ++tables;
   QCOMPARE(tables, 4);
-  auto* expiry = window.findChild<QTimer*>("adminReportExpiry");
+  auto* expiry = window.findChild<QTimer*>("adminViewExpiry");
   QVERIFY(expiry && expiry->isActive());
-  QCOMPARE(expiry->interval(), 600000);
-  QVERIFY(QMetaObject::invokeMethod(expiry, "timeout", Qt::DirectConnection));
+  QVERIFY(expiry->interval() <= 60000 && expiry->interval() > 59000);
+  QVERIFY(QMetaObject::invokeMethod(window.findChild<AdminViewSession*>(), "expired", Qt::DirectConnection));
   QVERIFY(report->toPlainText().contains("조회 시간이 만료"));
   QCOMPARE(raw->toPlainText(), report->toPlainText());
   QCOMPARE(termination->toPlainText(), report->toPlainText());
@@ -170,7 +171,7 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
 }
 
 void tst_Security::agentManagerWaitsForVerifiedResultsAndLocks() {
-  AgentManagerDialog dialog("bound-target", "Test PC");
+  AgentManagerDialog dialog("bound-target", "Test PC", nullptr, [] { return QStringList{"192.168.10.211"}; });
   QSignalSpy requests(&dialog, &AgentManagerDialog::operationRequested);
   auto* table = dialog.findChild<QTableWidget*>("agentManagerTable");
   auto* allow = dialog.findChild<QPushButton*>("agentManagerAllow");
@@ -193,12 +194,45 @@ void tst_Security::agentManagerWaitsForVerifiedResultsAndLocks() {
   dialog.setStatus("인증 실패"); QCOMPARE(table->rowCount(), 0);
   QVERIFY(!allow->isEnabled());
   dialog.setResult({{"ok", true}, {"state", state}});
-  auto* expiry = dialog.findChild<QTimer*>("agentManagerExpiry");
-  QVERIFY(expiry && expiry->isActive()); QCOMPARE(expiry->interval(), 600000);
-  QVERIFY(QMetaObject::invokeMethod(expiry, "timeout", Qt::DirectConnection));
+  auto* expiry = dialog.findChild<QTimer*>("adminViewExpiry");
+  QVERIFY(expiry && expiry->isActive()); QVERIFY(expiry->interval() <= 60000 && expiry->interval() > 59000);
+  QVERIFY(QMetaObject::invokeMethod(dialog.findChild<AdminViewSession*>(), "expired", Qt::DirectConnection));
   QCOMPARE(table->rowCount(), 0);
   QVERIFY(dialog.findChild<QLabel*>("agentManagerStatus")->text().contains("잠김"));
   QCOMPARE(dialog.target(), QString("bound-target"));
+}
+
+void tst_Security::viewingAddressControlsExpiryAndExport() {
+  QVERIFY(!AdminViewSession::designatedAddress({"192.168.10.21", "192.168.10.2120", "::ffff:192.168.10.212"}));
+  QVERIFY(AdminViewSession::designatedAddress({"10.1.1.1", "192.168.10.212"}));
+  QStringList addresses{"192.168.10.211"}; qint64 now = 1000;
+  AdminViewSession session(nullptr, [&] { return addresses; }, [&] { return now; });
+  QSignalSpy expired(&session, &AdminViewSession::expired);
+  QVERIFY(!session.canSave()); session.begin();
+  now += 59999; session.refresh(); QCOMPARE(expired.count(), 0);
+  now += 1; session.refresh(); QCOMPARE(expired.count(), 1);
+  addresses = {"192.168.10.212"}; session.refresh();
+  QVERIFY(!session.canSave()); // Address alone never grants access to a locked result.
+  session.begin(); QVERIFY(session.canSave());
+  now += 24 * 60 * 60 * 1000; session.refresh(); QCOMPARE(expired.count(), 1);
+  QVERIFY(!session.findChild<QTimer*>("adminViewExpiry")->isActive());
+  addresses = {"192.168.10.211"}; session.refresh();
+  QCOMPARE(expired.count(), 2); QVERIFY(!session.canSave());
+  lmcUserInfoWindow window(nullptr, [] { return QStringList{"192.168.10.212"}; }); window.init();
+  XmlMessage user; user.addData(XN_USERID, "remote-211"); user.addData(XN_ADDRESS, "192.168.10.211");
+  window.setInfo(&user, "local");
+  auto* save = window.findChild<QPushButton*>("adminDiagnosticsSave");
+  QVERIFY(save && !save->isHidden() && !save->isEnabled());
+  window.showAdminDiagnostics("remote-211", {{"메신저연결", true}});
+  QVERIFY(save->isEnabled());
+  QVERIFY(!window.findChild<QTimer*>("adminViewExpiry")->isActive());
+  window.adminDiagnosticsStatus("remote-211", "인증 실패"); QVERIFY(!save->isEnabled());
+  AgentManagerDialog agents("remote-211", "Remote PC", nullptr, [] { return QStringList{"192.168.10.212"}; });
+  auto* agentSave = agents.findChild<QPushButton*>("agentManagerSave");
+  QVERIFY(agentSave && !agentSave->isHidden() && !agentSave->isEnabled());
+  agents.setResult({{"ok", true}, {"state", QJsonObject{{"agents", QJsonArray{}}}}});
+  QVERIFY(agentSave->isEnabled());
+  agents.setStatus("인증 실패"); QVERIFY(!agentSave->isEnabled());
 }
 
 void tst_Security::customAgentLifecycleAndValidation() {
