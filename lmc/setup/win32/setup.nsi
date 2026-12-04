@@ -21,10 +21,10 @@ SetCompressor /SOLID lzma
   !define ProductName "LAN Messenger"
   !define CompanyName "LAN Messenger"
   !ifndef ProductVersion
-    !define ProductVersion "1.4.0.pr7"
+    !define ProductVersion "1.4.0.pr8"
   !endif
   !ifndef InstallerVersion
-    !define InstallerVersion "1.4.0.7"
+    !define InstallerVersion "1.4.0.8"
   !endif
   !ifndef UniversalBuild
     !define UniversalBuild 0
