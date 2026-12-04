@@ -96,6 +96,10 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
     row(it.key(), field.value("출처").toString() + " / " + field.value("값").toString());
   }
   if(connection.isEmpty()) row("수집 상태", "상대 PC에서 설정 점검 자료를 제공하지 않았습니다.");
+  html += "</table><h3>OpenSSL 버전 점검</h3><table border='1' cellspacing='0' cellpadding='6' width='100%'>";
+  const auto crypto = snapshot.value("암호화라이브러리점검").toObject();
+  showObject(crypto, {});
+  if(crypto.isEmpty()) row("수집 상태", "상대 PC에서 OpenSSL 버전 정보를 제공하지 않았습니다. 해당 기능이 포함된 버전으로 업데이트하십시오.");
   html += "</table><h3>AI 에이전트 정책</h3><p>허용·차단 설정이며, 실제 프로세스 종료 성공 여부와는 별개입니다.</p>"
       "<table border='1' cellspacing='0' cellpadding='6' width='100%'><tr><th>에이전트 식별자</th><th>정책</th></tr>";
   const auto policy = snapshot.value("현재에이전트정책_종료성공과는별개").toObject();

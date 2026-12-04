@@ -40,7 +40,7 @@ set_target_properties(tst_security PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${CMAKE_BINARY_DIR}/tests
 )
 
-add_test(NAME security COMMAND tst_security)
+add_test(NAME security COMMAND tst_security -o "${CMAKE_CURRENT_BINARY_DIR}/security-results.txt,txt")
 set_tests_properties(security PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(tst_remote unit/tst_remote.cpp)
@@ -62,3 +62,5 @@ add_executable(tst_networkrecovery unit/tst_networkrecovery.cpp)
 target_link_libraries(tst_networkrecovery PRIVATE lmc_core Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME networkrecovery COMMAND tst_networkrecovery)
 set_tests_properties(networkrecovery PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
+add_test(NAME version_format COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/version-format.cmake)

@@ -8,10 +8,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _lmc_ver_line LIMIT_COUNT 1)
     string(STRIP "${_lmc_ver_line}" _lmc_ver_default)
 else()
-    set(_lmc_ver_default "1.4.0.5")
+    set(_lmc_ver_default "1.4.0.pr7")
 endif()
 
-project(lan-messenger VERSION ${_lmc_ver_default} LANGUAGES CXX)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LmcVersion.cmake")
+lmc_numeric_version("${_lmc_ver_default}" _lmc_numeric_version)
+project(lan-messenger VERSION ${_lmc_numeric_version} LANGUAGES CXX)
 
 # Synchronize LMC_VERSION with _lmc_ver_default (preserves exact strings like 1.3.02 and overwrites stale CMakeCache.txt).
 set(LMC_VERSION "${_lmc_ver_default}" CACHE STRING "Application display version" FORCE)

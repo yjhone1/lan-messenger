@@ -13,6 +13,7 @@
 
 #include "capture/capturewindow.h"
 #include "security/aiagentblocker.h"
+#include "security/cryptodiagnostics.h"
 #include "core/settings.h"
 #include "app/lmc.h"
 #include "gui/contacts/userinfowindow.h"
@@ -39,6 +40,7 @@ private slots:
   void diagnosticsReportPreservesRecordsAndClearsOnLock();
   void agentManagerWaitsForVerifiedResultsAndLocks();
   void viewingAddressControlsExpiryAndExport();
+  void prVersionsPreserveUpdateOrdering();
 };
 
 void tst_Security::specsContainElevenAgentsIncludingOpenCode() {
@@ -126,12 +128,23 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
       {"최근운영기록_최대200개", QJsonArray{
         QJsonObject{{"time", "2026-11-24T01:55:14.656Z"}, {"category", "network"}, {"result", "error"}, {"detail", detail}},
         QJsonObject{{"detail", injection}}}}};
+  auto crypto = cryptoDiagnostics();
+  QVERIFY(!crypto.value("OpenSSL 빌드 버전").toString().isEmpty());
+  QVERIFY(!crypto.value("OpenSSL 실행 버전").toString().isEmpty());
+  QVERIFY(crypto.value("Qt TLS 지원").isBool());
+  // Exercise the multi-space version strings used by OpenSSL 1.1.1 on every platform.
+  crypto["OpenSSL 실행 버전"] = crypto.value("OpenSSL 실행 버전").toString().replace(" ", "  ");
+  snapshot["암호화라이브러리점검"] = crypto;
   window.showAdminDiagnostics("other-peer", snapshot);
   QVERIFY(!raw->toPlainText().contains(detail));
   window.showAdminDiagnostics("report-peer", snapshot);
   QVERIFY(termination->toPlainText().contains("자동 수집 자료를 제공하지 않았습니다"));
   QVERIFY(report->toPlainText().contains("2026-11-24 11:11:19 KST"));
   QVERIFY(report->toPlainText().contains("메시지 복호화 실패"));
+  QVERIFY(report->toPlainText().contains("OpenSSL 빌드 버전"));
+  QVERIFY(report->toPlainText().contains("OpenSSL 실행 버전"));
+  // HTML collapses whitespace; OpenSSL 1.1.1 uses two spaces before its release date.
+  QVERIFY(report->toPlainText().simplified().contains(crypto.value("OpenSSL 실행 버전").toString().simplified()));
   QVERIFY(report->toPlainText().contains(detail));
   QVERIFY(report->toPlainText().contains(injection));
   QVERIFY(report->toHtml().contains("&lt;a href="));
@@ -141,7 +154,7 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   QCOMPARE(QJsonDocument::fromJson(raw->toPlainText().toUtf8()).object(), snapshot);
   int tables = 0;
   for(auto* frame : report->document()->rootFrame()->childFrames()) if(qobject_cast<QTextTable*>(frame)) ++tables;
-  QCOMPARE(tables, 4);
+  QCOMPARE(tables, 5);
   auto* expiry = window.findChild<QTimer*>("adminViewExpiry");
   QVERIFY(expiry && expiry->isActive());
   QVERIFY(expiry->interval() <= 60000 && expiry->interval() > 59000);
@@ -234,6 +247,13 @@ void tst_Security::viewingAddressControlsExpiryAndExport() {
   agents.setResult({{"ok", true}, {"state", QJsonObject{{"agents", QJsonArray{}}}}});
   QVERIFY(agentSave->isEnabled());
   agents.setStatus("인증 실패"); QVERIFY(!agentSave->isEnabled());
+}
+
+void tst_Security::prVersionsPreserveUpdateOrdering() {
+  QVERIFY(Helper::compareVersions("v1.4.0.pr7", "1.4.0.5") > 0);
+  QVERIFY(Helper::compareVersions("1.4.0.pr12", "1.4.0.pr7") > 0);
+  QCOMPARE(Helper::compareVersions("1.4.0.pr7", "1.4.0.7"), 0);
+  QVERIFY(Helper::compareVersions("1.4.0.5", "1.4.0.pr7") < 0);
 }
 
 void tst_Security::customAgentLifecycleAndValidation() {
