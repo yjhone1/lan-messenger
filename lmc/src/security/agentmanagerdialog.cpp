@@ -102,7 +102,11 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
 void AgentManagerDialog::submit(QJsonObject command) {
   if(m_busy) return;
   if(!command.isEmpty()) command["revision"] = m_state.value("revision");
-  m_busy = true; m_session->clear(); updateControls();
+  m_busy = true;
+  // Keep the existing viewing deadline while the password dialog/request is pending.
+  // Opening an authentication prompt must not extend the life of the previous result.
+  if(auto* save = findChild<QPushButton*>("agentManagerSave")) save->setEnabled(false);
+  updateControls();
   m_status->setText(tr("대상 PC의 관리자 인증 및 응답 대기 중…"));
   emit operationRequested(command);
 }

@@ -190,6 +190,7 @@ void tst_Security::agentManagerWaitsForVerifiedResultsAndLocks() {
   QCOMPARE(command.value("revision").toString(), QString("revision-one"));
   QCOMPARE(command.value("key").toString(), QString("custom-test"));
   QVERIFY(command.value("allowed").toBool());
+  QVERIFY(dialog.findChild<QTimer*>("adminViewExpiry")->isActive());
   QCOMPARE(table->item(0, 2)->text(), QString("차단")); // Wait for authenticated response, no optimistic policy change.
   dialog.setStatus("인증 실패"); QCOMPARE(table->rowCount(), 0);
   QVERIFY(!allow->isEnabled());
