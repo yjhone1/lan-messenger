@@ -646,12 +646,16 @@ void lmcMainWindow::userBroadcastAction_triggered(void) {
 }
 
 void lmcMainWindow::userFileAction_triggered(void) {
+  if(!ui.tvUserList->currentItem()) return;
   QString userId = ui.tvUserList->currentItem()->data(0, IdRole).toString();
   QString dir = pSettings->value(IDS_OPENPATH, IDS_OPENPATH_VAL).toString();
-  QString fileName = QFileDialog::getOpenFileName(this, QString(), dir);
-  if(!fileName.isEmpty()) {
-    pSettings->setValue(IDS_OPENPATH, QFileInfo(fileName).dir().absolutePath());
-    sendMessage(MT_File, &userId, &fileName);
+  QFileDialog::Options options;
+  if(!qEnvironmentVariableIsEmpty("LMC_NON_NATIVE_DIALOGS")) options |= QFileDialog::DontUseNativeDialog;
+  const QStringList fileNames = QFileDialog::getOpenFileNames(this, tr("전송할 파일 선택"), dir, QString(), nullptr, options);
+  if(!fileNames.isEmpty()) {
+    pSettings->setValue(IDS_OPENPATH, QFileInfo(fileNames.first()).dir().absolutePath());
+    for(QString fileName : fileNames)
+      sendMessage(MT_File, &userId, &fileName);
   }
 }
 
