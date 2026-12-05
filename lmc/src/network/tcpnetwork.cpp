@@ -38,8 +38,12 @@ bool peerIdIsText(const QString& id) {
 }
 bool decodePeerId(const QByteArray& bytes, bool legacy, QString& id) {
   if(bytes.isEmpty() || bytes.size() > 512) return false;
-  id = QString::fromUtf8(bytes);
-  if(legacy && id.contains(QChar::ReplacementCharacter)) id = QString::fromLocal8Bit(bytes);
+  // Qt 5's QByteArray convenience overload can stop at NUL. Validate the entire
+  // wire ID, not a silently shortened prefix that looks like a valid account.
+  if(bytes.contains('\0')) return false;
+  id = QString::fromUtf8(bytes.constData(), bytes.size());
+  if(legacy && id.contains(QChar::ReplacementCharacter))
+    id = QString::fromLocal8Bit(bytes.constData(), bytes.size());
   return peerIdIsText(id);
 }
 // Legacy IDs have no delimiter. A following framed message starts with a binary
