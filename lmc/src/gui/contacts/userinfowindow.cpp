@@ -49,11 +49,24 @@ QString reportLabel(const QString& value) {
     {"recovery", "통신 복구 요청"}, {"recovered", "통신 복구 완료"}, {"retry", "재시도 대기"}};
   return labels.value(value, value.isEmpty() ? QStringLiteral("정보 없음") : value);
 }
+QString reportRawDetail(const QString& value) {
+  if(value.startsWith("Accepted connection from user ") || value.startsWith("Connecting to user ")) {
+    for(int i = 0; i < value.size(); ++i) {
+      if(value.at(i).category() == QChar::Other_Control || value.at(i) == QChar::ReplacementCharacter)
+        return value.left(i) + QStringLiteral(" [비문자 데이터 표시 생략: 이전 연결 식별자 오류. 저장 원문은 JSON에서 확인]");
+    }
+  }
+  return value;
+}
 QString reportDetail(const QString& value) {
   if(value == "Error: Message decryption failed") return "메시지 복호화 실패";
   if(value == "Error: No encryption session for peer") return "상대방의 암호화 세션 없음";
+  if(value == "Error: No decryption session for peer") return "상대방의 복호화 세션 없음";
+  if(value == "Error: Invalid peer identifier rejected") return "비문자 데이터가 포함되었거나 잘못된 사용자 식별자를 거부함";
+  if(value.startsWith("Error: Handshake RSA-OAEP decryption failed from ")) return "암호화 연결키 복호화 실패 (대상 식별자는 원문 참조)";
+  if(value.startsWith("Error: Empty handshake payload from ")) return "암호화 연결 패킷 내용 없음";
   if(value.startsWith("Connecting to user ")) return "상대방에게 연결 시도 (성공 여부는 이 기록만으로 알 수 없음)";
-  if(value.startsWith("Accepted connection from user ")) return "상대방의 연결 수락";
+  if(value.startsWith("Accepted connection from user ")) return "TCP 연결 수락 (암호화 연결 완료와는 별개)";
   if(value == "Authenticated read-only diagnostics query") return "관리자 인증 후 읽기 전용 상태 조회";
   if(value == "Administrator credential configured locally") return "해당 PC에서 관리자 비밀번호 설정";
   if(value == "Connected") return "연결됨";
@@ -116,7 +129,7 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
     html += "<tr><td>" + escaped(reportTime(event.value("time").toString())) + "</td><td>" +
         escaped(reportLabel(event.value("category").toString())) + "</td><td>" +
         escaped(reportLabel(event.value("result").toString())) + "</td><td>" + escaped(reportDetail(detail)) +
-        "</td><td>" + escaped(detail) + "</td></tr>";
+        "</td><td>" + escaped(reportRawDetail(detail)) + "</td></tr>";
   }
   if(events.isEmpty()) html += "<tr><td colspan='5'>제공된 운영 기록 없음</td></tr>";
   html += "</table><p>" + escaped(snapshot.value("안내").toString()) +

@@ -367,6 +367,9 @@ void MsgStream::init(QTcpSocket* socket) {
   connect(socket, &QAbstractSocket::disconnected, this, &MsgStream::disconnected);
   connect(this->socket, &QIODevice::readyRead, this, &MsgStream::readyRead);
   connect(socket, &QIODevice::bytesWritten, this, &MsgStream::bytesWritten);
+  // The identifier and first frame may have arrived in a single readyRead.
+  // Reconnecting the signal does not emit it again for already buffered bytes.
+  if(socket->bytesAvailable() > 0) QTimer::singleShot(0, this, &MsgStream::readyRead);
 }
 
 void MsgStream::stop(void) {

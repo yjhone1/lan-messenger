@@ -1,5 +1,6 @@
 ; LAN Messenger Universal Windows Installation Script (32-bit & 64-bit + Windows 7 Prerequisites)
 ; Copyright (C) 2010-2026 LAN Messenger Contributors
+Unicode true
 
 ;Define the compression to be used (lzma gives best compression & deduplication across x86/x64)
 SetCompressor /SOLID lzma
@@ -21,10 +22,10 @@ SetCompressor /SOLID lzma
   !define ProductName "LAN Messenger"
   !define CompanyName "LAN Messenger"
   !ifndef ProductVersion
-    !define ProductVersion "1.4.0.9"
+    !define ProductVersion "1.4.0.10"
   !endif
   !ifndef InstallerVersion
-    !define InstallerVersion "1.4.0.9"
+    !define InstallerVersion "1.4.0.10"
   !endif
   !ifndef UniversalBuild
     !define UniversalBuild 0
@@ -122,6 +123,7 @@ SetCompressor /SOLID lzma
 ;Languages
 
   !insertmacro MUI_SET MUI_UNCONFIRMPAGE ""
+  !insertmacro MUI_LANGUAGE "Korean"
   !insertmacro MUI_LANGUAGE "English"
 
 ;------------------------------------------------------------------------------
@@ -323,15 +325,26 @@ Section
   WriteRegDWORD HKLM "${UninstKey}" "NoRepair" 1
 
   ; Inbound allow (private profile)
-  DetailPrint "Adding Windows Firewall rules '${ProductName}' (private profile)..."
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${ProductName}"'
+  ; netsh writes localized console bytes. Do not pass those bytes through the
+  ; install log's different codepage; show Unicode messages and exit codes.
+  DetailPrint "Windows 방화벽 규칙 설정 중 (개인 네트워크)..."
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="${ProductName}"'
   Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${ProductName}" dir=in action=allow program="$INSTDIR\${AppExec}" enable=yes profile=private protocol=TCP description="${ProductName} inbound TCP"'
+  DetailPrint "기존 방화벽 규칙 정리 결과 (종료 코드: $0)"
+  nsExec::Exec 'netsh advfirewall firewall add rule name="${ProductName}" dir=in action=allow program="$INSTDIR\${AppExec}" enable=yes profile=private protocol=TCP description="${ProductName} inbound TCP"'
   Pop $0
-  DetailPrint "Firewall TCP rule exit code: $0"
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${ProductName}" dir=in action=allow program="$INSTDIR\${AppExec}" enable=yes profile=private protocol=UDP description="${ProductName} inbound UDP"'
+  ${If} $0 == 0
+    DetailPrint "방화벽 TCP 허용 규칙 추가 완료"
+  ${Else}
+    DetailPrint "방화벽 TCP 규칙 추가 실패 (종료 코드: $0). Windows 방화벽 설정을 확인하십시오."
+  ${EndIf}
+  nsExec::Exec 'netsh advfirewall firewall add rule name="${ProductName}" dir=in action=allow program="$INSTDIR\${AppExec}" enable=yes profile=private protocol=UDP description="${ProductName} inbound UDP"'
   Pop $0
-  DetailPrint "Firewall UDP rule exit code: $0"
+  ${If} $0 == 0
+    DetailPrint "방화벽 UDP 허용 규칙 추가 완료"
+  ${Else}
+    DetailPrint "방화벽 UDP 규칙 추가 실패 (종료 코드: $0). Windows 방화벽 설정을 확인하십시오."
+  ${EndIf}
 
   ;Create Start menu shortcuts (for all users)
   DetailPrint "Adding Start menu shortcuts"
@@ -358,10 +371,10 @@ Section "Uninstall"
   RMDir "${StartMenuDir}"
   SetShellVarContext current
 
-  DetailPrint "Removing Windows Firewall rules '${ProductName}'"
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${ProductName}"'
+  DetailPrint "Windows 방화벽 규칙 삭제 중..."
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="${ProductName}"'
   Pop $0
-  DetailPrint "Firewall remove exit code: $0"
+  DetailPrint "방화벽 규칙 삭제 결과 (종료 코드: $0)"
 
   ;Remove registry keys across both 64-bit and 32-bit views cleanly
   DetailPrint "Deleting registry entries and keys..."

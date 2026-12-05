@@ -122,12 +122,13 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   auto* termination = window.findChild<QTextBrowser*>("terminationDiagnosticsReport");
   QVERIFY(report && raw && termination);
   const QString detail = "Error: Message decryption failed";
+  const QString binaryDetail = QString("Accepted connection from user 001122aabbccfixture-user") + QChar(0) + "HNDSHKbinary-sentinel";
   const QString injection = "<a href=\"https://example.invalid\">untrusted</a>";
   QJsonObject snapshot{{"조회시각_UTC", "2026-11-24T02:11:19Z"}, {"메신저연결", true},
       {"현재에이전트정책_종료성공과는별개", QJsonObject{{"opencode", "허용"}}},
       {"최근운영기록_최대200개", QJsonArray{
         QJsonObject{{"time", "2026-11-24T01:55:14.656Z"}, {"category", "network"}, {"result", "error"}, {"detail", detail}},
-        QJsonObject{{"detail", injection}}}}};
+        QJsonObject{{"detail", injection}}, QJsonObject{{"detail", binaryDetail}}}}};
   auto crypto = cryptoDiagnostics();
   QVERIFY(!crypto.value("OpenSSL 빌드 버전").toString().isEmpty());
   QVERIFY(!crypto.value("OpenSSL 실행 버전").toString().isEmpty());
@@ -147,6 +148,9 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   QVERIFY(report->toPlainText().simplified().contains(crypto.value("OpenSSL 실행 버전").toString().simplified()));
   QVERIFY(report->toPlainText().contains(detail));
   QVERIFY(report->toPlainText().contains(injection));
+  QVERIFY(report->toPlainText().contains("비문자 데이터 표시 생략"));
+  QVERIFY(!report->toPlainText().contains("HNDSHKbinary-sentinel"));
+  QVERIFY(raw->toPlainText().contains("HNDSHKbinary-sentinel"));
   QVERIFY(report->toHtml().contains("&lt;a href="));
   QVERIFY(report->toPlainText().contains("<b>Remote PC</b>"));
   QVERIFY(report->toPlainText().contains("정보 없음"));
@@ -376,3 +380,4 @@ int main(int argc, char** argv) {
   return QTest::qExec(&test, argc, argv);
 }
 #include "tst_security.moc"
+

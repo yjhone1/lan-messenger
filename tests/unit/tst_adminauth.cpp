@@ -3,6 +3,8 @@
 #include <QTemporaryDir>
 #include <QJsonDocument>
 #include "security/adminauth.h"
+#include "core/trace.h"
+#include <QFile>
 #include "security/adminaudit.h"
 #include "security/agentadministration.h"
 #include "security/aiagentblocker.h"
@@ -181,6 +183,17 @@ private slots:
     remove["key"] = key;
     QVERIFY(exchange("agents-write", remove).value("ok").toBool());
     QVERIFY(!AiAgentBlocker::isCustomAgent(key));
+  }
+  void traceStoresUnicodeAsUtf8() {
+    QTemporaryDir logs;
+    QVERIFY(logs.isValid());
+    const QString fileName = logs.filePath("unicode.log");
+    const QString message = QStringLiteral("한글 기록: 연결 확인 / テスト / é / 😀");
+    lmcTrace::init(true, fileName); lmcTrace::write(message); lmcTrace::init(false, {});
+    QFile file(fileName); QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto bytes = file.readAll();
+    QVERIFY(bytes.contains(message.toUtf8()));
+    QVERIFY(QString::fromUtf8(bytes).contains(message));
   }
   void auditWorksWithoutTraceAndDoesNotCollectArbitraryPayloads() {
     const int before = AdminAudit::recent().size();

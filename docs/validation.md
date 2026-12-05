@@ -56,3 +56,7 @@ Legacy CBC와 채팅 공개키 교환의 영구 신원 인증 한계는 README�
 
 - OpenSSL 점검: 빌드·실행 버전 및 Qt TLS용 라이브러리 버전을 구분하여 보고서·JSON에 표시.
 - PR 표시 버전(1.4.0.pr7)을 Windows/CMake 숫자 버전(1.4.0.7)으로 변환하고 이전 버전·여러 자리 PR 번호의 업데이트 순서를 검증.
+
+- ID+HNDSHK가 한 번에 도착하거나 길이/헤더 중간에서 나뉘는 경우, 알려진 ID·접두사 충돌·한글 ID·패킷명 포함 ID를 실제 TCP와 RSA 세션으로 검증. 수정 전 재현 실패, 수정 후 정상 수립 확인.
+- 비문자 식별자 거부 및 패킷 내용 미기록, 과거 비문자 기록의 보고서 표시 제한·JSON 원문 보존, Qt 5/6 로그 UTF-8 저장을 검증.
+- 설치기는 Unicode 및 UTF-8 입력을 명시하고, Windows netsh의 원문 콘솔 출력 대신 정상 문구와 종료 코드를 표시. NSIS 문서: https://nsis.sourceforge.io/NsExec_plug-in / https://nsis.sourceforge.io/Docs/Chapter3.html
