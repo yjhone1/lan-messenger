@@ -323,10 +323,17 @@ void lmcTcpNetwork::server_newConnection(void) {
   connect(socket, &QIODevice::readyRead, this, &lmcTcpNetwork::socket_readyRead);
   connect(socket, &QAbstractSocket::disconnected, socket, &QObject::deleteLater);
   QTimer::singleShot(5000, socket, [socket] { if(!socket->property("identified").toBool()) socket->abort(); });
+  // Qt 5/Windows may already have buffered the preface before readyRead is connected.
+  if(socket->bytesAvailable() > 0)
+    QTimer::singleShot(0, socket, [this, socket] { processIncomingSocket(socket); });
 }
 
 void lmcTcpNetwork::socket_readyRead(void) {
-  QTcpSocket* socket = (QTcpSocket*)sender();
+  processIncomingSocket(qobject_cast<QTcpSocket*>(sender()));
+}
+
+void lmcTcpNetwork::processIncomingSocket(QTcpSocket* socket) {
+  if(!socket || socket->property("identified").toBool()) return;
   if(!isRunning || socket->property("networkGeneration").toULongLong() != m_generation) { socket->abort(); return; }
   // Match a complete known ID without consuming partial identifiers or the next frame.
   const QByteArray pending = socket->peek(65536);
