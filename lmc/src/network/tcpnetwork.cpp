@@ -27,6 +27,44 @@
 #include "datagram.h"
 #include "core/settings.h"
 #include <memory>
+#include <QtEndian>
+
+namespace {
+bool peerIdIsText(const QString& id) {
+  if(id.isEmpty() || id.size() > 512) return false;
+  for(const auto c : id)
+    if(c.category() == QChar::Other_Control || c == QChar::ReplacementCharacter) return false;
+  return true;
+}
+bool decodePeerId(const QByteArray& bytes, bool legacy, QString& id) {
+  if(bytes.isEmpty() || bytes.size() > 512) return false;
+  id = QString::fromUtf8(bytes);
+  if(legacy && id.contains(QChar::ReplacementCharacter)) id = QString::fromLocal8Bit(bytes);
+  return peerIdIsText(id);
+}
+// Legacy IDs have no delimiter. A following framed message starts with a binary
+// length (at most 16 MiB), never a printable ID character. Do not consume it.
+// 0 means a partial frame prefix; -1 means invalid input.
+int legacyIdentifierLength(const QByteArray& raw) {
+  int length = int(raw.size());
+  bool framed = false;
+  for(int i = 3; i < raw.size(); ++i) {
+    const auto byte = static_cast<unsigned char>(raw.at(i));
+    if(byte < 0x20 || byte == 0x7f) { length = i; framed = true; break; }
+    if(i >= 515) return -1;
+  }
+  if(length < 4 || length > 515) return -1;
+  if(framed) {
+    if(raw.size() < length + 10) return 0;
+    const quint32 size = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(raw.constData() + length));
+    const QByteArray type = raw.mid(length + 4, 6);
+    if(size < 6 || size > 16 * 1024 * 1024 ||
+        (type != "PUBKEY" && type != "HNDSHK" && type != "MESSAG" &&
+         type != "PUBKv3" && type != "HNDv30" && type != "MSGv30")) return -1;
+  }
+  return length;
+}
+}
 
 lmcTcpNetwork::lmcTcpNetwork(QObject* parent)
     : QObject(parent) {
@@ -107,6 +145,10 @@ void lmcTcpNetwork::setCrypto(lmcCrypto* pCrypto) {
 }
 
 void lmcTcpNetwork::addConnection(QString* lpszUserId, QString* lpszAddress, int nPort) {
+  if(!peerIdIsText(*lpszUserId)) {
+    lmcTrace::write("Error: Invalid peer identifier rejected");
+    return;
+  }
   if(!isRunning) {
     lmcTrace::write("Warning: TCP server not running. Unable to connect");
     return;
@@ -292,9 +334,11 @@ void lmcTcpNetwork::socket_readyRead(void) {
   ids << localId;
   for(const auto* receiver : receiveList) ids << receiver->peerId;
   for(const QString& knownId : ids) {
+    if(!peerIdIsText(knownId)) continue;
     const QByteArray id = knownId.toLocal8Bit();
     const QByteArray msg = QByteArray("MSG") + id;
-    if(pending == msg) {
+    if(pending == msg || (pending.startsWith(msg) && pending.size() > msg.size() &&
+        static_cast<unsigned char>(pending.at(msg.size())) < 0x20)) {
       socket->read(msg.size());
       socket->setProperty("identified", true);
       disconnect(socket, &QIODevice::readyRead, this, &lmcTcpNetwork::socket_readyRead);
@@ -319,10 +363,14 @@ void lmcTcpNetwork::socket_readyRead(void) {
     if(end < 0) { if(pending.size() > 1024) socket->abort(); return; }
     const QByteArray id = pending.mid(5, end - 5);
     if(id.isEmpty() || id.size() > 512) { socket->abort(); return; }
+    QString userId;
+    if(!decodePeerId(id, false, userId)) {
+      lmcTrace::write("Error: Invalid peer identifier rejected");
+      socket->abort(); return;
+    }
     socket->read(end + 1);
     socket->setProperty("identified", true);
     disconnect(socket, &QIODevice::readyRead, this, &lmcTcpNetwork::socket_readyRead);
-    QString userId = QString::fromUtf8(id);
     addMsgSocket(&userId, socket);
     return;
   }
@@ -337,12 +385,17 @@ void lmcTcpNetwork::socket_readyRead(void) {
         socket->setProperty("legacyScheduled", false);
         if(socket->property("identified").toBool()) return;
         QByteArray raw = socket->peek(1025);
-        if(raw.size() < 4 || raw.size() > 515 || !raw.startsWith("MSG")) { socket->abort(); return; }
-        socket->read(raw.size());
+        if(!raw.startsWith("MSG")) { socket->abort(); return; }
+        const int length = legacyIdentifierLength(raw);
+        if(length == 0) return;
+        QString id;
+        if(length < 0 || !decodePeerId(raw.mid(3, length - 3), true, id)) {
+          lmcTrace::write("Error: Invalid peer identifier rejected");
+          socket->abort(); return;
+        }
+        socket->read(length);
         socket->setProperty("identified", true);
         disconnect(socket, &QIODevice::readyRead, this, &lmcTcpNetwork::socket_readyRead);
-        QString id = QString::fromUtf8(raw.mid(3));
-        if(id.contains(QChar::ReplacementCharacter)) id = QString::fromLocal8Bit(raw.mid(3));
         addMsgSocket(&id, socket);
       });
     }

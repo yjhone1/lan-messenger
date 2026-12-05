@@ -7,6 +7,7 @@
 #include "network/network.h"
 #include "messaging/messaging.h"
 #include "messaging/message.h"
+#include "security/adminaudit.h"
 
 static quint16 freePort() {
   QTcpServer server;
@@ -64,6 +65,65 @@ private slots:
     QCOMPARE(recovery.count(),4); // Missed notifications still recover after a long timer gap.
     monitor.stop(); monitor.resumed(); monitor.unlocked(); monitor.observe(now+90000,true,false);
     QCOMPARE(recovery.count(),4);
+  }
+  void legacyIdentifierDoesNotConsumeCoalescedHandshake_data() {
+    QTest::addColumn<QString>("peer");
+    QTest::addColumn<int>("split");
+    QTest::newRow("coalesced") << QString("remote-peer") << -1;
+    QTest::newRow("partial-frame-length") << QString("remote-peer") << 2;
+    QTest::newRow("partial-frame-header") << QString("remote-peer") << 6;
+    QTest::newRow("known-local-id") << QString("local-peer") << -1;
+    QTest::newRow("id-prefix-collision") << QString("local-peer-extended") << -1;
+    QTest::newRow("unicode-id") << QString::fromUtf8("한글 사용자") << -1;
+    QTest::newRow("packet-name-is-valid-id-text") << QString("remote-HNDSHK") << -1;
+  }
+  void legacyIdentifierDoesNotConsumeCoalescedHandshake() {
+    QFETCH(QString, peer); QFETCH(int, split);
+    lmcCrypto serverCrypto, clientCrypto;
+    serverCrypto.setLegacyCompatibility(true); clientCrypto.setLegacyCompatibility(true);
+    QVERIFY(!serverCrypto.generateRSA().isEmpty());
+    QString local("local-peer");
+    QByteArray publicKey = serverCrypto.publicKey;
+    QByteArray handshake = clientCrypto.generateAES(&local, publicKey);
+    QVERIFY(!handshake.isEmpty());
+    handshake.prepend("HNDSHK");
+    QByteArray frame;
+    QDataStream stream(&frame, QIODevice::WriteOnly);
+    stream << quint32(handshake.size());
+    frame.append(handshake);
+    lmcTcpNetwork network;
+    network.setCrypto(&serverCrypto); network.setLocalId(&local);
+    network.init(freePort()); network.start(); QVERIFY(network.serverPort() > 0);
+    QString observed;
+    connect(&network, &lmcTcpNetwork::newConnection, this, [&](QString* id, QString*) { observed = *id; });
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, network.serverPort());
+    QVERIFY(socket.waitForConnected(3000));
+    const QByteArray id = QByteArray("MSG") + peer.toUtf8();
+    socket.write(id + (split < 0 ? frame : frame.left(split))); socket.flush();
+    if(split >= 0) {
+      QTest::qWait(225); // Longer than the legacy identifier quiet-period timer.
+      socket.write(frame.mid(split)); socket.flush();
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(serverCrypto.hasSession(&peer), 3000);
+    QCOMPARE(observed, peer);
+    network.stop();
+  }
+  void binaryIdentifiersAreRejectedWithoutLoggingTheirContents() {
+    lmcTcpNetwork network;
+    QString local("local"), host("127.0.0.1");
+    network.setLocalId(&local); network.init(freePort()); network.start();
+    QString invalid = QString("peer") + QChar(0) + "private-packet-sentinel";
+    network.addConnection(&invalid, &host, network.serverPort());
+    QVERIFY(network.findChildren<MsgStream*>().isEmpty());
+    QCOMPARE(AdminAudit::recent().last().toObject().value("detail").toString(), QString("Error: Invalid peer identifier rejected"));
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, network.serverPort());
+    QVERIFY(socket.waitForConnected(3000));
+    socket.write(QByteArray("MSG2\npeer") + char(0) + "private-packet-sentinel\n"); socket.flush();
+    QTRY_COMPARE(socket.state(), QAbstractSocket::UnconnectedState);
+    QVERIFY(network.findChildren<MsgStream*>().isEmpty());
+    network.stop();
   }
   void closesMultipleIncomingConnectionsWithoutInvalidatingIteration() {
     lmcTcpNetwork network;

@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.9'
+  LMC_VERSION: '1.4.0.10'
 
 jobs:
   build-win64:
@@ -557,15 +557,15 @@ jobs:
           Push-Location "lmc/setup/win32"
 
           # 1. Universal Dual-Arch Installer (32-bit/64-bit auto-select + Win7 prereqs)
-          & $makensis /DUniversalBuild=1 /DX86Folder=release-x86 /DX64Folder=release-x64 /DPrereqFolder=prereqs /DProductVersion=$ver /DInstallerVersion=$nsisFourPartVer setup.nsi
+          & $makensis /INPUTCHARSET UTF8 /DUniversalBuild=1 /DX86Folder=release-x86 /DX64Folder=release-x64 /DPrereqFolder=prereqs /DProductVersion=$ver /DInstallerVersion=$nsisFourPartVer setup.nsi
           if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error "Universal NSIS build failed!"; exit 1 }
 
           # 2. Standalone 64-bit Installer (Windows 10/11 x64)
-          & $makensis /DExeFolder=release-x64 /DPrereqFolder=prereqs /DProductVersion=$ver /DInstallerVersion=$nsisFourPartVer setup.nsi
+          & $makensis /INPUTCHARSET UTF8 /DExeFolder=release-x64 /DPrereqFolder=prereqs /DProductVersion=$ver /DInstallerVersion=$nsisFourPartVer setup.nsi
           if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error "Win64 NSIS build failed!"; exit 1 }
 
           # 3. Standalone 32-bit Installer (Windows 7 SP1+ / x86)
-          & $makensis /DForceX86=1 /DExeFolder=release-x86 /DPrereqFolder=prereqs /DProductVersion=$ver /DInstallerVersion=$nsisFourPartVer setup.nsi
+          & $makensis /INPUTCHARSET UTF8 /DForceX86=1 /DExeFolder=release-x86 /DPrereqFolder=prereqs /DProductVersion=$ver /DInstallerVersion=$nsisFourPartVer setup.nsi
           if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error "Win32 NSIS build failed!"; exit 1 }
 
           Pop-Location
@@ -593,11 +593,14 @@ jobs:
           target_commitish: "${{ github.sha }}"
           name: "LAN Messenger v${{ env.LMC_VERSION }} Windows Release (32/64-bit Universal)"
           body: |
-            LAN Messenger v${{ env.LMC_VERSION }} — 여러 파일 첨부 및 숫자 버전 표기 (PR #9).
+            LAN Messenger v${{ env.LMC_VERSION }} — 설치·관리자 기록의 문자 표시 및 Legacy 연결 수정 (PR #10).
+            - Legacy 사용자 ID와 HNDSHK 패킷이 함께 도착할 때 식별자에 암호화 바이트가 섞이는 오류를 수정했습니다.
+            - 설치 창은 Unicode/UTF-8 입력을 사용하며, 방화벽 명령의 원문 콘솔 출력 대신 처리 문구와 종료 코드를 표시합니다.
+            - 과거 비문자 연결 기록은 보고서에 표시 제한 안내를 붙이고 JSON 원문은 보존합니다.
             - 파일 첨부 창에서 여러 파일을 선택하면 파일별로 전송 요청을 보냅니다 (1:1 대화창·대화 상대 목록·대화방 참가자).
             - 관리자 상태 조회 보고서와 JSON에 OpenSSL 및 Qt TLS 라이브러리의 빌드·실행 버전을 표시합니다.
-            - 앱·설치 파일·Windows 파일 버전은 모두 `1.4.0.9`입니다 (배포 PR #9).
-            - 이전 버전에서는 v1.4.0.9 설치 파일로 업데이트하십시오.
+            - 앱·설치 파일·Windows 파일 버전은 모두 `1.4.0.10`입니다 (배포 PR #10).
+            - 이전 버전에서는 v1.4.0.10 설치 파일로 업데이트하십시오.
             - 조회 PC와 대상 PC 모두 업데이트해야 원격 OpenSSL 정보를 확인할 수 있습니다.
 
             Windows 32-bit & 64-bit Universal Support.

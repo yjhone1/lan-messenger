@@ -24,6 +24,9 @@
 
 #include "trace.h"
 #include "security/adminaudit.h"
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QStringConverter>
+#endif
 
 bool lmcTrace::traceMode;
 QString lmcTrace::m_fileName;
@@ -60,6 +63,11 @@ void lmcTrace::write(const QString& string, bool verbose) {
     return;
 
   QTextStream stream(&file);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  stream.setEncoding(QStringConverter::Utf8);
+#else
+  stream.setCodec("UTF-8");
+#endif
 
   QString timeStamp = "[" + QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm:ss.zzz") + "] ";
   QStringList stringList = string.split("\n", Qt::SkipEmptyParts);
