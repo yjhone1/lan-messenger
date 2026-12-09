@@ -2,6 +2,7 @@
 #pragma once
 #include <QJsonObject>
 namespace ManagedPc {
+bool protectedServiceName(const QString& name);
 QString validate(const QJsonObject& command);
 QJsonObject execute(const QJsonObject& command, const QJsonObject& context = {});
 QJsonObject parseEvent(const QString& xml);

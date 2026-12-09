@@ -9,6 +9,8 @@
 #include <QPushButton>
 #include <QProcess>
 #include <QThread>
+#include <QMessageBox>
+#include <QPointer>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -114,6 +116,24 @@ private slots:
     QVERIFY(!ManagedPc::validInstallerName("../lmc-1.4.0.11-win32.exe"));
     QVERIFY(!ManagedPc::validInstallerName("cmd.exe"));
     QVERIFY(!ManagedPc::validInstallerName("lmc-1.4.0.11-win32.exe.bat"));
+  }
+  void serviceProtectionIsCheckedWithoutCallingAnyService() {
+    QVERIFY(ManagedPc::protectedServiceName("RpcSs"));
+    QVERIFY(ManagedPc::protectedServiceName("WinDefend"));
+    QVERIFY(!ManagedPc::protectedServiceName("example-test-service"));
+  }
+  void expiryDoesNotDeleteConsoleDuringModalPrompt() {
+    auto* dialog = new ManagementDialog(nullptr, [] { return QStringList{"192.168.10.212"}; });
+    QPointer<ManagementDialog> guard(dialog);
+    const auto sessions = dialog->findChildren<AdminViewSession*>();
+    QVERIFY(!sessions.isEmpty());
+    auto* prompt = new QMessageBox(QMessageBox::Information, "test", "test", QMessageBox::Ok, dialog);
+    QTimer::singleShot(0, prompt, [session = sessions.first()] { QMetaObject::invokeMethod(session, "expired", Qt::DirectConnection); });
+    QTimer::singleShot(50, prompt, &QDialog::accept);
+    prompt->exec();
+    QVERIFY(guard);
+    prompt->deleteLater();
+    QTRY_VERIFY(guard.isNull());
   }
   void untrustedInstallerNeverExecutesAndIsNotAcceptedAsProduct() {
     QTemporaryDir directory;

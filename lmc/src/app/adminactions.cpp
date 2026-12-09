@@ -44,6 +44,7 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
     adminActionStatus(target, action, tr("인증이 취소되었습니다."), generation);
     return;
   }
+  if(!adminViewCurrent(target,action,generation)){password.fill(QChar(0));return;}
   if(target == local) {
     const auto challenge = m_adminAuth.challenge(local, local, action);
     QByteArray key = AdminAuth::derive(password, QByteArray::fromHex(challenge.value("salt").toString().toLatin1()));
@@ -137,6 +138,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       m_adminRequests.remove(*peer);
       adminActionStatus(*peer, "installed-programs", tr("관리자 PC 주소가 변경되었습니다."), generation); return;
     }
+    if(!adminViewCurrent(*peer,pending.action,pending.command.value("viewGeneration").toString().toULongLong())){m_adminRequests.remove(*peer);return;}
     const QByteArray saltHex = challenge.value("salt").toString().toLatin1();
     const QByteArray nonceHex = challenge.value("nonce").toString().toLatin1();
     if(saltHex.size() != 32 || QByteArray::fromHex(saltHex).toHex() != saltHex || nonceHex.size() != 48 ||
@@ -145,7 +147,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       const auto generation = pending.command.value("viewGeneration").toString().toULongLong();
       m_adminRequests.remove(*peer);
       adminActionStatus(*peer, action,
-          tr("인증 불가: 대상 PC의 관리자 비밀번호·앱 버전·요청 PC 주소를 확인하십시오."), generation);
+          tr("인증 불가: 대상 PC의 관리자 비밀번호·앱 버전·요청 PC 주소를 확인하십시오. 관리 키 등록도 필요합니다."), generation);
       QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("상대방의 관리자 인증이 준비되지 않았거나 재시도 대기 중입니다."));
       return;
     }
@@ -191,10 +193,11 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       const QString nonce = message->data("adminnonce");
       const auto key = InstalledPrograms::authorize(m_adminAuth, *peer, local, nonce,
           QByteArray::fromHex(message->data("adminproof").toLatin1()), pMessaging->connectedPeerAddress(*peer));
-      if(key.isEmpty() || !controllerAuthorized(*peer,action,nonce,key,QByteArray::fromBase64(message->data("admincontroller").toLatin1()))) {
+      QString controller;
+      if(key.isEmpty() || !controllerAuthorized(*peer,action,nonce,key,QByteArray::fromBase64(message->data("admincontroller").toLatin1()),{},&controller)) {
         XmlMessage response; response.addData("adminnonce", nonce);
         sendMessage(MT_AdminDiagnosticsReply, peer, &response);
-      } else collectInstalledPrograms(*peer, key, nonce, 0, false);
+      } else collectInstalledPrograms(*peer, key, nonce, 0, false, controller);
       return;
     }
     if(action == "agents-read" || action == "agents-write") {
@@ -258,7 +261,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     }
     if(pUserInfoWindow) {
       if(snapshot.isEmpty()) pUserInfoWindow->adminDiagnosticsStatus(*peer,
-          tr("인증 실패 또는 응답 검증 실패: 관리자 비밀번호와 상대방 설정을 확인하십시오."));
+          tr("인증 실패 또는 응답 검증 실패: 관리자 비밀번호·관리 키 등록·권한 및 상대방 설정을 확인하십시오."));
       else pUserInfoWindow->showAdminDiagnostics(*peer, snapshot);
     }
   }
@@ -296,7 +299,7 @@ void lmcCore::requestAgentManagement(QString* id) {
 void lmcCore::requestInstalledPrograms(const QString& target, quint64 generation) {
   beginAdminAction(target, "installed-programs", {{"viewGeneration", QString::number(generation)}});
 }
-void lmcCore::collectInstalledPrograms(const QString& peer, const QByteArray& key, const QString& nonce, quint64 generation, bool self) {
+void lmcCore::collectInstalledPrograms(const QString& peer, const QByteArray& key, const QString& nonce, quint64 generation, bool self, const QString& controller) {
   if(!pMessaging->localUser) return;
   const QString local = pMessaging->localUser->id;
   if(m_programQueryRunning) {
@@ -306,7 +309,7 @@ void lmcCore::collectInstalledPrograms(const QString& peer, const QByteArray& ke
   }
   m_programQueryRunning = true;
   auto* watcher = new QFutureWatcher<QJsonObject>(this);
-  connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, peer, key, nonce, generation, self, local] {
+  connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, peer, key, nonce, generation, self, local, controller] {
     m_programQueryRunning = false;
     const auto snapshot = watcher->result(); watcher->deleteLater();
     if(!pMessaging->localUser || pMessaging->localUser->id != local) return;
@@ -316,6 +319,7 @@ void lmcCore::collectInstalledPrograms(const QString& peer, const QByteArray& ke
     }
     // Recheck the actual connected socket after collection; advertised user addresses are never trusted.
     if(!allowedRemotePeer(peer) || !InstalledPrograms::allowedRequester(pMessaging->connectedPeerAddress(peer))) return;
+    if(!ManagementAccess::permittedAction(ManagementAccess::role(controller),"installed-programs")){XmlMessage response;response.addData("adminnonce",nonce);QString target=peer;sendMessage(MT_AdminDiagnosticsReply,&target,&response);return;}
     const auto sealed = AdminAuth::seal(key, AdminAuth::context(peer, local, "installed-programs/reply", nonce), QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
     XmlMessage response; response.addData("adminnonce", nonce); response.addData("adminsnapshot", QString::fromLatin1(sealed.toBase64()));
     QString target = peer; sendMessage(MT_AdminDiagnosticsReply, &target, &response);

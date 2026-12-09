@@ -30,6 +30,7 @@
 #include <QDir>
 #include <QTimer>
 #include <QSignalBlocker>
+#include <QApplication>
 #include <atomic>
 namespace {
 QString registryPath() {
@@ -165,7 +166,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   connect(exportResult, &QPushButton::clicked, this, [this] {if(!m_resultSession->canSave()||m_result.isEmpty())return;QString html=m_result.value("op")=="health"?m_health->toHtml():"<h2>관리자 조회 결과</h2><pre>"+QString::fromUtf8(QJsonDocument(m_result).toJson(QJsonDocument::Indented)).toHtmlEscaped()+"</pre>";saveAdminView(this,m_resultSession,html,{{"target",m_target},{"result",m_result}}); });
   connect(m_peers, &QTableWidget::itemSelectionChanged, this, &ManagementDialog::choose);
   connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {for(int r=0;r<m_peers->rowCount();++r){bool match=false;for(int c=0;c<5;++c)match=match||m_peers->item(r,c)->text().contains(text,Qt::CaseInsensitive);m_peers->setRowHidden(r,!match);} });
-  connect(m_consoleSession, &AdminViewSession::expired, this, &QDialog::close);
+  connect(m_consoleSession, &AdminViewSession::expired, this, &ManagementDialog::expireConsole);
   connect(m_resultSession, &AdminViewSession::expired, this, &ManagementDialog::clearResults);
   auto* policy = new QTimer(this);
   policy->setInterval(1000);
@@ -179,6 +180,8 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
     m_assets = {};
 }
 void ManagementDialog::setPeers(const QList<User>& peers) {
+  if(m_expired)
+    return;
   m_online.clear();
   for(const auto& user : peers)
     if(RemoteAccess::allowedAddress(QHostAddress(user.address)))
@@ -232,13 +235,15 @@ void ManagementDialog::clearResults() {
     table->setRowCount(0);
 }
 void ManagementDialog::submit(QJsonObject command, bool confirm) {
-  if(m_target.isEmpty() || m_waiting)
+  if(m_expired || m_target.isEmpty() || m_waiting)
     return;
   if(!m_online.contains(m_target)) {
     m_status->setText(tr("대상이 현재 대화 상대 목록에 없습니다."));
     return;
   }
   if(confirm && QMessageBox::question(this, tr("관리 작업 확인"), tr("대상: %1 (%2)\n작업: %3\n%4\n계속하시겠습니까?").arg(m_online.value(m_target).name, m_online.value(m_target).address, operationName(command.value("op").toString()), command.value("name").toString())) != QMessageBox::Yes)
+    return;
+  if(m_expired)
     return;
   static std::atomic<quint64> serial{1000000};
   m_generation = ++serial;
@@ -259,6 +264,8 @@ void ManagementDialog::status(const QString& target, quint64 generation, const Q
   m_status->setText(text);
 }
 void ManagementDialog::result(const QString& target, quint64 generation, const QJsonObject& data) {
+  if(m_expired)
+    return;
   if(target != m_target || generation != m_generation || !m_waiting)
     return;
   m_waiting = false;
@@ -337,6 +344,8 @@ void ManagementDialog::saveRegistry() {
     QMessageBox::warning(this, tr("PC 등록 저장 실패"), file.errorString());
 }
 void ManagementDialog::editAsset() {
+  if(m_expired)
+    return;
   if(m_target.isEmpty())
     return;
   if(!m_assets.contains(m_target) && m_assets.size() >= 1000)
@@ -344,7 +353,7 @@ void ManagementDialog::editAsset() {
   auto asset = m_assets.value(m_target).toObject();
   bool ok = false;
   const auto department = QInputDialog::getText(this, tr("PC 등록"), tr("부서 (최대 100자)"), QLineEdit::Normal, asset.value("department").toString(), &ok);
-  if(!ok)
+  if(!ok || m_expired)
     return;
   const auto owner = QInputDialog::getText(this, tr("PC 등록"), tr("담당자 (최대 100자)"), QLineEdit::Normal, asset.value("owner").toString(), &ok);
   if(!ok)
@@ -373,6 +382,8 @@ void ManagementDialog::refreshControllers() {
   tableRows(m_controllers, {"key", "role"}, rows);
 }
 void ManagementDialog::editRole(const QString& role) {
+  if(m_expired)
+    return;
   const auto row = selected(m_controllers);
   if(row.isEmpty())
     return;
@@ -390,4 +401,19 @@ void ManagementDialog::editRole(const QString& role) {
     AdminAudit::record("management-access", "changed", "Local controller role changed: " + row.value("key").toString() + " role=" + role);
     refreshControllers();
   }
+}
+
+void ManagementDialog::expireConsole() {
+  if(m_expired)
+    return;
+  m_expired = true;
+  clearResults();
+  m_programs->setTarget({});
+  m_controllers->setRowCount(0);
+  m_peers->setRowCount(0);
+  m_status->setText(tr("관리자 세션이 만료되었거나 내부망 연결이 해제되었습니다. 다시 인증하여 여십시오."));
+  auto* pendingClose = new QTimer(this);
+  pendingClose->setInterval(100);
+  connect(pendingClose, &QTimer::timeout, this, [this, pendingClose] {if(QApplication::activeModalWidget())return;pendingClose->stop();pendingClose->deleteLater();close(); });
+  pendingClose->start();
 }

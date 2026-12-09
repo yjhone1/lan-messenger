@@ -41,9 +41,7 @@ QString creation(HANDLE process) {
   FILETIME c, e, k, u;
   return GetProcessTimes(process, &c, &e, &k, &u) ? QString::number(ticks(c)) : QString();
 }
-bool protectedService(const QString& name) {
-  return QStringList{"rpcss", "dcomlaunch", "rpceptmapper", "eventlog", "plugplay", "power", "winmgmt", "mpssvc", "bfe", "samss", "dhcp", "dnscache", "nsi", "lanmanworkstation", "lanmanserver", "windefend", "securityhealthservice", "wscsvc", "sense"}.contains(name.toLower());
-}
+
 bool protectedProcess(const QString& name, DWORD pid) {
   return pid <= 4 || pid == GetCurrentProcessId() || QStringList{"lmc.exe", "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe", "sihost.exe", "dwm.exe", "msmpeng.exe", "securityhealthservice.exe", "senseir.exe", "sense.exe"}.contains(name.toLower());
 }
@@ -187,7 +185,7 @@ QJsonObject services() {
   for(DWORD i = 0; i < count && i < 300; ++i) {
     const auto& entry = entries[i];
     const auto name = QString::fromWCharArray(entry.lpServiceName);
-    rows.append(QJsonObject{{"name", name}, {"display", QString::fromWCharArray(entry.lpDisplayName)}, {"state", int(entry.ServiceStatusProcess.dwCurrentState)}, {"pid", double(entry.ServiceStatusProcess.dwProcessId)}, {"protected", protectedService(name)}});
+    rows.append(QJsonObject{{"name", name}, {"display", QString::fromWCharArray(entry.lpDisplayName)}, {"state", int(entry.ServiceStatusProcess.dwCurrentState)}, {"pid", double(entry.ServiceStatusProcess.dwProcessId)}, {"protected", ManagedPc::protectedServiceName(name)}});
   }
   data["rows"] = rows;
   data["truncated"] = !ok || count > 300;
@@ -219,7 +217,7 @@ QJsonObject kill(const QJsonObject& command) {
 }
 QJsonObject serviceChange(const QJsonObject& command) {
   const auto name = command.value("name").toString(), op = command.value("op").toString();
-  if(name.isEmpty() || name.size() > 256 || protectedService(name))
+  if(name.isEmpty() || name.size() > 256 || ManagedPc::protectedServiceName(name))
     return result(false, "보호 서비스 또는 잘못된 서비스 이름입니다.");
   SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
   if(!manager)
@@ -291,6 +289,9 @@ QJsonObject power(const QJsonObject& command) {
 }
 #endif
 } // namespace
+bool ManagedPc::protectedServiceName(const QString& name) {
+  return QStringList{"rpcss", "dcomlaunch", "rpceptmapper", "eventlog", "plugplay", "power", "winmgmt", "mpssvc", "bfe", "samss", "dhcp", "dnscache", "nsi", "lanmanworkstation", "lanmanserver", "windefend", "securityhealthservice", "wscsvc", "sense"}.contains(name.toLower());
+}
 QJsonObject ManagedPc::parseEvent(const QString& xml) {
   if(xml.size() > 32768)
     return {};

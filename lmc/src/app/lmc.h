@@ -104,6 +104,7 @@ private slots:
                              qint64 pid);
 
 private:
+  bool adminViewCurrent(const QString& target,const QString& action,quint64 generation) const;
   void beginAdminAction(const QString& target, const QString& action, const QJsonObject& command = {});
   void agentManagementResult(const QString& target, const QJsonObject& result);
   void adminActionStatus(const QString& target, const QString& action, const QString& text, quint64 generation = 0);
@@ -163,8 +164,8 @@ private:
   bool m_updateLaunching = false;
   QDateTime m_powerUntil;
   void handleManagement(const QString& peer,const QString& action,const QString& nonce,const QByteArray& proof,const QByteArray& payload,quint64 generation,bool self);
-  bool controllerAuthorized(const QString& peer,const QString& action,const QString& nonce,const QByteArray& key,const QByteArray& controllerPacket,const QByteArray& commandPayload = {});
-  void collectInstalledPrograms(const QString& peer, const QByteArray& key, const QString& nonce, quint64 generation, bool local);
+  bool controllerAuthorized(const QString& peer,const QString& action,const QString& nonce,const QByteArray& key,const QByteArray& controllerPacket,const QByteArray& commandPayload = {}, QString* controller = nullptr);
+  void collectInstalledPrograms(const QString& peer, const QByteArray& key, const QString& nonce, quint64 generation, bool local, const QString& controller = {});
   QMap<QString, quint64> pendingRemoteRequests;
   quint64 remoteRequestSerial = 0;
   QMap<QString, QPointer<RemoteViewerWindow>> remoteViewerWindows;

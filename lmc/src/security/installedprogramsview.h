@@ -10,6 +10,7 @@ class InstalledProgramsView : public QWidget {
   Q_OBJECT
 public:
   explicit InstalledProgramsView(QWidget* parent = nullptr, AdminViewSession::AddressProvider addresses = {});
+  bool pending(const QString& target,quint64 generation) const { return m_waiting && target==m_target && generation==m_generation && m_session->designated(); }
   void setTarget(const QString& target);
   void result(const QString& target, quint64 generation, const QJsonObject& snapshot);
   void status(const QString& target, quint64 generation, const QString& text);

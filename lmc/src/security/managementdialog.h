@@ -15,6 +15,7 @@ class ManagementDialog : public QDialog {
   Q_OBJECT
 public:
   explicit ManagementDialog(QWidget* parent = nullptr, AdminViewSession::AddressProvider addresses = {});
+  bool pending(const QString& target,quint64 generation) const { return !m_expired && m_waiting && target==m_target && generation==m_generation; }
   void setPeers(const QList<User>& peers);
   void result(const QString& target, quint64 generation, const QJsonObject& data);
   void status(const QString& target, quint64 generation, const QString& text);
@@ -38,6 +39,7 @@ private:
   void refreshControllers();
   void editRole(const QString& role);
   void clearResults();
+  void expireConsole();
   QJsonObject selected(QTableWidget* table) const;
   AdminViewSession* m_consoleSession;
   AdminViewSession* m_resultSession;
@@ -52,5 +54,6 @@ private:
   QString m_target, m_approvedHash, m_approvedName;
   quint64 m_generation = 0;
   bool m_waiting = false;
+  bool m_expired = false;
   QJsonObject m_result;
 };

@@ -231,7 +231,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
         if(started && execute.hProcess) {
           auto* observer = new QTimer(this);
           observer->setInterval(1000);
-          connect(observer, &QTimer::timeout, this, [this, observer, process = execute.hProcess] {DWORD code=0;if(GetExitCodeProcess(process,&code)&&code==STILL_ACTIVE)return;CloseHandle(process);observer->stop();observer->deleteLater();m_updateLaunching=false;AdminAudit::record("management-update","installer-exited",QString("Installer exit code %1; verify version after reconnect").arg(code)); });
+          connect(observer, &QTimer::timeout, this, [this, observer, process = execute.hProcess] {DWORD code=0;const bool observed=GetExitCodeProcess(process,&code)!=FALSE;const DWORD error=GetLastError();if(observed&&code==STILL_ACTIVE)return;CloseHandle(process);observer->stop();observer->deleteLater();m_updateLaunching=false;AdminAudit::record("management-update",observed?"installer-exited":"observation-failed",observed?QString("Installer exit code %1; verify version after reconnect").arg(code):QString("Installer exit observation failed, Windows error %1").arg(error)); });
           observer->start();
         } else {
           if(execute.hProcess)
@@ -247,7 +247,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
   });
   watcher->setFuture(QtConcurrent::run([command, workerContext, self, localAddress, peerAddress, controller] {if(!self && (!RemoteAccess::allowedConnection(localAddress,peerAddress)||!RemoteAccess::activeLocalAddress(localAddress)))return QJsonObject{{"ok",false},{"message","내부망 연결 조건이 변경되어 작업을 중단했습니다."}};if(!self && !ManagementAccess::permitted(ManagementAccess::role(controller),command.value("op").toString()))return QJsonObject{{"ok",false},{"message","관리 권한이 변경되어 작업을 중단했습니다."}};return ManagedPc::execute(command,workerContext); }));
 }
-bool lmcCore::controllerAuthorized(const QString& peer, const QString& action, const QString& nonce, const QByteArray& key, const QByteArray& packet, const QByteArray& payload) {
+bool lmcCore::controllerAuthorized(const QString& peer, const QString& action, const QString& nonce, const QByteArray& key, const QByteArray& packet, const QByteArray& payload, QString* matchedController) {
   if(!pMessaging->localUser || packet.size() > 24000)
     return false;
   const auto context = AdminAuth::context(peer, pMessaging->localUser->id, action + "/controller", nonce);
@@ -260,6 +260,8 @@ bool lmcCore::controllerAuthorized(const QString& peer, const QString& action, c
   AdminAudit::record("management-access", allowed ? "authorized" : "denied", "actor=" + controller.left(16) + " peer=" + peer.left(24) + " action=" + action);
   if(verified && allowed && action == "remote")
     m_remoteController = controller;
+  if(verified && allowed && matchedController)
+    *matchedController = controller;
   return verified && allowed;
 }
 void lmcCore::showPowerNotice(const QString& controller, const QString& operation, int seconds) {
@@ -281,4 +283,10 @@ void lmcCore::showPowerNotice(const QString& controller, const QString& operatio
     QMessageBox::information(pMainWindow, tr("예약 취소 결과"), result.value("message").toString());
   });
   notice->show();
+}
+
+bool lmcCore::adminViewCurrent(const QString& target,const QString& action,quint64 generation) const {
+  if(action.startsWith("management-"))return m_management&&m_management->pending(target,generation);
+  if(action=="installed-programs")return (pUserInfoWindow&&pUserInfoWindow->programsView()->pending(target,generation))||(m_management&&m_management->programsView()->pending(target,generation));
+  return true;
 }
