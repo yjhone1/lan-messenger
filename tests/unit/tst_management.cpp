@@ -131,7 +131,10 @@ private slots:
     QPointer<ManagementDialog> guard(dialog);
     const auto sessions = dialog->findChildren<AdminViewSession*>();
     QVERIFY(!sessions.isEmpty());
-    auto* prompt = new QMessageBox(QMessageBox::Information, "test", "test", QMessageBox::Ok, dialog);
+    // Qt 5.15.2 QMessageBox::showEvent dereferences the Windows native interface,
+    // which offscreen does not provide. QDialog preserves the same modal lifetime
+    // contract without invoking that unrelated native system-menu path.
+    auto* prompt = new QDialog(dialog);
     QTimer::singleShot(0, prompt, [session = sessions.first()] { qInfo("Management expiry modal: dispatching expiry");QMetaObject::invokeMethod(session, "expired", Qt::DirectConnection);qInfo("Management expiry modal: expiry returned"); });
     QTimer::singleShot(50, prompt, [prompt] {qInfo("Management expiry modal: accepting prompt");prompt->accept(); });
     qInfo("Management expiry modal: entering event loop");
