@@ -32,6 +32,15 @@
 #include <QSignalBlocker>
 #include <QApplication>
 #include <atomic>
+
+namespace {
+QMessageBox::StandardButton plainQuestion(QWidget* parent, const QString& title, const QString& text, QMessageBox::StandardButtons buttons = QMessageBox::Yes | QMessageBox::No, QMessageBox::StandardButton defaultButton = QMessageBox::No) {
+  QMessageBox prompt(QMessageBox::Question, title, text, buttons, parent);
+  prompt.setTextFormat(Qt::PlainText);
+  prompt.setDefaultButton(defaultButton);
+  return static_cast<QMessageBox::StandardButton>(prompt.exec());
+}
+} // namespace
 namespace {
 QString registryPath() {
   return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/management/pcs.json";
@@ -87,7 +96,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   connect(asset, &QPushButton::clicked, this, &ManagementDialog::editAsset);
   auto* forget = new QPushButton(tr("선택 PC 등록 해제"), left);
   leftLayout->addWidget(forget);
-  connect(forget, &QPushButton::clicked, this, [this] {if(m_target.isEmpty() || !m_assets.contains(m_target))return; if(QMessageBox::question(this,tr("등록 해제"),tr("관리 목록에서만 제거합니다. 대상 PC의 설정이나 권한은 변경하지 않습니다. 계속하시겠습니까?"))==QMessageBox::Yes){m_assets.remove(m_target);saveRegistry();renderPeers();} });
+  connect(forget, &QPushButton::clicked, this, [this] {if(m_target.isEmpty() || !m_assets.contains(m_target))return; if(plainQuestion(this,tr("등록 해제"),tr("관리 목록에서만 제거합니다. 대상 PC의 설정이나 권한은 변경하지 않습니다. 계속하시겠습니까?"))==QMessageBox::Yes){m_assets.remove(m_target);saveRegistry();renderPeers();} });
   m_tabs = new QTabWidget(split);
   auto page = [this](const QString& title) {auto* widget=new QWidget(m_tabs);m_tabs->addTab(widget,title);return new QVBoxLayout(widget); };
   auto button = [this](QVBoxLayout* target, const QString& text, const std::function<void()>& callback) {auto* value=new QPushButton(text,this);target->addWidget(value);connect(value,&QPushButton::clicked,this,callback);return value; };
@@ -128,7 +137,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   power->addStretch();
   auto* updates = page(tr("업데이트"));
   updates->addWidget(new QLabel(tr("1. 승인한 설치 파일 선택·전송 → 대상 사용자가 수신\n2. 수신 완료 목록 조회 → 3. 같은 SHA-256 파일 실행 요청\n대상 PC의 설치 동의와 Windows 권한이 필요합니다. 요청 접수는 업데이트 완료가 아니며, 재접속 후 버전을 확인합니다."), this));
-  button(updates, tr("1. 승인할 설치 파일 선택·전송…"), [this] {if(m_target.isEmpty())return;const auto path=QFileDialog::getOpenFileName(this,tr("승인할 메신저 설치 파일"),{},tr("메신저 설치 파일 (lmc-*-win*.exe)"));if(path.isEmpty())return;if(!ManagedPc::validInstallerName(QFileInfo(path).fileName())){QMessageBox::warning(this,tr("파일 확인"),tr("정식 숫자 버전의 메신저 설치 파일 이름이 필요합니다."));return;}const auto hash=ManagedPc::installerHash(path);if(hash.isEmpty()){QMessageBox::warning(this,tr("파일 확인"),tr("파일 읽기 또는 크기 제한 오류입니다."));return;}if(QMessageBox::question(this,tr("설치 파일 승인"),tr("대상: %1\n파일: %2\nSHA-256: %3\n이 파일을 전송하시겠습니까?").arg(m_target,QFileInfo(path).fileName(),hash))!=QMessageBox::Yes)return;m_approvedHash=hash;m_approvedName=QFileInfo(path).fileName();emit installerTransferRequested(m_target,path); });
+  button(updates, tr("1. 승인할 설치 파일 선택·전송…"), [this] {if(m_target.isEmpty())return;const auto path=QFileDialog::getOpenFileName(this,tr("승인할 메신저 설치 파일"),{},tr("메신저 설치 파일 (lmc-*-win*.exe)"));if(path.isEmpty())return;if(!ManagedPc::validInstallerName(QFileInfo(path).fileName())){QMessageBox::warning(this,tr("파일 확인"),tr("정식 숫자 버전의 메신저 설치 파일 이름이 필요합니다."));return;}const auto hash=ManagedPc::installerHash(path);if(hash.isEmpty()){QMessageBox::warning(this,tr("파일 확인"),tr("파일 읽기 또는 크기 제한 오류입니다."));return;}if(plainQuestion(this,tr("설치 파일 승인"),tr("대상: %1\n파일: %2\nSHA-256: %3\n이 파일을 전송하시겠습니까?").arg(m_target,QFileInfo(path).fileName(),hash))!=QMessageBox::Yes)return;m_approvedHash=hash;m_approvedName=QFileInfo(path).fileName();emit installerTransferRequested(m_target,path); });
   button(updates, tr("2. 대상 PC 수신 완료 설치 파일 조회"), [this] { submit({{"op", "updates"}}); });
   m_updates = table(updates, {tr("설치 파일"), tr("바이트"), tr("SHA-256"), tr("수신 완료 시각")});
   button(updates, tr("3. 승인한 파일의 설치 실행 요청…"), [this] {const auto row=selected(m_updates);if(row.isEmpty() || m_approvedHash.isEmpty() || row.value("sha256").toString()!=m_approvedHash || row.value("name").toString()!=m_approvedName){QMessageBox::warning(this,tr("승인 필요"),tr("먼저 같은 설치 파일을 이 창에서 선택·승인하고 대상 PC가 수신 완료해야 합니다."));return;}submit({{"op","update"},{"candidate",row.value("token")},{"sha256",m_approvedHash}},true); });
@@ -241,7 +250,7 @@ void ManagementDialog::submit(QJsonObject command, bool confirm) {
     m_status->setText(tr("대상이 현재 대화 상대 목록에 없습니다."));
     return;
   }
-  if(confirm && QMessageBox::question(this, tr("관리 작업 확인"), tr("대상: %1 (%2)\n작업: %3\n%4\n계속하시겠습니까?").arg(m_online.value(m_target).name, m_online.value(m_target).address, operationName(command.value("op").toString()), command.value("name").toString())) != QMessageBox::Yes)
+  if(confirm && plainQuestion(this, tr("관리 작업 확인"), tr("대상: %1 (%2)\n작업: %3\n%4\n계속하시겠습니까?").arg(m_online.value(m_target).name, m_online.value(m_target).address, operationName(command.value("op").toString()), command.value("name").toString())) != QMessageBox::Yes)
     return;
   if(m_expired)
     return;

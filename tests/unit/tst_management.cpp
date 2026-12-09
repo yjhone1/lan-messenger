@@ -11,6 +11,7 @@
 #include <QThread>
 #include <QMessageBox>
 #include <QPointer>
+#include <cstdio>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -25,6 +26,9 @@ class TstManagement : public QObject {
   QTemporaryDir settings;
 private slots:
   void initTestCase() {
+#ifdef Q_OS_WIN
+    SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* fault) -> LONG { HMODULE module=nullptr;char path[MAX_PATH]={};const auto address=fault->ExceptionRecord->ExceptionAddress;GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCSTR>(address),&module);if(module)GetModuleFileNameA(module,path,MAX_PATH);std::fprintf(stderr,"Management test fault 0x%lx module=%s offset=0x%llx\n",fault->ExceptionRecord->ExceptionCode,path,static_cast<unsigned long long>(reinterpret_cast<quintptr>(address)-reinterpret_cast<quintptr>(module)));std::fflush(stderr);return EXCEPTION_EXECUTE_HANDLER; });
+#endif
     QVERIFY(settings.isValid());
     QStandardPaths::setTestModeEnabled(true);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
@@ -128,8 +132,8 @@ private slots:
     const auto sessions = dialog->findChildren<AdminViewSession*>();
     QVERIFY(!sessions.isEmpty());
     auto* prompt = new QMessageBox(QMessageBox::Information, "test", "test", QMessageBox::Ok, dialog);
-    QTimer::singleShot(0, prompt, [session = sessions.first()] { QMetaObject::invokeMethod(session, "expired", Qt::DirectConnection); });
-    QTimer::singleShot(50, prompt, &QDialog::accept);
+    QTimer::singleShot(0, prompt, [session = sessions.first()] { qInfo("Management expiry modal: dispatching expiry");QMetaObject::invokeMethod(session, "expired", Qt::DirectConnection);qInfo("Management expiry modal: expiry returned"); });
+    QTimer::singleShot(50, prompt, [prompt] {qInfo("Management expiry modal: accepting prompt");prompt->accept(); });
     qInfo("Management expiry modal: entering event loop");
     prompt->exec();
     qInfo("Management expiry modal: event loop returned");
@@ -270,6 +274,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   QApplication app(argc, argv);
+  app.setQuitOnLastWindowClosed(false);
   TstManagement test;
   return QTest::qExec(&test, argc, argv);
 }

@@ -25,6 +25,15 @@
 #include <windows.h>
 #include <shellapi.h>
 #endif
+
+namespace {
+QMessageBox::StandardButton plainQuestion(QWidget* parent, const QString& title, const QString& text, QMessageBox::StandardButtons buttons = QMessageBox::Yes | QMessageBox::No, QMessageBox::StandardButton defaultButton = QMessageBox::No) {
+  QMessageBox prompt(QMessageBox::Question, title, text, buttons, parent);
+  prompt.setTextFormat(Qt::PlainText);
+  prompt.setDefaultButton(defaultButton);
+  return static_cast<QMessageBox::StandardButton>(prompt.exec());
+}
+} // namespace
 void lmcCore::showManagement() {
   if(m_management) {
     m_management->show();
@@ -98,7 +107,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
   if(op == "enroll") {
     m_managementBusy = true;
     const auto title = tr("관리 PC 등록 승인");
-    const bool consent = QMessageBox::question(pMainWindow, title, tr("요청 PC 사용자 ID: %1\n관리 키 지문: %2\n이 PC에 대한 관리 키 등록을 승인하시겠습니까? 지문을 관리자와 대조하십시오.").arg(peer, controller), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+    const bool consent = plainQuestion(pMainWindow, title, tr("요청 PC 사용자 ID: %1\n관리 키 지문: %2\n이 PC에 대한 관리 키 등록을 승인하시겠습니까? 지문을 관리자와 대조하십시오.").arg(peer, controller), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
     bool accepted = false;
     QString password;
     if(consent)
@@ -174,7 +183,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     if(!staged.isEmpty()) {
       if(!self && !allowedRemotePeer(peer))
         return;
-      const bool consent = QMessageBox::question(pMainWindow, tr("메신저 업데이트 설치 승인"), tr("관리 PC %1에서 전달한 %2 파일을 설치하시겠습니까?\nSHA-256: %3\nWindows 권한 승인이 필요하며 메신저가 종료될 수 있습니다.").arg(peer, QFileInfo(staged).fileName(), command.value("sha256").toString()), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+      const bool consent = plainQuestion(pMainWindow, tr("메신저 업데이트 설치 승인"), tr("관리 PC %1에서 전달한 %2 파일을 설치하시겠습니까?\nSHA-256: %3\nWindows 권한 승인이 필요하며 메신저가 종료될 수 있습니다.").arg(peer, QFileInfo(staged).fileName(), command.value("sha256").toString()), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
       if(consent && (self || allowedRemotePeer(peer)) && (self || ManagementAccess::permitted(ManagementAccess::role(controller), "update"))) {
         launch = staged;
         data["message"] = tr("대상 사용자가 설치 요청을 승인했습니다. 실행을 예약했으며 설치 완료는 재접속 후 버전으로 확인하십시오.");
@@ -285,8 +294,10 @@ void lmcCore::showPowerNotice(const QString& controller, const QString& operatio
   notice->show();
 }
 
-bool lmcCore::adminViewCurrent(const QString& target,const QString& action,quint64 generation) const {
-  if(action.startsWith("management-"))return m_management&&m_management->pending(target,generation);
-  if(action=="installed-programs")return (pUserInfoWindow&&pUserInfoWindow->programsView()->pending(target,generation))||(m_management&&m_management->programsView()->pending(target,generation));
+bool lmcCore::adminViewCurrent(const QString& target, const QString& action, quint64 generation) const {
+  if(action.startsWith("management-"))
+    return m_management && m_management->pending(target, generation);
+  if(action == "installed-programs")
+    return (pUserInfoWindow && pUserInfoWindow->programsView()->pending(target, generation)) || (m_management && m_management->programsView()->pending(target, generation));
   return true;
 }
