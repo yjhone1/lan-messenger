@@ -38,7 +38,7 @@ QJsonObject InstalledPrograms::boundedSnapshot(const QJsonArray& entries, const 
     // Only installation metadata, never uninstall commands, license keys or document paths.
     for(const auto& field : {"name", "version", "publisher", "date", "scope", "view", "source"}) {
       QString text = item.value(field).toString().left(field == QString("version") ? 80 : 256);
-      if(!text.isEmpty() && text.back().isHighSurrogate()) text.chop(1);
+      if(!text.isEmpty() && text.at(text.size() - 1).isHighSurrogate()) text.chop(1);
       safe[field] = text;
     }
     sorted.append(safe);
