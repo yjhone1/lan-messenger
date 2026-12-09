@@ -64,3 +64,7 @@ add_test(NAME networkrecovery COMMAND tst_networkrecovery -o "${CMAKE_CURRENT_BI
 set_tests_properties(networkrecovery PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
 add_test(NAME version_format COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/version-format.cmake)
+add_executable(tst_installedprograms unit/tst_installedprograms.cpp)
+target_link_libraries(tst_installedprograms PRIVATE lmc_core Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME installedprograms COMMAND tst_installedprograms -o "${CMAKE_CURRENT_BINARY_DIR}/installedprograms-results.txt,txt")
+set_tests_properties(installedprograms PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

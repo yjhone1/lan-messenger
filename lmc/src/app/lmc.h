@@ -91,6 +91,7 @@ private slots:
   void chatRoomWindow_closed(QString* lpszThreadId);
   void startRemoteDesktop(QString* lpszUserId);
   void requestAdminDiagnostics(QString* lpszUserId);
+  void requestInstalledPrograms(const QString& target, quint64 generation);
   void requestAgentManagement(QString* lpszUserId);
   void onViewerClosed(const QString& targetUserId);
   void onAgentProcessBlocked(const QString& agentKey,
@@ -101,7 +102,7 @@ private slots:
 private:
   void beginAdminAction(const QString& target, const QString& action, const QJsonObject& command = {});
   void agentManagementResult(const QString& target, const QJsonObject& result);
-  void adminActionStatus(const QString& target, const QString& action, const QString& text);
+  void adminActionStatus(const QString& target, const QString& action, const QString& text, quint64 generation = 0);
   void processAdminMessage(MessageType type, QString* peer, XmlMessage* message);
   QJsonObject adminSnapshot() const;
   void stop(void);
@@ -148,6 +149,8 @@ private:
   QPointer<AgentManagerDialog> m_agentManager;
   QMap<QString, AdminRequest> m_adminRequests;
   quint64 m_adminSerial = 0;
+  bool m_programQueryRunning = false;
+  void collectInstalledPrograms(const QString& peer, const QByteArray& key, const QString& nonce, quint64 generation, bool local);
   QMap<QString, quint64> pendingRemoteRequests;
   quint64 remoteRequestSerial = 0;
   QMap<QString, QPointer<RemoteViewerWindow>> remoteViewerWindows;

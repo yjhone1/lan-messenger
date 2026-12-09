@@ -187,6 +187,7 @@ jobs:
           $testExit = $LASTEXITCODE
           if (Test-Path "build-x64/tests/security-results.txt") { Get-Content "build-x64/tests/security-results.txt" }
           if (Test-Path "build-x64/tests/networkrecovery-results.txt") { Get-Content "build-x64/tests/networkrecovery-results.txt" }
+          if (Test-Path "build-x64/tests/installedprograms-results.txt") { Get-Content "build-x64/tests/installedprograms-results.txt" }
           exit $testExit
 
       - name: Stage x64 Release Payload & Portable ZIP
@@ -420,6 +421,7 @@ jobs:
           $testExit = $LASTEXITCODE
           if (Test-Path "build-x86/tests/security-results.txt") { Get-Content "build-x86/tests/security-results.txt" }
           if (Test-Path "build-x86/tests/networkrecovery-results.txt") { Get-Content "build-x86/tests/networkrecovery-results.txt" }
+          if (Test-Path "build-x86/tests/installedprograms-results.txt") { Get-Content "build-x86/tests/installedprograms-results.txt" }
           exit $testExit
 
       - name: Upload x86 test diagnostics
@@ -430,6 +432,7 @@ jobs:
           path: |
             build-x86/tests/security-results.txt
             build-x86/tests/networkrecovery-results.txt
+            build-x86/tests/installedprograms-results.txt
             build-x86/Testing/Temporary/LastTest.log
             build-x86/test-results.xml
           if-no-files-found: ignore

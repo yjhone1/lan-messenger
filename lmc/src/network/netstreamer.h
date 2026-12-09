@@ -147,6 +147,7 @@ public:
   void stop(void);
   void sendMessage(QByteArray& data);
   bool isConnected() const;
+  QHostAddress peerHostAddress() const { return socket && socket->state() == QAbstractSocket::ConnectedState ? socket->peerAddress() : QHostAddress(); }
 
 signals:
   void connectionLost(QString* lpszUserId);

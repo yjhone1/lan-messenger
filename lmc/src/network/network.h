@@ -53,6 +53,7 @@ public:
   void sendBroadcast(QString* lpszData);
   void addConnection(QString* lpszUserId, QString* lpszAddress, int nPort = 0);
   int tcpServerPort(void) const;
+  QHostAddress connectedPeerAddress(const QString& peer) const { return pTcpNetwork->connectedPeerAddress(peer); }
   QJsonObject diagnostics() const;
   void sendMessage(QString* lpszReceiverId, QString* lpszAddress, QString* lpszData);
   bool canSendTo(QString* lpszReceiverId);

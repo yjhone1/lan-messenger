@@ -611,3 +611,8 @@ void lmcTcpNetwork::removeReceiver(FileReceiver* pReceiver) {
   FileReceiver* receiver = receiveList.takeAt(index);
   receiver->deleteLater(); // deleting later is generally safer
 }
+
+QHostAddress lmcTcpNetwork::connectedPeerAddress(const QString& peer) const {
+  const auto* stream = peer == localId ? locMsgStream : messageMap.value(peer, nullptr);
+  return stream ? stream->peerHostAddress() : QHostAddress();
+}

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "adminviewsession.h"
+#include <QWidget>
+#include <QJsonObject>
+class QTableWidget;
+class QLabel;
+class QPushButton;
+class InstalledProgramsView : public QWidget {
+  Q_OBJECT
+public:
+  explicit InstalledProgramsView(QWidget* parent = nullptr, AdminViewSession::AddressProvider addresses = {});
+  void setTarget(const QString& target);
+  void result(const QString& target, quint64 generation, const QJsonObject& snapshot);
+  void status(const QString& target, quint64 generation, const QString& text);
+signals:
+  void queryRequested(const QString& target, quint64 generation);
+private:
+  void clear();
+  AdminViewSession* m_session;
+  QTableWidget* m_table;
+  QLabel* m_status;
+  QPushButton* m_refresh;
+  QPushButton* m_save;
+  QString m_target;
+  quint64 m_generation = 0;
+  bool m_waiting = false;
+  QJsonObject m_snapshot;
+};

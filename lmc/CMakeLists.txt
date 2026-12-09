@@ -30,8 +30,8 @@ endif()
 
 set(LMC_VERSION "${_lmc_sub_ver}" CACHE STRING "Application display version" FORCE)
 
-find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Xml)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Network Xml)
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Xml Concurrent)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Network Xml Concurrent)
 find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS LinguistTools)
 if(UNIX)
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Multimedia)
@@ -94,6 +94,10 @@ add_library(lmc_core STATIC
     src/remote/remoteserver.cpp
     src/remote/remoteclient.cpp
     src/remote/remoteviewerwindow.cpp
+    src/security/installedprograms.cpp
+    src/security/installedprograms.h
+    src/security/installedprogramsview.cpp
+    src/security/installedprogramsview.h
     src/security/adminauth.cpp
     src/security/adminaudit.cpp
     src/security/terminationdiagnostics.cpp
@@ -204,6 +208,7 @@ target_link_libraries(lmc_core
         Qt${QT_VERSION_MAJOR}::Widgets
         Qt${QT_VERSION_MAJOR}::Network
         Qt${QT_VERSION_MAJOR}::Xml
+        Qt${QT_VERSION_MAJOR}::Concurrent
         OpenSSL::Crypto
 )
 

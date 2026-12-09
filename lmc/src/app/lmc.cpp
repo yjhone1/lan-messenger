@@ -897,6 +897,7 @@ void lmcCore::showUserInfo(XmlMessage* pMessage) {
     pUserInfoWindow->init();
   }
 
+  connect(pUserInfoWindow, &lmcUserInfoWindow::installedProgramsRequested, this, &lmcCore::requestInstalledPrograms, Qt::UniqueConnection);
   connect(pUserInfoWindow, &lmcUserInfoWindow::adminDiagnosticsRequested,
           this, &lmcCore::requestAdminDiagnostics, Qt::UniqueConnection);
   connect(pUserInfoWindow, &lmcUserInfoWindow::agentManagementRequested,

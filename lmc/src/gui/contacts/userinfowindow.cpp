@@ -220,6 +220,8 @@ lmcUserInfoWindow::lmcUserInfoWindow(QWidget* parent, AdminViewSession::AddressP
     : QDialog(parent),
       pSettings(nullptr),
       m_isLocalUser(false) {
+  m_programs = new InstalledProgramsView(this, addresses);
+  connect(m_programs, &InstalledProgramsView::queryRequested, this, &lmcUserInfoWindow::installedProgramsRequested);
   m_reportSession = new AdminViewSession(this, std::move(addresses));
   connect(m_reportSession, &AdminViewSession::expired, this, [this] {
     clearAdminDiagnostics(tr("잠김: 조회 시간이 만료되었습니다. 다시 인증하십시오."));
@@ -274,6 +276,7 @@ void lmcUserInfoWindow::init(void) {
   m_adminDetails->setReadOnly(true);
   m_adminDetails->setObjectName("adminDiagnosticsDetails");
   m_adminViews->addTab(m_adminDetails, tr("원문 JSON"));
+  m_adminViews->addTab(m_programs, tr("설치 프로그램"));
   adminLayout->addWidget(m_adminViews);
   const auto addSave = [this](QVBoxLayout* layout, QWidget* parent, const QString& name) {
     auto* save = new QPushButton(tr("조회 결과 저장…"), parent);
@@ -319,6 +322,7 @@ void lmcUserInfoWindow::init(void) {
 void lmcUserInfoWindow::setInfo(XmlMessage* pMessage, const QString& localUserId) {
   userInfo = *pMessage;
   m_targetUserId = userInfo.data(XN_USERID);
+  m_programs->setTarget(m_targetUserId);
   m_isLocalUser = (!localUserId.isEmpty() && !m_targetUserId.isEmpty() && m_targetUserId == localUserId);
 
   ++m_diagnosticsGeneration;

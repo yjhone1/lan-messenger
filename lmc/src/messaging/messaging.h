@@ -135,6 +135,7 @@ class lmcMessaging : public QObject {
   Q_OBJECT
 
 public:
+  QHostAddress connectedPeerAddress(const QString& peer) const { return pNetwork->connectedPeerAddress(peer); }
   explicit lmcMessaging(QObject* parent = nullptr);
   ~lmcMessaging(void);
 

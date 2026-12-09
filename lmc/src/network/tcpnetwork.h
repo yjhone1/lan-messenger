@@ -53,6 +53,7 @@ public:
   void settingsChanged(void);
   void setIPAddress(const QString& szAddress);
   int serverPort(void) const;
+  QHostAddress connectedPeerAddress(const QString& peer) const;
 
 signals:
   void newConnection(QString* lpszUserId, QString* lpszAddress);

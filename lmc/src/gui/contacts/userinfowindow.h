@@ -34,6 +34,7 @@
 #include <QTextBrowser>
 #include <QTimer>
 #include "security/adminviewsession.h"
+#include "security/installedprogramsview.h"
 #include "ui_userinfowindow.h"
 #include "core/shared.h"
 #include "core/settings.h"
@@ -54,7 +55,10 @@ public:
   void showAdminDiagnostics(const QString& target, const QJsonObject& snapshot);
   void adminDiagnosticsStatus(const QString& target, const QString& text);
 
+public:
+  InstalledProgramsView* programsView() const { return m_programs; }
 signals:
+  void installedProgramsRequested(const QString& target, quint64 generation);
   void remoteDesktopRequested(QString* lpszUserId);
   void adminDiagnosticsRequested(QString* lpszUserId);
   void agentManagementRequested(QString* lpszUserId);
@@ -84,6 +88,7 @@ private:
   QPushButton* m_adminRefresh = nullptr;
   quint64 m_diagnosticsGeneration = 0;
   AdminViewSession* m_reportSession;
+  InstalledProgramsView* m_programs;
   QJsonObject m_savedSnapshot;
 };
 
