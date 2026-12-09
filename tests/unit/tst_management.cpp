@@ -275,6 +275,8 @@ int main(int argc, char** argv) {
   }
   QApplication app(argc, argv);
   app.setQuitOnLastWindowClosed(false);
+  // Native Windows styles assume a Windows platform integration, absent in offscreen CI.
+  if(QApplication::platformName()==QStringLiteral("offscreen"))QApplication::setStyle(QStringLiteral("Fusion"));
   TstManagement test;
   return QTest::qExec(&test, argc, argv);
 }
