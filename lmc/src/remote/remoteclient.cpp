@@ -58,7 +58,7 @@ void RemoteClient::connectToHost(const QString& host, quint16 port, const QByteA
   disconnectFromHost();
   m_receiveBuffer.clear();
   const QHostAddress address(host);
-  if(address.isNull() || !allowedEndpoint(address, address)) { emit connectionError(tr("원격 작업은 192.168.10.1~254 내부 IP 주소만 허용됩니다.")); return; }
+  if(address.isNull() || !allowedEndpoint(address, address)) { emit connectionError(tr("원격 작업은 192.168.x.x 내부 IP 주소만 허용됩니다.")); return; }
   if(token.size() != 32 || fingerprint.size() != 64) { emit connectionError(tr("Missing secure session credentials")); return; }
   m_token = token;
   m_fingerprint = fingerprint;

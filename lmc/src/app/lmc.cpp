@@ -1079,7 +1079,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
 
   if(!allowedRemotePeer(*lpszUserId)) {
     pendingRemoteRequests.remove(*lpszUserId);
-    AdminAudit::record("remote", "denied", "Remote control blocked: endpoints must be active 192.168.10.1-254 addresses");
+    AdminAudit::record("remote", "denied", "Remote control blocked: endpoints must be active 192.168.0.0/16 addresses");
     return;
   }
   User* pUser = pMessaging->getUser(lpszUserId);

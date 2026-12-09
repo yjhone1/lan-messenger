@@ -30,8 +30,8 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
   if(target != local) {
     const auto* user = pMessaging->getUser(const_cast<QString*>(&target));
     if(!RemoteAccess::hasLocalNetwork() || !user || !RemoteAccess::allowedAddress(QHostAddress(user->address))) {
-      adminActionStatus(target, action, tr("원격 작업은 192.168.10.1~254 내부망 PC 사이에서만 허용됩니다."), generation);
-      if(action == "remote") QMessageBox::warning(pMainWindow, tr("원격 작업 차단"), tr("원격 작업은 192.168.10.1~254 내부망에서만 가능합니다."));
+      adminActionStatus(target, action, tr("원격 작업은 192.168.x.x 내부망 PC 사이에서만 허용됩니다."), generation);
+      if(action == "remote") QMessageBox::warning(pMainWindow, tr("원격 작업 차단"), tr("원격 작업은 192.168.x.x 내부망에서만 가능합니다."));
       return;
     }
   }
@@ -108,7 +108,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
   if(!peer || !message || !pMessaging->localUser || !pMessaging->getUser(peer)) return;
   const QString local = pMessaging->localUser->id;
   if(!allowedRemotePeer(*peer)) {
-    AdminAudit::record("admin", "denied", "Remote administrative message blocked: outside 192.168.10.0/24 or inactive local interface");
+    AdminAudit::record("admin", "denied", "Remote administrative message blocked: outside 192.168.0.0/16 or inactive local interface");
     const auto pending = m_adminRequests.take(*peer);
     if(!pending.action.isEmpty()) adminActionStatus(*peer, pending.action, tr("허용된 내부망 연결이 아니므로 원격 작업을 차단했습니다."), pending.command.value("viewGeneration").toString().toULongLong());
     return;

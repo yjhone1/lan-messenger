@@ -256,7 +256,7 @@ void lmcUserInfoWindow::init(void) {
 
   auto* adminTab = new QWidget(ui.tabWidget);
   auto* adminLayout = new QVBoxLayout(adminTab);
-  adminLayout->addWidget(new QLabel(tr("관리자 조회는 매번 인증이 필요합니다. 원격 작업은 양쪽 PC 모두 192.168.10.1~254 내부망일 때만 허용합니다."), adminTab));
+  adminLayout->addWidget(new QLabel(tr("관리자 조회는 매번 인증이 필요합니다. 원격 작업은 양쪽 PC 모두 192.168.x.x 내부망일 때만 허용합니다."), adminTab));
   m_adminRefresh = new QPushButton(tr("관리자 비밀번호로 상태 조회 / 새로고침"), adminTab);
   m_adminRefresh->setObjectName("adminDiagnosticsRefresh");
   adminLayout->addWidget(m_adminRefresh);

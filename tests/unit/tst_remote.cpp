@@ -42,9 +42,10 @@ void TstRemote::initTestCase() {
 }
 
 void TstRemote::subnetPolicyFailsClosed() {
-  for(int host=1;host<255;++host) QVERIFY(RemoteAccess::allowedAddress(QHostAddress(QString("192.168.10.%1").arg(host))));
+  for(quint32 host=1;host<65535;++host) QVERIFY(RemoteAccess::allowedAddress(QHostAddress(0xc0a80000u + host)));
+  QVERIFY(RemoteAccess::allowedConnection(QHostAddress("192.168.1.212"),QHostAddress("192.168.200.10")));
   QVERIFY(RemoteAccess::allowedConnection(QHostAddress("192.168.10.212"),QHostAddress("::ffff:192.168.10.1")));
-  for(const auto& text : {"192.168.10.0","192.168.10.255","192.168.1.212","192.168.11.1","192.168.100.1","10.0.0.1","172.16.1.1","8.8.8.8","127.0.0.1","0.0.0.0","255.255.255.255","::1","fe80::1","2001:db8::1","::ffff:8.8.8.8"}) {
+  for(const auto& text : {"192.168.0.0","192.168.255.255","192.167.255.254","192.169.0.1","10.0.0.1","172.16.1.1","8.8.8.8","127.0.0.1","0.0.0.0","255.255.255.255","::1","fe80::1","2001:db8::1","::ffff:8.8.8.8"}) {
     const QHostAddress address(text); QVERIFY(!RemoteAccess::allowedAddress(address));
     QVERIFY(!RemoteAccess::allowedConnection(QHostAddress("192.168.10.212"),address));
     QVERIFY(!RemoteAccess::allowedConnection(address,QHostAddress("192.168.10.212")));
@@ -59,7 +60,7 @@ void TstRemote::productionClientAndListenerRejectLoopback() {
   QCOMPARE(errors.count(),1); QVERIFY(!client.isConnected());
   client.connectToHost("localhost",server.serverPort(),server.sessionToken(),server.fingerprint());
   QCOMPARE(errors.count(),2); // No hostname resolution can bypass numeric address checks.
-  for(const auto& host : {"8.8.8.8","10.0.0.1","192.168.11.1","192.168.10.0","192.168.10.255","::1","fe80::1"}) {
+  for(const auto& host : {"8.8.8.8","10.0.0.1","192.169.0.1","192.168.0.0","192.168.255.255","::1","fe80::1"}) {
     const int before = errors.count();
     client.connectToHost(host,server.serverPort(),server.sessionToken(),server.fingerprint());
     QCOMPARE(errors.count(),before+1); QVERIFY(!client.isConnected());

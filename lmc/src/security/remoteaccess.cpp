@@ -5,7 +5,7 @@ bool RemoteAccess::allowedAddress(const QHostAddress& address) {
   bool ok = false;
   const quint32 value = address.toIPv4Address(&ok);
   // IPv4-mapped IPv6 sockets represent the same IPv4 endpoint, not an IPv6 exemption.
-  return ok && (value & 0xffffff00u) == 0xc0a80a00u && (value & 255u) >= 1 && (value & 255u) <= 254;
+  return ok && (value & 0xffff0000u) == 0xc0a80000u && value != 0xc0a80000u && value != 0xc0a8ffffu;
 }
 bool RemoteAccess::allowedConnection(const QHostAddress& local, const QHostAddress& peer) {
   return allowedAddress(local) && allowedAddress(peer);
