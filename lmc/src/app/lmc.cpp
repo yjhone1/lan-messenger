@@ -33,20 +33,32 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QSet>
+#include <QUuid>
+#include <QFileInfo>
 #include <QTranslator>
 #include "security/terminationdiagnostics.h"
 #include "core/trace.h"
 #include "lmc.h"
+#include "security/managedpc.h"
+#include "security/managementaccess.h"
 
 lmcCore::lmcCore(void) {
   pMessaging = new lmcMessaging();
   connect(pMessaging, &lmcMessaging::messageReceived, this, &lmcCore::receiveMessage);
   connect(pMessaging, &lmcMessaging::connectionStateChanged, this, &lmcCore::connectionStateChanged);
+  connect(pMessaging,&lmcMessaging::receivedFileComplete,this,[this](const QString& sender,const QString& path,const QString& name){
+    if(!allowedRemotePeer(sender) || !ManagedPc::validInstallerName(name))return;
+    m_receivedInstallers.append(QJsonObject{{"sender",sender},{"token",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"path",path},{"name",name},{"bytes",double(QFileInfo(path).size())},{"receivedUtc",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}});
+    while(m_receivedInstallers.size()>20)m_receivedInstallers.removeFirst();
+  });
+  auto* accessPolicy=new QTimer(this);accessPolicy->setInterval(1000);
+  connect(accessPolicy,&QTimer::timeout,this,[this]{if(pRemoteServer&&!m_remoteController.isEmpty()&&ManagementAccess::role(m_remoteController)!="write")pRemoteServer->stopServer();});accessPolicy->start();
   pMainWindow = new lmcMainWindow();
   connect(pMainWindow, &lmcMainWindow::appExiting, this, &lmcCore::exitApp);
   connect(pMainWindow, &lmcMainWindow::chatStarting, this, &lmcCore::startChat);
   connect(pMainWindow, &lmcMainWindow::chatRoomStarting, this, &lmcCore::startChatRoom);
   connect(pMainWindow, &lmcMainWindow::messageSent, this, &lmcCore::sendMessage);
+  connect(pMainWindow, &lmcMainWindow::showManagement, this, &lmcCore::showManagement);
   connect(pMainWindow, &lmcMainWindow::showTransfers, this, &lmcCore::showTransfers);
   connect(pMainWindow, &lmcMainWindow::showHistory, this, &lmcCore::showHistory);
   connect(pMainWindow, &lmcMainWindow::showSettings, this, &lmcCore::showSettings);
@@ -72,6 +84,9 @@ lmcCore::lmcCore(void) {
   pAboutDialog = nullptr;
   pBroadcastWindow = nullptr;
   pTimer = nullptr;
+  lmcSettings pendingSettings;const auto pending=QJsonDocument::fromJson(pendingSettings.value("Management/PendingPower").toByteArray()).object();
+  m_powerUntil=QDateTime::fromString(pending.value("until").toString(),Qt::ISODateWithMs);
+  if(m_powerUntil>QDateTime::currentDateTimeUtc()&&m_powerUntil<QDateTime::currentDateTimeUtc().addSecs(3601)){m_powerController=pending.value("controller").toString();const auto operation=pending.value("op").toString();QTimer::singleShot(1000,this,[this,operation]{if(!m_powerController.isEmpty())showPowerNotice(m_powerController,operation,int(QDateTime::currentDateTimeUtc().secsTo(m_powerUntil)));});}
 }
 
 lmcCore::~lmcCore(void) {
@@ -1088,8 +1103,10 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
   switch(type) {
   case MT_RemoteRequest: {
     if(!pUser || !pMessage || !remoteHostPeer.isEmpty()) break;
+    QByteArray adminKey;
     if(!m_adminAuth.authorize(*lpszUserId, pMessaging->localUser->id, "remote",
-        pMessage->data("adminnonce"), QByteArray::fromHex(pMessage->data("adminproof").toLatin1()))) {
+        pMessage->data("adminnonce"), QByteArray::fromHex(pMessage->data("adminproof").toLatin1()),&adminKey) || pMessage->data("admincontroller").size()>32000 ||
+        !controllerAuthorized(*lpszUserId,"remote",pMessage->data("adminnonce"),adminKey,QByteArray::fromBase64(pMessage->data("admincontroller").toLatin1()))) {
       AdminAudit::record("admin", "denied", "Unauthenticated remote request rejected");
       XmlMessage denied;
       sendMessage(MT_RemoteReject, lpszUserId, &denied);
@@ -1103,10 +1120,10 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No);
 
-    if(reply == QMessageBox::Yes && allowedRemotePeer(*lpszUserId)) {
+    if(reply == QMessageBox::Yes && allowedRemotePeer(*lpszUserId) && ManagementAccess::role(m_remoteController)=="write") {
       if(!pRemoteServer) {
         pRemoteServer = new RemoteServer(this);
-        connect(pRemoteServer, &RemoteServer::serverStopped, this, [this] { remoteHostPeer.clear(); });
+        connect(pRemoteServer, &RemoteServer::serverStopped, this, [this] { remoteHostPeer.clear();m_remoteController.clear(); });
       }
       if(pRemoteServer->startServer(0)) {
         remoteHostPeer = *lpszUserId;

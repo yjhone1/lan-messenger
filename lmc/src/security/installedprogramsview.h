@@ -19,6 +19,9 @@ private:
   void clear();
   AdminViewSession* m_session;
   QTableWidget* m_table;
+  QTableWidget* m_changes;
+  QPushButton* m_baseline;
+  QPushButton* m_compare;
   QLabel* m_status;
   QPushButton* m_refresh;
   QPushButton* m_save;

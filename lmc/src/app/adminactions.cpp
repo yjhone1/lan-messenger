@@ -8,12 +8,14 @@
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QCryptographicHash>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
 #include "security/installedprograms.h"
 #include "security/remoteaccess.h"
+#include "security/managementaccess.h"
 
 void lmcCore::beginAdminAction(const QString& target, const QString& action, const QJsonObject& command) {
   TerminationDiagnostics::activity(action == "diagnostics" ? "관리자 상태 조회 요청" : "관리자 인증 작업 요청");
@@ -46,7 +48,10 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
     const auto challenge = m_adminAuth.challenge(local, local, action);
     QByteArray key = AdminAuth::derive(password, QByteArray::fromHex(challenge.value("salt").toString().toLatin1()));
     const QString nonce = challenge.value("nonce").toString();
-    if(action == "installed-programs") {
+    if(action.startsWith("management-")) {
+      const auto context=AdminAuth::context(local,local,action+"/request",nonce);
+      handleManagement(local,action,nonce,AdminAuth::proof(key,AdminAuth::context(local,local,action,nonce)),AdminAuth::seal(key,context,ManagementAccess::envelope(context,command)),generation,true);
+    } else if(action == "installed-programs") {
       const auto authorized = InstalledPrograms::authorize(m_adminAuth, local, local, nonce,
           AdminAuth::proof(key, AdminAuth::context(local, local, action, nonce)),
           AdminViewSession::isDesignatedPc() ? QHostAddress("192.168.10.212") : QHostAddress());
@@ -81,7 +86,7 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
   request.addData("adminaction", action);
   QString peer = target;
   sendMessage(MT_AdminChallenge, &peer, &request);
-  QTimer::singleShot(action == "installed-programs" ? 30000 : 15000, this, [this, target, serial, action, generation] {
+  QTimer::singleShot(action.startsWith("management-") ? 90000 : (action == "installed-programs" ? 30000 : 15000), this, [this, target, serial, action, generation] {
     if(!m_adminRequests.contains(target) || m_adminRequests.value(target).serial != serial) return;
     m_adminRequests.remove(target);
     adminActionStatus(target, action, tr("응답 시간 초과: 대상 PC의 연결·앱 버전을 확인하십시오. 변경 결과는 다시 조회해 확인하십시오."), generation);
@@ -155,6 +160,15 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(pending.action == "agents-write") request.addData("adminpayload", QString::fromLatin1(AdminAuth::seal(pending.key,
         AdminAuth::context(local, *peer, pending.action + "/request", pending.nonce),
         QJsonDocument(pending.command).toJson(QJsonDocument::Compact)).toBase64()));
+    if(pending.action.startsWith("management-")) {
+      const auto context=AdminAuth::context(local,*peer,pending.action+"/request",pending.nonce);
+      request.addData("adminpayload",QString::fromLatin1(AdminAuth::seal(pending.key,context,ManagementAccess::envelope(context,pending.command)).toBase64()));
+    } else {
+      const auto context=AdminAuth::context(local,*peer,pending.action+"/controller",pending.nonce);
+      const auto payload=QByteArray::fromBase64(request.data("adminpayload").toLatin1());
+      const QJsonObject command{{"op",pending.action},{"payloadHash",QString::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex())}};
+      request.addData("admincontroller",QString::fromLatin1(AdminAuth::seal(pending.key,context,ManagementAccess::envelope(context,command)).toBase64()));
+    }
     if(pending.action == "remote") {
       const quint64 serial = ++remoteRequestSerial;
       pendingRemoteRequests[*peer] = serial;
@@ -168,11 +182,16 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
   }
   if(type == MT_AdminDiagnostics) {
     const QString action = message->data("adminaction");
+    if(action.startsWith("management-")) {
+      if(message->data("adminpayload").size()>32000)return;
+      handleManagement(*peer,action,message->data("adminnonce"),QByteArray::fromHex(message->data("adminproof").toLatin1()),QByteArray::fromBase64(message->data("adminpayload").toLatin1()),0,false);return;
+    }
+    if(message->data("admincontroller").size()>32000)return;
     if(action == "installed-programs") {
       const QString nonce = message->data("adminnonce");
       const auto key = InstalledPrograms::authorize(m_adminAuth, *peer, local, nonce,
           QByteArray::fromHex(message->data("adminproof").toLatin1()), pMessaging->connectedPeerAddress(*peer));
-      if(key.isEmpty()) {
+      if(key.isEmpty() || !controllerAuthorized(*peer,action,nonce,key,QByteArray::fromBase64(message->data("admincontroller").toLatin1()))) {
         XmlMessage response; response.addData("adminnonce", nonce);
         sendMessage(MT_AdminDiagnosticsReply, peer, &response);
       } else collectInstalledPrograms(*peer, key, nonce, 0, false);
@@ -183,7 +202,8 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       const QString nonce = message->data("adminnonce");
       const auto sealed = administerAgents(m_adminAuth, *peer, local, action, nonce,
           QByteArray::fromHex(message->data("adminproof").toLatin1()),
-          QByteArray::fromBase64(message->data("adminpayload").toLatin1()));
+          QByteArray::fromBase64(message->data("adminpayload").toLatin1()),
+          [this,peer,message,nonce,action](const QByteArray& key){return controllerAuthorized(*peer,action,nonce,key,QByteArray::fromBase64(message->data("admincontroller").toLatin1()),QByteArray::fromBase64(message->data("adminpayload").toLatin1()));});
       XmlMessage response;
       response.addData("adminnonce", nonce);
       response.addData("adminsnapshot", QString::fromLatin1(sealed.toBase64()));
@@ -196,7 +216,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     XmlMessage response;
     response.addData("adminnonce", nonce);
     if(!m_adminAuth.authorize(*peer, local, "diagnostics", nonce,
-        QByteArray::fromHex(message->data("adminproof").toLatin1()), &key)) {
+        QByteArray::fromHex(message->data("adminproof").toLatin1()), &key) || !controllerAuthorized(*peer,"diagnostics",nonce,key,QByteArray::fromBase64(message->data("admincontroller").toLatin1()))) {
       AdminAudit::record("admin", "denied", "Administrator diagnostics authentication failed");
       response.addData("adminerror", "denied");
     } else {
@@ -211,7 +231,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
   if(type == MT_AdminDiagnosticsReply) {
     if(!m_adminRequests.contains(*peer)) return;
     const auto pending = m_adminRequests.value(*peer);
-    if((pending.action != "diagnostics" && pending.action != "agents-read" && pending.action != "agents-write" && pending.action != "installed-programs") || pending.key.isEmpty() || message->data("adminnonce") != pending.nonce) return;
+    if((pending.action != "diagnostics" && pending.action != "agents-read" && pending.action != "agents-write" && pending.action != "installed-programs" && pending.action != "management-read" && pending.action != "management-write") || pending.key.isEmpty() || message->data("adminnonce") != pending.nonce) return;
     m_adminRequests.remove(*peer);
     const auto generation = pending.command.value("viewGeneration").toString().toULongLong();
     if(message->data("adminsnapshot").size() > 400000) {
@@ -221,10 +241,14 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     const auto body = AdminAuth::open(pending.key, AdminAuth::context(local, *peer, purpose, pending.nonce),
         QByteArray::fromBase64(message->data("adminsnapshot").toLatin1()));
     const auto snapshot = QJsonDocument::fromJson(body).object();
+    if(pending.action.startsWith("management-")) {
+      if(snapshot.isEmpty())adminActionStatus(*peer,pending.action,tr("관리 인증 또는 응답 검증 실패"),generation);
+      else if(m_management)m_management->result(*peer,generation,snapshot);return;
+    }
     if(pending.action == "installed-programs") {
       if(snapshot.isEmpty() || !AdminViewSession::isDesignatedPc())
         adminActionStatus(*peer, pending.action, tr("조회 실패: 인증·주소·연결·상대방 버전을 확인하십시오."), generation);
-      else if(pUserInfoWindow) pUserInfoWindow->programsView()->result(*peer, generation, snapshot);
+      else { if(pUserInfoWindow)pUserInfoWindow->programsView()->result(*peer,generation,snapshot);if(m_management)m_management->programsView()->result(*peer,generation,snapshot); }
       return;
     }
     if(pending.action.startsWith("agents-")) {
@@ -243,6 +267,9 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
 void lmcCore::adminActionStatus(const QString& target, const QString& action, const QString& text, quint64 generation) {
   if(action == "installed-programs") {
     if(pUserInfoWindow) pUserInfoWindow->programsView()->status(target, generation, text);
+    if(m_management)m_management->programsView()->status(target,generation,text);
+  } else if(action.startsWith("management-")) {
+    if(m_management)m_management->status(target,generation,text);
   } else if(action.startsWith("agents-")) {
     if(m_agentManager && m_agentManager->target() == target) m_agentManager->setStatus(text);
   } else if(pUserInfoWindow) pUserInfoWindow->adminDiagnosticsStatus(target, text);
@@ -284,7 +311,7 @@ void lmcCore::collectInstalledPrograms(const QString& peer, const QByteArray& ke
     const auto snapshot = watcher->result(); watcher->deleteLater();
     if(!pMessaging->localUser || pMessaging->localUser->id != local) return;
     if(self) {
-      if(pUserInfoWindow && AdminViewSession::isDesignatedPc()) pUserInfoWindow->programsView()->result(peer, generation, snapshot);
+      if(AdminViewSession::isDesignatedPc()){if(pUserInfoWindow)pUserInfoWindow->programsView()->result(peer,generation,snapshot);if(m_management)m_management->programsView()->result(peer,generation,snapshot);}
       return;
     }
     // Recheck the actual connected socket after collection; advertised user addresses are never trusted.

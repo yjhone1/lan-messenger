@@ -382,6 +382,7 @@ bool lmcMessaging::updateFileTransfer(FileMode fileMode, FileOp fileOp, QString*
         fileList.removeAt(index);
         break;
       case FO_Complete:
+        if(fileMode == FM_Receive && fileType == FT_Normal) emit receivedFileComplete(*lpszUserId,transFile.path,transFile.name);
         fileList[index].op = fileOp;
         if(fileMode == FM_Send) {
           switch(fileType) {

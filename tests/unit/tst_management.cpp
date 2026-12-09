@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <QtTest>
+#include <QTemporaryDir>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QFile>
+#include <QTableWidget>
+#include <QTextBrowser>
+#include <QPushButton>
+#include <QProcess>
+#include <QThread>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+#include "security/managementaccess.h"
+#include "security/managedpc.h"
+#include "security/managementdialog.h"
+#include "security/agentadministration.h"
+#include "security/aiagentblocker.h"
+#include "core/settings.h"
+class TstManagement : public QObject {
+  Q_OBJECT
+  QTemporaryDir settings;
+private slots:
+  void initTestCase() {
+    QVERIFY(settings.isValid());
+    QStandardPaths::setTestModeEnabled(true);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
+    lmcSettings local;
+    local.remove("Management");
+    local.remove("Security/AdminSalt");
+    local.remove("Security/AdminVerifier");
+    local.sync();
+  }
+  void stableDeviceAndSigningIdentity() {
+    const auto id = ManagementAccess::deviceId();
+    QVERIFY(!id.isEmpty());
+    QCOMPARE(ManagementAccess::deviceId(), id);
+    const auto key = ManagementAccess::publicKey();
+    QCOMPARE(key.size(), 32);
+    QCOMPARE(ManagementAccess::publicKey(), key);
+    QCOMPARE(ManagementAccess::fingerprint(key).size(), 64);
+    QVERIFY(ManagementAccess::fingerprint({}).isEmpty());
+  }
+  void signatureBindsPeerPurposeNonceAndPayload() {
+    const auto context = AdminAuth::context("requester", "target", "management-write/request", "nonce");
+    const QJsonObject source{{"op", "restart"}, {"delay", 300}};
+    const auto packet = ManagementAccess::envelope(context, source);
+    QVERIFY(!packet.isEmpty());
+    QJsonObject command;
+    QString controller;
+    QVERIFY(ManagementAccess::verify(context, packet, &command, &controller));
+    QCOMPARE(command, source);
+    QCOMPARE(controller, ManagementAccess::fingerprint(ManagementAccess::publicKey()));
+    QVERIFY(!ManagementAccess::verify(AdminAuth::context("other", "target", "management-write/request", "nonce"), packet, &command, &controller));
+    QVERIFY(!ManagementAccess::verify(AdminAuth::context("requester", "target", "management-read/request", "nonce"), packet, &command, &controller));
+    QVERIFY(!ManagementAccess::verify(AdminAuth::context("requester", "target", "management-write/request", "replay"), packet, &command, &controller));
+    auto forged = QJsonDocument::fromJson(packet).object();
+    forged["command"] = QString::fromLatin1(QByteArray("{\"op\":\"shutdown\",\"delay\":60}").toBase64());
+    QVERIFY(!ManagementAccess::verify(context, QJsonDocument(forged).toJson(), &command, &controller));
+    QVERIFY(!ManagementAccess::verify(context, QByteArray(17000, 'x'), &command, &controller));
+    QVERIFY(ManagementAccess::envelope(context, {{"op", QString(9000, 'x')}}).isEmpty());
+  }
+  void rolesCoverNewAndExistingManagementPaths() {
+    for(const auto& op : QStringList{"health", "processes", "services", "audit", "updates"}) {
+      QVERIFY(ManagementAccess::permitted("read", op));
+      QVERIFY(ManagementAccess::permitted("write", op));
+      QVERIFY(!ManagementAccess::permitted("", op));
+    }
+    for(const auto& op : QStringList{"kill", "service-start", "service-stop", "service-restart", "lock", "restart", "shutdown", "cancel-power", "update"}) {
+      QVERIFY(!ManagementAccess::permitted("read", op));
+      QVERIFY(ManagementAccess::permitted("write", op));
+    }
+    for(const auto& action : QStringList{"remote", "agents-write"}) {
+      QVERIFY(!ManagementAccess::permittedAction("read", action));
+      QVERIFY(ManagementAccess::permittedAction("write", action));
+    }
+    for(const auto& action : QStringList{"diagnostics", "installed-programs", "agents-read"})
+      QVERIFY(ManagementAccess::permittedAction("read", action));
+    QVERIFY(!ManagementAccess::permitted("write", "shell"));
+    QVERIFY(!ManagementAccess::permittedAction("write", "unknown"));
+    const auto controller = ManagementAccess::fingerprint(ManagementAccess::publicKey());
+    QVERIFY(ManagementAccess::setRole(controller, "read"));
+    QCOMPARE(ManagementAccess::role(controller), QString("read"));
+    QVERIFY(!ManagementAccess::setRole(controller, "admin"));
+    QVERIFY(!ManagementAccess::setRole("fake", "write"));
+    QVERIFY(ManagementAccess::setRole(controller, {}));
+    QVERIFY(ManagementAccess::role(controller).isEmpty());
+  }
+  void existingAgentMutationCannotBypassRoleGate() {
+    QVERIFY(AdminAuth::setPassword("management-test-password-2026"));
+    AdminAuth auth;
+    const auto challenge = auth.challenge("reader", "target", "agents-write"), before = AiAgentBlocker::instance()->managementSnapshot();
+    const auto nonce = challenge.value("nonce").toString();
+    const auto key = AdminAuth::derive("management-test-password-2026", QByteArray::fromHex(challenge.value("salt").toString().toLatin1()));
+    const auto payload = AdminAuth::seal(key, AdminAuth::context("reader", "target", "agents-write/request", nonce), QByteArray("{\"op\":\"anything\"}"));
+    bool called = false;
+    const auto reply = administerAgents(auth, "reader", "target", "agents-write", nonce, AdminAuth::proof(key, AdminAuth::context("reader", "target", "agents-write", nonce)), payload, [&](const QByteArray& verified) {called=true;return verified==key && ManagementAccess::permittedAction("read","agents-write"); });
+    QVERIFY(called);
+    QVERIFY(reply.isEmpty());
+    QCOMPARE(AiAgentBlocker::instance()->managementSnapshot(), before);
+  }
+  void validationRejectsUnsafeOrMalformedOperationsWithoutExecution() {
+    QVERIFY(!ManagedPc::validate({{"op", "shell"}, {"command", "anything"}}).isEmpty());
+    QVERIFY(!ManagedPc::validate({{"op", "restart"}, {"delay", 0}}).isEmpty());
+    QVERIFY(!ManagedPc::validate({{"op", "shutdown"}, {"delay", 3601}}).isEmpty());
+    QVERIFY(!ManagedPc::validate({{"op", "kill"}, {"pid", 4}, {"name", "System"}, {"started", "1"}}).isEmpty());
+    QVERIFY(!ManagedPc::validate({{"op", "kill"}, {"pid", 123}, {"name", "app.exe"}}).isEmpty());
+    QVERIFY(!ManagedPc::validate({{"op", "service-stop"}, {"name", QString("bad\nname")}, {"state", 4}}).isEmpty());
+    QVERIFY(ManagedPc::validate({{"op", "service-stop"}, {"name", "example"}, {"state", 4}}).isEmpty());
+    QVERIFY(!ManagedPc::validate({{"op", "update"}, {"candidate", "../other"}, {"sha256", QString(64, 'a')}}).isEmpty());
+    QVERIFY(ManagedPc::validInstallerName("lmc-1.4.0.11-win-setup.exe"));
+    QVERIFY(ManagedPc::validInstallerName("lmc-1.4.0.11-win32.exe"));
+    QVERIFY(!ManagedPc::validInstallerName("../lmc-1.4.0.11-win32.exe"));
+    QVERIFY(!ManagedPc::validInstallerName("cmd.exe"));
+    QVERIFY(!ManagedPc::validInstallerName("lmc-1.4.0.11-win32.exe.bat"));
+  }
+  void untrustedInstallerNeverExecutesAndIsNotAcceptedAsProduct() {
+    QTemporaryDir directory;
+    const auto path = directory.path() + "/lmc-1.4.0.11-win-setup.exe";
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(QByteArray(4096, 'x')), qint64(4096));
+    file.close();
+    const auto hash = ManagedPc::installerHash(path);
+    QCOMPARE(hash.size(), 64);
+    QVERIFY(!ManagedPc::verifiedInstallerProduct(path));
+    const QJsonObject command{{"op", "update"}, {"candidate", "11111111-1111-1111-1111-111111111111"}, {"sha256", hash}};
+    const auto response = ManagedPc::execute(command, {{"installer", QJsonObject{{"path", path}, {"name", QFileInfo(path).fileName()}}}});
+    QVERIFY(!response.value("ok").toBool());
+    QVERIFY(!response.contains("stagedPath"));
+  }
+  void windowsProcessIdentityUsesOnlyControlledChild() {
+#ifdef Q_OS_WIN
+    QProcess child;
+    child.start(QCoreApplication::applicationFilePath(), {"--management-fixture"});
+    QVERIFY(child.waitForStarted(5000));
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, DWORD(child.processId()));
+    QVERIFY(process);
+    FILETIME created, exit, kernel, user;
+    const bool times = GetProcessTimes(process, &created, &exit, &kernel, &user) != FALSE;
+    CloseHandle(process);
+    QVERIFY(times);
+    const QString started = QString::number((quint64(created.dwHighDateTime) << 32) | created.dwLowDateTime);
+    QJsonObject command{{"op", "kill"}, {"pid", double(child.processId())}, {"name", QFileInfo(QCoreApplication::applicationFilePath()).fileName()}, {"started", "0"}};
+    QVERIFY(!ManagedPc::execute(command).value("ok").toBool());
+    QVERIFY(child.state() == QProcess::Running);
+    command["started"] = started;
+    const auto result = ManagedPc::execute(command);
+    if(!result.value("ok").toBool()) {
+      child.kill();
+      child.waitForFinished(2000);
+    }
+    QVERIFY2(result.value("ok").toBool(), qPrintable(result.value("message").toString()));
+    QVERIFY(child.waitForFinished(3000));
+    QVERIFY(ManagedPc::verifiedInstallerProduct(QString::fromUtf8(LMC_PRODUCT_FIXTURE)));
+#else
+    QSKIP("Windows native operations run in the Windows CI jobs");
+#endif
+  }
+  void programComparisonHonoursIdentityAmbiguityAndPartialCoverage() {
+    auto item = [](const QString& name, const QString& version) { return QJsonObject{{"name", name}, {"version", version}, {"publisher", "Example"}, {"scope", "PC"}, {"view", "64"}, {"source", "registry"}}; };
+    QJsonObject before{{"deviceId", "one"}, {"entries", QJsonArray{item("changed", "1"), item("missing", "1"), item("duplicate", "1"), item("duplicate", "2")}}};
+    QJsonObject after{{"deviceId", "one"}, {"truncated", true}, {"entries", QJsonArray{item("changed", "2"), item("new", "1"), item("duplicate", "3")}}};
+    const auto result = ManagedPc::comparePrograms(before, after);
+    QVERIFY(result.value("ok").toBool());
+    QCOMPARE(result.value("ambiguous").toInt(), 1);
+    QCOMPARE(result.value("rows").toArray().size(), 3);
+    QVERIFY(QJsonDocument(result).toJson().contains(QString::fromUtf8("부분 수집").toUtf8()));
+    after["deviceId"] = "different";
+    QVERIFY(!ManagedPc::comparePrograms(before, after).value("ok").toBool());
+  }
+  void boundedWindowsEventMetadataOnly() {
+    const auto event = ManagedPc::parseEvent("<Event><System><Provider Name='Example'/><EventID>1000</EventID><Level>2</Level><Channel>Application</Channel><TimeCreated SystemTime='2026-12-10T00:00:00Z'/></System><EventData><Data>private text</Data></EventData></Event>");
+    QCOMPARE(event.value("EventID").toString(), QString("1000"));
+    QVERIFY(!QJsonDocument(event).toJson().contains("private text"));
+    QVERIFY(ManagedPc::parseEvent("<Event>").isEmpty());
+    QVERIFY(ManagedPc::parseEvent(QString(40000, 'x')).isEmpty());
+  }
+  void readOnlyHealthDoesNotInventUnsupportedMetrics() {
+    const auto data = ManagedPc::execute({{"op", "health"}});
+    QVERIFY(data.value("ok").toBool());
+    QVERIFY(!data.value("deviceId").toString().isEmpty());
+    QVERIFY(QJsonDocument(data).toJson(QJsonDocument::Compact).size() < 100 * 1024);
+#ifndef Q_OS_WIN
+    QVERIFY(!data.contains("cpuPercent"));
+    QVERIFY(!data.contains("reboot"));
+#endif
+  }
+  void managementWindowIgnoresStaleOrWrongTargetResponses() {
+    ManagementDialog dialog(nullptr, [] { return QStringList{"192.168.10.212"}; });
+    User one;
+    one.id = "one";
+    one.name = "One";
+    one.address = "192.168.1.1";
+    one.version = "1.4.0.11";
+    User two = one;
+    two.id = "two";
+    two.name = "Two";
+    two.address = "192.168.200.2";
+    dialog.setPeers({one, two});
+    auto* table = dialog.findChild<QTableWidget*>("managementPeers");
+    QVERIFY(table);
+    table->selectRow(0);
+    QSignalSpy queries(&dialog, &ManagementDialog::operationRequested);
+    QPushButton* refresh = nullptr;
+    for(auto* button : dialog.findChildren<QPushButton*>())
+      if(button->text() == QString::fromUtf8("대상 PC 관리자 인증 후 종합 점검"))
+        refresh = button;
+    QVERIFY(refresh);
+    refresh->click();
+    QCOMPARE(queries.count(), 1);
+    const auto generation = queries.first()[1].toULongLong();
+    auto* report = dialog.findChild<QTextBrowser*>("managementHealth");
+    const QJsonObject data{{"ok", true}, {"op", "health"}, {"host", "<b>untrusted</b>"}, {"deviceId", "test"}};
+    dialog.result("other", generation, data);
+    QVERIFY(report->toPlainText().isEmpty());
+    dialog.result("one", generation - 1, data);
+    QVERIFY(report->toPlainText().isEmpty());
+    dialog.result("one", generation, data);
+    QVERIFY(report->toPlainText().contains("<b>untrusted</b>"));
+    table->selectRow(1);
+    QVERIFY(report->toPlainText().isEmpty());
+    const auto preview = qEnvironmentVariable("LMC_MANAGEMENT_PREVIEW");
+    if(!preview.isEmpty()) {
+      table->selectRow(0);
+      refresh->click();
+      auto fixture = data;
+      fixture["host"] = "TEST-PC-01";
+      fixture["os"] = "Windows (test fixture)";
+      fixture["version"] = "1.4.0.11";
+      fixture["cpuPercent"] = 12.5;
+      fixture["memoryPercent"] = 40;
+      fixture["uptimeSeconds"] = 3600;
+      fixture["reboot"] = QString::fromUtf8("테스트용 표시 데이터");
+      dialog.result("one", queries.last()[1].toULongLong(), fixture);
+      dialog.show();
+      QCoreApplication::processEvents();
+      QVERIFY(dialog.grab().save(preview));
+    }
+  }
+};
+int main(int argc, char** argv) {
+  if(argc == 2 && QByteArray(argv[1]) == "--management-fixture") {
+    QCoreApplication app(argc, argv);
+    QThread::sleep(30);
+    return 0;
+  }
+  QApplication app(argc, argv);
+  TstManagement test;
+  return QTest::qExec(&test, argc, argv);
+}
+#include "tst_management.moc"

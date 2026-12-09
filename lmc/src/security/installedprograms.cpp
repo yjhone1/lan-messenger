@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "installedprograms.h"
 #include "adminaudit.h"
+#include "managementaccess.h"
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -165,5 +166,7 @@ QJsonObject InstalledPrograms::collect() {
 #else
   sources.append(QJsonObject{{"source", "운영체제"}, {"status", "현재 설치 프로그램 수집은 Windows에서 지원합니다."}});
 #endif
-  return boundedSnapshot(entries, sources, truncated);
+  auto snapshot = boundedSnapshot(entries, sources, truncated);
+  snapshot["deviceId"] = ManagementAccess::deviceId();
+  return snapshot;
 }

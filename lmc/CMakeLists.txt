@@ -58,6 +58,7 @@ add_library(lmc_core STATIC
     src/gui/history/historywindow.cpp
     src/gui/widgets/imagepicker.cpp
     src/gui/widgets/imagepickeraction.cpp
+    src/app/pcmanagement.cpp
     src/app/adminactions.cpp
     src/app/apprunner.cpp
     src/app/lmc.cpp
@@ -94,6 +95,12 @@ add_library(lmc_core STATIC
     src/remote/remoteserver.cpp
     src/remote/remoteclient.cpp
     src/remote/remoteviewerwindow.cpp
+    src/security/managedpc.cpp
+    src/security/managedpc.h
+    src/security/managementaccess.cpp
+    src/security/managementaccess.h
+    src/security/managementdialog.cpp
+    src/security/managementdialog.h
     src/security/remoteaccess.cpp
     src/security/remoteaccess.h
     src/security/installedprograms.cpp
@@ -219,7 +226,7 @@ if(UNIX)
 endif()
 
 if(WIN32)
-    target_link_libraries(lmc_core PUBLIC advapi32 wevtapi psapi wtsapi32)
+    target_link_libraries(lmc_core PUBLIC advapi32 wevtapi psapi wtsapi32 crypt32 shell32 version)
 endif()
 
 add_executable(lmc WIN32

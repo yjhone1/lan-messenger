@@ -189,6 +189,7 @@ jobs:
           if (Test-Path "build-x64/tests/remote-results.txt") { Get-Content "build-x64/tests/remote-results.txt" }
           if (Test-Path "build-x64/tests/networkrecovery-results.txt") { Get-Content "build-x64/tests/networkrecovery-results.txt" }
           if (Test-Path "build-x64/tests/installedprograms-results.txt") { Get-Content "build-x64/tests/installedprograms-results.txt" }
+          if (Test-Path "build-x64/tests/management-results.txt") { Get-Content "build-x64/tests/management-results.txt" }
           exit $testExit
 
       - name: Stage x64 Release Payload & Portable ZIP
@@ -424,6 +425,7 @@ jobs:
           if (Test-Path "build-x86/tests/remote-results.txt") { Get-Content "build-x86/tests/remote-results.txt" }
           if (Test-Path "build-x86/tests/networkrecovery-results.txt") { Get-Content "build-x86/tests/networkrecovery-results.txt" }
           if (Test-Path "build-x86/tests/installedprograms-results.txt") { Get-Content "build-x86/tests/installedprograms-results.txt" }
+          if (Test-Path "build-x86/tests/management-results.txt") { Get-Content "build-x86/tests/management-results.txt" }
           exit $testExit
 
       - name: Upload x86 test diagnostics
@@ -436,6 +438,7 @@ jobs:
             build-x86/tests/remote-results.txt
             build-x86/tests/networkrecovery-results.txt
             build-x86/tests/installedprograms-results.txt
+            build-x86/tests/management-results.txt
             build-x86/Testing/Temporary/LastTest.log
             build-x86/test-results.xml
           if-no-files-found: ignore
@@ -602,7 +605,9 @@ jobs:
           target_commitish: "${{ github.sha }}"
           name: "LAN Messenger v${{ env.LMC_VERSION }} Windows Release (32/64-bit Universal)"
           body: |
-            LAN Messenger v${{ env.LMC_VERSION }} — 212 관리자 PC의 원격 설치 프로그램 목록 건별 조회 (PR #11).
+            LAN Messenger v${{ env.LMC_VERSION }} — 관리자 PC 관리·접근 권한 및 설치 프로그램 조회 (PR #11).
+            - 도구 → 관리자 PC 관리에서 PC 목록·종합 점검·프로그램 비교·프로세스/서비스·예약 전원 작업·업데이트·감사 이력·관리 키 등록을 제공합니다.
+            - 대상 PC에서 관리 키를 조회 또는 조회·변경 권한으로 등록하고, 모든 원격 요청은 비밀번호와 관리 키 서명을 확인합니다. 이전 클라이언트는 새 인증 절차를 지원하지 않습니다.
             - 사용자 정보 → 관리자 상태 조회 → 설치 프로그램에서 대상 PC 관리자 비밀번호로 건별 조회합니다.
             - 모든 원격 제어·관리자 작업은 양쪽 실제 연결 주소가 192.168.x.x인 경우에만 허용합니다. 다른 대역은 차단합니다.
             - 설치 프로그램 조회는 추가로 실제 요청 주소 192.168.10.212를 확인하며, 자동·주기 수집은 하지 않습니다.
