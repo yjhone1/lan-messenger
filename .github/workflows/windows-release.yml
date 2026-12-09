@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.10'
+  LMC_VERSION: '1.4.0.11'
 
 jobs:
   build-win64:
@@ -599,14 +599,18 @@ jobs:
           target_commitish: "${{ github.sha }}"
           name: "LAN Messenger v${{ env.LMC_VERSION }} Windows Release (32/64-bit Universal)"
           body: |
-            LAN Messenger v${{ env.LMC_VERSION }} — 설치·관리자 기록의 문자 표시 및 Legacy 연결 수정 (PR #10).
+            LAN Messenger v${{ env.LMC_VERSION }} — 212 관리자 PC의 원격 설치 프로그램 목록 건별 조회 (PR #11).
+            - 사용자 정보 → 관리자 상태 조회 → 설치 프로그램에서 대상 PC 관리자 비밀번호로 건별 조회합니다.
+            - 대상 PC에서 실제 TCP 요청 주소 192.168.10.212를 확인하며, 자동·주기 수집은 하지 않습니다.
+            - 일반 프로그램 및 Store 앱의 이름·버전·게시자·등록 날짜·조회 범위·오류를 표로 확인하고 저장합니다.
+            - 관리자 PC와 조회 대상 PC 모두 v1.4.0.11 이상으로 업데이트해야 설치 프로그램 조회가 가능합니다.
             - Legacy 사용자 ID와 HNDSHK 패킷이 함께 도착할 때 식별자에 암호화 바이트가 섞이는 오류를 수정했습니다.
             - 설치 창은 Unicode/UTF-8 입력을 사용하며, 방화벽 명령의 원문 콘솔 출력 대신 처리 문구와 종료 코드를 표시합니다.
             - 과거 비문자 연결 기록은 보고서에 표시 제한 안내를 붙이고 JSON 원문은 보존합니다.
             - 파일 첨부 창에서 여러 파일을 선택하면 파일별로 전송 요청을 보냅니다 (1:1 대화창·대화 상대 목록·대화방 참가자).
             - 관리자 상태 조회 보고서와 JSON에 OpenSSL 및 Qt TLS 라이브러리의 빌드·실행 버전을 표시합니다.
-            - 앱·설치 파일·Windows 파일 버전은 모두 `1.4.0.10`입니다 (배포 PR #10).
-            - 이전 버전에서는 v1.4.0.10 설치 파일로 업데이트하십시오.
+            - 앱·설치 파일·Windows 파일 버전은 모두 `1.4.0.11`입니다 (배포 PR #11).
+            - 이전 버전에서는 v1.4.0.11 설치 파일로 업데이트하십시오.
             - 조회 PC와 대상 PC 모두 업데이트해야 원격 OpenSSL 정보를 확인할 수 있습니다.
 
             Windows 32-bit & 64-bit Universal Support.
