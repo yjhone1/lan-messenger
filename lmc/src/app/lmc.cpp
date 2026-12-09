@@ -1077,6 +1077,11 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
   if(!lpszUserId || lpszUserId->isEmpty())
     return;
 
+  if(!allowedRemotePeer(*lpszUserId)) {
+    pendingRemoteRequests.remove(*lpszUserId);
+    AdminAudit::record("remote", "denied", "Remote control blocked: endpoints must be active 192.168.10.1-254 addresses");
+    return;
+  }
   User* pUser = pMessaging->getUser(lpszUserId);
   QString peerName = pUser ? pUser->name : *lpszUserId;
 
@@ -1098,7 +1103,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No);
 
-    if(reply == QMessageBox::Yes) {
+    if(reply == QMessageBox::Yes && allowedRemotePeer(*lpszUserId)) {
       if(!pRemoteServer) {
         pRemoteServer = new RemoteServer(this);
         connect(pRemoteServer, &RemoteServer::serverStopped, this, [this] { remoteHostPeer.clear(); });
@@ -1149,7 +1154,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
       break;
     }
     quint16 port = pMessage->data(XN_REMOTETCPPORT).toUShort();
-    QString peerIp = pUser ? pUser->address : QString();
+    QString peerIp = pMessaging->connectedPeerAddress(*lpszUserId).toString();
 
     if(peerIp.isEmpty()) {
       showTrayMessage(TM_Connection, tr("Could not determine peer IP for Remote Desktop."));
@@ -1172,6 +1177,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
       sendMessage(MT_RemoteClose, lpszUserId, &closeMsg);
       break;
     }
+    if(!allowedRemotePeer(*lpszUserId)) break;
     const QByteArray token = QCryptographicHash::hash(verifiedCode.mid(16) + fingerprint, QCryptographicHash::Sha256);
     RemoteViewerWindow* viewer = new RemoteViewerWindow(*lpszUserId, peerName);
     connect(viewer, &RemoteViewerWindow::viewerClosed, this, &lmcCore::onViewerClosed);

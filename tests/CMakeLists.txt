@@ -45,7 +45,7 @@ set_tests_properties(security PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 
 add_executable(tst_remote unit/tst_remote.cpp)
 target_link_libraries(tst_remote PRIVATE lmc_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME remote COMMAND tst_remote)
+add_test(NAME remote COMMAND tst_remote -o "${CMAKE_CURRENT_BINARY_DIR}/remote-results.txt,txt")
 set_tests_properties(remote PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
 
 add_executable(tst_adminauth unit/tst_adminauth.cpp)

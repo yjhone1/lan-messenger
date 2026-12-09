@@ -103,6 +103,7 @@ private:
   void beginAdminAction(const QString& target, const QString& action, const QJsonObject& command = {});
   void agentManagementResult(const QString& target, const QJsonObject& result);
   void adminActionStatus(const QString& target, const QString& action, const QString& text, quint64 generation = 0);
+  bool allowedRemotePeer(const QString& peer) const;
   void processAdminMessage(MessageType type, QString* peer, XmlMessage* message);
   QJsonObject adminSnapshot() const;
   void stop(void);

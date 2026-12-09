@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "remotetls.h"
+#include "security/remoteaccess.h"
 #include <QCryptographicHash>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -54,6 +55,7 @@ QByteArray RemoteTlsListener::fingerprint() const {
 void RemoteTlsListener::incomingConnection(qintptr descriptor) {
   auto* socket = new QSslSocket(this);
   if(!socket->setSocketDescriptor(descriptor)) { socket->deleteLater(); return; }
+  if(!allowedEndpoint(socket->localAddress(), socket->peerAddress()) || !RemoteAccess::activeLocalAddress(socket->localAddress())) { socket->abort(); socket->deleteLater(); return; }
   socket->setReadBufferSize(16 * 1024 * 1024 + 9);
   socket->setLocalCertificate(m_certificate);
   socket->setPrivateKey(m_key);
@@ -62,4 +64,8 @@ void RemoteTlsListener::incomingConnection(qintptr descriptor) {
   addPendingConnection(socket);
   emit newConnection();
   socket->startServerEncryption();
+}
+
+bool RemoteTlsListener::allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const {
+  return RemoteAccess::allowedConnection(local, peer);
 }

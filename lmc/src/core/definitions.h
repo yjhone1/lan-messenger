@@ -44,7 +44,7 @@
 #endif
 #define IDA_DESCRIPTION "LAN Messenger is a free peer-to-peer messaging application for intra-network communication " \
                         "and does not require a server.\n"                                                            \
-                        "Version 1.4.0.11 adds Remote Desktop (password authentication, any IP) under System Info, "   \
+                        "Version 1.4.0.11 adds Remote Desktop (password authentication, 192.168.10.1-254 only) under System Info, "   \
                         "always-active OpenSourceCapture, and Peer-Only Utility Tab with 11 AI Agent Process Blockers (including OpenCode)."
 #define IDA_COPYRIGHT "Copyright (C) 2010-2016 Qualia Digital Solutions."
 #define IDA_CONTACT "lanmsngr@gmail.com"

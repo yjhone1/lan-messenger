@@ -23,6 +23,7 @@
 
 #include "remoteclient.h"
 #include "security/adminaudit.h"
+#include "security/remoteaccess.h"
 #include <QDebug>
 #include <QTimer>
 #include <QCryptographicHash>
@@ -31,6 +32,10 @@ RemoteClient::RemoteClient(QObject* parent)
   : QObject(parent),
     m_socket(new QSslSocket(this))
 {
+  connect(m_socket, &QTcpSocket::connected, this, [this] { if(!allowedSocket()) { emit connectionError(tr("허용된 내부망 연결이 아닙니다.")); m_socket->abort(); } });
+  auto* policyTimer = new QTimer(this); policyTimer->setInterval(1000);
+  connect(policyTimer, &QTimer::timeout, this, [this] { if(m_socket->state() == QAbstractSocket::ConnectedState && !allowedSocket()) m_socket->abort(); });
+  policyTimer->start();
   connect(m_socket, &QSslSocket::encrypted, this, &RemoteClient::onConnected);
   connect(m_socket, &QTcpSocket::disconnected, this, &RemoteClient::onDisconnected);
   connect(m_socket, &QTcpSocket::readyRead, this, &RemoteClient::onReadyRead);
@@ -52,6 +57,8 @@ RemoteClient::~RemoteClient() {
 void RemoteClient::connectToHost(const QString& host, quint16 port, const QByteArray& token, const QByteArray& fingerprint) {
   disconnectFromHost();
   m_receiveBuffer.clear();
+  const QHostAddress address(host);
+  if(address.isNull() || !allowedEndpoint(address, address)) { emit connectionError(tr("원격 작업은 192.168.10.1~254 내부 IP 주소만 허용됩니다.")); return; }
   if(token.size() != 32 || fingerprint.size() != 64) { emit connectionError(tr("Missing secure session credentials")); return; }
   m_token = token;
   m_fingerprint = fingerprint;
@@ -67,10 +74,11 @@ void RemoteClient::disconnectFromHost() {
 }
 
 bool RemoteClient::isConnected() const {
-  return (m_socket && m_socket->isEncrypted() && m_socket->state() == QAbstractSocket::ConnectedState);
+  return (m_socket && m_socket->isEncrypted() && allowedSocket());
 }
 
 void RemoteClient::onConnected() {
+  if(!allowedSocket()) { m_socket->abort(); return; }
   AdminAudit::record("remote", "connected", "TLS remote connection established; certificate pin verification follows");
   if(m_socket->peerCertificate().digest(QCryptographicHash::Sha256).toHex() != m_fingerprint) { m_socket->abort(); return; }
   sendPacket(REMOTE_PKT_AUTH, m_token);
@@ -137,6 +145,7 @@ void RemoteClient::sendKeyEvent(RemoteKeyEventType eventType, quint32 key, Qt::K
 }
 
 void RemoteClient::sendPacket(quint8 type, const QByteArray& payload) {
+  if(!allowedSocket()) { if(m_socket) m_socket->abort(); return; }
   if(!isConnected())
     return;
 
@@ -152,6 +161,7 @@ void RemoteClient::sendPacket(quint8 type, const QByteArray& payload) {
 }
 
 void RemoteClient::onReadyRead() {
+  if(!allowedSocket()) { m_socket->abort(); return; }
   m_receiveBuffer.append(m_socket->readAll());
   if(m_receiveBuffer.size() > REMOTE_MAX_PAYLOAD + sizeof(RemotePacketHeader)) { m_socket->abort(); return; }
 
@@ -215,4 +225,13 @@ void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
   default:
     break;
   }
+}
+
+bool RemoteClient::allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const {
+  return RemoteAccess::allowedConnection(local, peer);
+}
+bool RemoteClient::allowedSocket() const {
+  return m_socket && m_socket->state() == QAbstractSocket::ConnectedState &&
+      allowedEndpoint(m_socket->localAddress(), m_socket->peerAddress()) &&
+      RemoteAccess::activeLocalAddress(m_socket->localAddress());
 }

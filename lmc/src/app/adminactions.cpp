@@ -13,6 +13,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
 #include "security/installedprograms.h"
+#include "security/remoteaccess.h"
 
 void lmcCore::beginAdminAction(const QString& target, const QString& action, const QJsonObject& command) {
   TerminationDiagnostics::activity(action == "diagnostics" ? "관리자 상태 조회 요청" : "관리자 인증 작업 요청");
@@ -26,6 +27,14 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
     return;
   }
   const QString local = pMessaging->localUser->id;
+  if(target != local) {
+    const auto* user = pMessaging->getUser(const_cast<QString*>(&target));
+    if(!RemoteAccess::hasLocalNetwork() || !user || !RemoteAccess::allowedAddress(QHostAddress(user->address))) {
+      adminActionStatus(target, action, tr("원격 작업은 192.168.10.1~254 내부망 PC 사이에서만 허용됩니다."), generation);
+      if(action == "remote") QMessageBox::warning(pMainWindow, tr("원격 작업 차단"), tr("원격 작업은 192.168.10.1~254 내부망에서만 가능합니다."));
+      return;
+    }
+  }
   bool ok = false;
   QString password = QInputDialog::getText(pUserInfoWindow ? static_cast<QWidget*>(pUserInfoWindow.data()) : pMainWindow,
       tr("관리자 인증"), tr("대상 PC에 설정된 관리자 비밀번호를 입력하십시오:"), QLineEdit::Password, {}, &ok);
@@ -98,6 +107,12 @@ QJsonObject lmcCore::adminSnapshot() const {
 void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* message) {
   if(!peer || !message || !pMessaging->localUser || !pMessaging->getUser(peer)) return;
   const QString local = pMessaging->localUser->id;
+  if(!allowedRemotePeer(*peer)) {
+    AdminAudit::record("admin", "denied", "Remote administrative message blocked: outside 192.168.10.0/24 or inactive local interface");
+    const auto pending = m_adminRequests.take(*peer);
+    if(!pending.action.isEmpty()) adminActionStatus(*peer, pending.action, tr("허용된 내부망 연결이 아니므로 원격 작업을 차단했습니다."), pending.command.value("viewGeneration").toString().toULongLong());
+    return;
+  }
   if(type == MT_AdminChallenge) {
     const QString action = message->data("adminaction");
     const auto challenge = action == "installed-programs" && !InstalledPrograms::allowedRequester(pMessaging->connectedPeerAddress(*peer))
@@ -273,11 +288,16 @@ void lmcCore::collectInstalledPrograms(const QString& peer, const QByteArray& ke
       return;
     }
     // Recheck the actual connected socket after collection; advertised user addresses are never trusted.
-    if(!InstalledPrograms::allowedRequester(pMessaging->connectedPeerAddress(peer))) return;
+    if(!allowedRemotePeer(peer) || !InstalledPrograms::allowedRequester(pMessaging->connectedPeerAddress(peer))) return;
     const auto sealed = AdminAuth::seal(key, AdminAuth::context(peer, local, "installed-programs/reply", nonce), QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
     XmlMessage response; response.addData("adminnonce", nonce); response.addData("adminsnapshot", QString::fromLatin1(sealed.toBase64()));
     QString target = peer; sendMessage(MT_AdminDiagnosticsReply, &target, &response);
     AdminAudit::record("admin", "read", "Authenticated one-shot installed-program query completed");
   });
   watcher->setFuture(QtConcurrent::run([] { return InstalledPrograms::collect(); }));
+}
+
+bool lmcCore::allowedRemotePeer(const QString& peer) const {
+  const auto local = pMessaging->connectedLocalAddress(peer);
+  return RemoteAccess::allowedConnection(local, pMessaging->connectedPeerAddress(peer)) && RemoteAccess::activeLocalAddress(local);
 }

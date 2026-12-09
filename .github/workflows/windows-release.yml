@@ -186,6 +186,7 @@ jobs:
           ctest --test-dir build-x64 --output-on-failure -C Release
           $testExit = $LASTEXITCODE
           if (Test-Path "build-x64/tests/security-results.txt") { Get-Content "build-x64/tests/security-results.txt" }
+          if (Test-Path "build-x64/tests/remote-results.txt") { Get-Content "build-x64/tests/remote-results.txt" }
           if (Test-Path "build-x64/tests/networkrecovery-results.txt") { Get-Content "build-x64/tests/networkrecovery-results.txt" }
           if (Test-Path "build-x64/tests/installedprograms-results.txt") { Get-Content "build-x64/tests/installedprograms-results.txt" }
           exit $testExit
@@ -420,6 +421,7 @@ jobs:
           ctest --test-dir build-x86 --output-on-failure --verbose --output-junit "$env:GITHUB_WORKSPACE/build-x86/test-results.xml" -C Release
           $testExit = $LASTEXITCODE
           if (Test-Path "build-x86/tests/security-results.txt") { Get-Content "build-x86/tests/security-results.txt" }
+          if (Test-Path "build-x86/tests/remote-results.txt") { Get-Content "build-x86/tests/remote-results.txt" }
           if (Test-Path "build-x86/tests/networkrecovery-results.txt") { Get-Content "build-x86/tests/networkrecovery-results.txt" }
           if (Test-Path "build-x86/tests/installedprograms-results.txt") { Get-Content "build-x86/tests/installedprograms-results.txt" }
           exit $testExit
@@ -431,6 +433,7 @@ jobs:
           name: tests-win32
           path: |
             build-x86/tests/security-results.txt
+            build-x86/tests/remote-results.txt
             build-x86/tests/networkrecovery-results.txt
             build-x86/tests/installedprograms-results.txt
             build-x86/Testing/Temporary/LastTest.log
@@ -601,7 +604,8 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }} — 212 관리자 PC의 원격 설치 프로그램 목록 건별 조회 (PR #11).
             - 사용자 정보 → 관리자 상태 조회 → 설치 프로그램에서 대상 PC 관리자 비밀번호로 건별 조회합니다.
-            - 대상 PC에서 실제 TCP 요청 주소 192.168.10.212를 확인하며, 자동·주기 수집은 하지 않습니다.
+            - 모든 원격 제어·관리자 작업은 양쪽 실제 연결 주소가 192.168.10.1~254인 경우에만 허용합니다. 다른 대역은 차단합니다.
+            - 설치 프로그램 조회는 추가로 실제 요청 주소 192.168.10.212를 확인하며, 자동·주기 수집은 하지 않습니다.
             - 일반 프로그램 및 Store 앱의 이름·버전·게시자·등록 날짜·조회 범위·오류를 표로 확인하고 저장합니다.
             - 관리자 PC와 조회 대상 PC 모두 v1.4.0.11 이상으로 업데이트해야 설치 프로그램 조회가 가능합니다.
             - Legacy 사용자 ID와 HNDSHK 패킷이 함께 도착할 때 식별자에 암호화 바이트가 섞이는 오류를 수정했습니다.

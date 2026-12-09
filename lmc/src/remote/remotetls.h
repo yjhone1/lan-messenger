@@ -13,8 +13,10 @@ public:
   bool createIdentity();
   QByteArray fingerprint() const;
 protected:
+  virtual bool allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const;
   void incomingConnection(qintptr descriptor) override;
 private:
+  friend class RemoteServer;
   QSslCertificate m_certificate;
   QSslKey m_key;
 };

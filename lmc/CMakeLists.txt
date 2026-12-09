@@ -94,6 +94,8 @@ add_library(lmc_core STATIC
     src/remote/remoteserver.cpp
     src/remote/remoteclient.cpp
     src/remote/remoteviewerwindow.cpp
+    src/security/remoteaccess.cpp
+    src/security/remoteaccess.h
     src/security/installedprograms.cpp
     src/security/installedprograms.h
     src/security/installedprogramsview.cpp

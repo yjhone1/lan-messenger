@@ -5,11 +5,26 @@
 #include "remote/remoteserver.h"
 #include "remote/remoteclient.h"
 #include "network/tcpnetwork.h"
+#include "security/remoteaccess.h"
+
+// TLS/protocol fixtures use only loopback; production constructors retain the strict subnet policy.
+class LoopbackTlsListener : public RemoteTlsListener {
+public:
+  LoopbackTlsListener() : RemoteTlsListener(nullptr) {}
+protected:
+  bool allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const override { return local.isLoopback() && peer.isLoopback(); }
+};
+class LoopbackRemoteClient : public RemoteClient {
+protected:
+  bool allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const override { return local.isLoopback() && peer.isLoopback(); }
+};
 
 class TstRemote : public QObject {
   Q_OBJECT
 private slots:
   void initTestCase();
+  void subnetPolicyFailsClosed();
+  void productionClientAndListenerRejectLoopback();
   void authenticatedTlsConnection();
   void incorrectTokenCannotAccessDesktop();
   void incorrectCertificatePinFailsClosed();
@@ -26,11 +41,39 @@ void TstRemote::initTestCase() {
   QVERIFY2(available, "Qt TLS backend unavailable. Qt 5.15.2 needs matching x86 OpenSSL 1.1 DLLs; OpenSSL 3 DLLs are not substitutes.");
 }
 
+void TstRemote::subnetPolicyFailsClosed() {
+  for(int host=1;host<255;++host) QVERIFY(RemoteAccess::allowedAddress(QHostAddress(QString("192.168.10.%1").arg(host))));
+  QVERIFY(RemoteAccess::allowedConnection(QHostAddress("192.168.10.212"),QHostAddress("::ffff:192.168.10.1")));
+  for(const auto& text : {"192.168.10.0","192.168.10.255","192.168.1.212","192.168.11.1","192.168.100.1","10.0.0.1","172.16.1.1","8.8.8.8","127.0.0.1","0.0.0.0","255.255.255.255","::1","fe80::1","2001:db8::1","::ffff:8.8.8.8"}) {
+    const QHostAddress address(text); QVERIFY(!RemoteAccess::allowedAddress(address));
+    QVERIFY(!RemoteAccess::allowedConnection(QHostAddress("192.168.10.212"),address));
+    QVERIFY(!RemoteAccess::allowedConnection(address,QHostAddress("192.168.10.212")));
+  }
+  QVERIFY(!RemoteAccess::allowedAddress(QHostAddress()));
+}
+void TstRemote::productionClientAndListenerRejectLoopback() {
+  RemoteServer server; QVERIFY(server.startServer());
+  QSignalSpy accepted(&server,&RemoteServer::clientConnected);
+  RemoteClient client; QSignalSpy errors(&client,&RemoteClient::connectionError);
+  client.connectToHost("127.0.0.1",server.serverPort(),server.sessionToken(),server.fingerprint());
+  QCOMPARE(errors.count(),1); QVERIFY(!client.isConnected());
+  client.connectToHost("localhost",server.serverPort(),server.sessionToken(),server.fingerprint());
+  QCOMPARE(errors.count(),2); // No hostname resolution can bypass numeric address checks.
+  for(const auto& host : {"8.8.8.8","10.0.0.1","192.168.11.1","192.168.10.0","192.168.10.255","::1","fe80::1"}) {
+    const int before = errors.count();
+    client.connectToHost(host,server.serverPort(),server.sessionToken(),server.fingerprint());
+    QCOMPARE(errors.count(),before+1); QVERIFY(!client.isConnected());
+  }
+  QTcpSocket socket; socket.connectToHost(QHostAddress::LocalHost,server.serverPort());
+  QVERIFY(socket.waitForConnected()); QTRY_COMPARE(socket.state(),QAbstractSocket::UnconnectedState);
+  QCOMPARE(accepted.count(),0); QVERIFY(!server.isClientConnected());
+}
+
 void TstRemote::authenticatedTlsConnection() {
-  RemoteServer server;
+  RemoteServer server(new LoopbackTlsListener, nullptr);
   QVERIFY(server.startServer());
   QSignalSpy accepted(&server, &RemoteServer::clientConnected);
-  RemoteClient client;
+  LoopbackRemoteClient client;
   client.connectToHost("127.0.0.1", server.serverPort(), server.sessionToken(), server.fingerprint());
   QTRY_COMPARE(accepted.count(), 1);
   QVERIFY(server.isClientConnected());
@@ -40,10 +83,10 @@ void TstRemote::authenticatedTlsConnection() {
 }
 
 void TstRemote::incorrectTokenCannotAccessDesktop() {
-  RemoteServer server;
+  RemoteServer server(new LoopbackTlsListener, nullptr);
   QVERIFY(server.startServer());
   QSignalSpy accepted(&server, &RemoteServer::clientConnected);
-  RemoteClient client;
+  LoopbackRemoteClient client;
   QSignalSpy ended(&client, &RemoteClient::disconnected);
   client.connectToHost("127.0.0.1", server.serverPort(), QByteArray(32, 'x'), server.fingerprint());
   QTRY_VERIFY(ended.count() > 0);
@@ -52,10 +95,10 @@ void TstRemote::incorrectTokenCannotAccessDesktop() {
 }
 
 void TstRemote::incorrectCertificatePinFailsClosed() {
-  RemoteServer server;
+  RemoteServer server(new LoopbackTlsListener, nullptr);
   QVERIFY(server.startServer());
   QSignalSpy accepted(&server, &RemoteServer::clientConnected);
-  RemoteClient client;
+  LoopbackRemoteClient client;
   QSignalSpy ended(&client, &RemoteClient::disconnected);
   client.connectToHost("127.0.0.1", server.serverPort(), server.sessionToken(), QByteArray(64, '0'));
   QTRY_VERIFY(ended.count() > 0);
@@ -63,7 +106,7 @@ void TstRemote::incorrectCertificatePinFailsClosed() {
 }
 
 void TstRemote::plaintextConnectionCannotAccessDesktop() {
-  RemoteServer server;
+  RemoteServer server(new LoopbackTlsListener, nullptr);
   QVERIFY(server.startServer());
   QSignalSpy accepted(&server, &RemoteServer::clientConnected);
   QTcpSocket socket;
@@ -75,7 +118,7 @@ void TstRemote::plaintextConnectionCannotAccessDesktop() {
 }
 
 void TstRemote::oversizedAuthenticatedPacketDisconnects() {
-  RemoteServer server;
+  RemoteServer server(new LoopbackTlsListener, nullptr);
   QVERIFY(server.startServer());
   QSignalSpy accepted(&server, &RemoteServer::clientConnected);
   QSslSocket socket;

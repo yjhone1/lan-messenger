@@ -23,6 +23,7 @@
 
 #include "remoteserver.h"
 #include "security/adminaudit.h"
+#include "security/remoteaccess.h"
 #include <QGuiApplication>
 #include <QScreen>
 #include <QPixmap>
@@ -51,9 +52,11 @@ static pfn_XTestFakeKeyEvent s_XTestFakeKeyEvent = nullptr;
 static pfn_XKeysymToKeycode s_XKeysymToKeycode = nullptr;
 #endif
 
-RemoteServer::RemoteServer(QObject* parent)
+RemoteServer::RemoteServer(QObject* parent) : RemoteServer(new RemoteTlsListener(nullptr), parent) {}
+
+RemoteServer::RemoteServer(RemoteTlsListener* listener, QObject* parent)
   : QObject(parent),
-    m_server(new RemoteTlsListener(this)),
+    m_server(listener),
     m_clientSocket(nullptr),
     m_frameTimer(new QTimer(this)),
     m_jpegQuality(65),
@@ -63,6 +66,11 @@ RemoteServer::RemoteServer(QObject* parent)
     m_x11Available(false)
 #endif
 {
+  m_server->setParent(this);
+  auto* policyTimer = new QTimer(this);
+  policyTimer->setInterval(1000);
+  connect(policyTimer, &QTimer::timeout, this, [this] { if(m_clientSocket && !allowedSocket()) stopServer(); });
+  policyTimer->start();
   connect(m_server, &QTcpServer::newConnection, this, &RemoteServer::onNewConnection);
   connect(m_frameTimer, &QTimer::timeout, this, &RemoteServer::captureAndSendFrame);
 
@@ -149,7 +157,7 @@ quint16 RemoteServer::serverPort() const {
 }
 
 bool RemoteServer::isClientConnected() const {
-  return (m_authenticated && m_clientSocket != nullptr && m_clientSocket->state() == QAbstractSocket::ConnectedState);
+  return (m_authenticated && allowedSocket());
 }
 
 void RemoteServer::onNewConnection() {
@@ -157,6 +165,9 @@ void RemoteServer::onNewConnection() {
   if(!newSocket)
     return;
 
+  if(!m_server->allowedEndpoint(newSocket->localAddress(), newSocket->peerAddress()) || !RemoteAccess::activeLocalAddress(newSocket->localAddress())) {
+    newSocket->abort(); newSocket->deleteLater(); return;
+  }
   if(m_clientSocket) {
     // Only allow one viewer at a time
     newSocket->disconnectFromHost();
@@ -226,8 +237,7 @@ void RemoteServer::captureAndSendFrame() {
 }
 
 void RemoteServer::sendPacket(quint8 type, const QByteArray& payload) {
-  if(!m_clientSocket || m_clientSocket->state() != QAbstractSocket::ConnectedState)
-    return;
+  if(!allowedSocket()) return;
 
   RemotePacketHeader header;
   header.magic = REMOTE_MAGIC;
@@ -241,8 +251,7 @@ void RemoteServer::sendPacket(quint8 type, const QByteArray& payload) {
 }
 
 void RemoteServer::onReadyRead() {
-  if(!m_clientSocket)
-    return;
+  if(!allowedSocket()) { if(m_clientSocket) m_clientSocket->abort(); return; }
 
   auto* tls = qobject_cast<QSslSocket*>(m_clientSocket);
   if(!tls || !tls->isEncrypted()) return;
@@ -389,4 +398,10 @@ void RemoteServer::handleKeyPacket(const RemoteKeyPayload& key) {
     }
   }
 #endif
+}
+
+bool RemoteServer::allowedSocket() const {
+  return m_clientSocket && m_clientSocket->state() == QAbstractSocket::ConnectedState &&
+      m_server->allowedEndpoint(m_clientSocket->localAddress(), m_clientSocket->peerAddress()) &&
+      RemoteAccess::activeLocalAddress(m_clientSocket->localAddress());
 }

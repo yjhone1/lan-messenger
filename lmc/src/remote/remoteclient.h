@@ -53,6 +53,8 @@ signals:
   void initInfoReceived(quint32 screenWidth, quint32 screenHeight);
   void frameReceived(const QPixmap& pixmap);
 
+protected:
+  virtual bool allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const;
 private slots:
   void onConnected();
   void onDisconnected();
@@ -60,6 +62,7 @@ private slots:
   void onErrorOccurred(QAbstractSocket::SocketError socketError);
 
 private:
+  bool allowedSocket() const;
   void sendPacket(quint8 type, const QByteArray& payload);
   void processPacket(quint8 type, const QByteArray& payload);
 
