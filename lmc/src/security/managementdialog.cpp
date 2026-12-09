@@ -356,7 +356,7 @@ void ManagementDialog::editAsset() {
   if(!ok || m_expired)
     return;
   const auto owner = QInputDialog::getText(this, tr("PC 등록"), tr("담당자 (최대 100자)"), QLineEdit::Normal, asset.value("owner").toString(), &ok);
-  if(!ok)
+  if(!ok || m_expired)
     return;
   const auto user = m_online.value(m_target);
   asset["department"] = department.left(100);
@@ -389,7 +389,7 @@ void ManagementDialog::editRole(const QString& role) {
     return;
   bool ok = false;
   auto password = QInputDialog::getText(this, tr("로컬 관리자 인증"), tr("이 PC의 관리자 비밀번호를 입력하십시오."), QLineEdit::Password, {}, &ok);
-  if(!ok)
+  if(!ok || m_expired)
     return;
   const bool valid = AdminAuth::verifyLocalPassword(password);
   password.fill(QChar(0));

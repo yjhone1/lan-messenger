@@ -183,6 +183,7 @@ jobs:
               }
             }
           }
+          $env:QT_QPA_FONTDIR = Join-Path $env:WINDIR "Fonts"
           ctest --test-dir build-x64 --output-on-failure -C Release
           $testExit = $LASTEXITCODE
           if (Test-Path "build-x64/tests/security-results.txt") { Get-Content "build-x64/tests/security-results.txt" }
@@ -419,6 +420,7 @@ jobs:
               }
             }
           }
+          $env:QT_QPA_FONTDIR = Join-Path $env:WINDIR "Fonts"
           ctest --test-dir build-x86 --output-on-failure --verbose --output-junit "$env:GITHUB_WORKSPACE/build-x86/test-results.xml" -C Release
           $testExit = $LASTEXITCODE
           if (Test-Path "build-x86/tests/security-results.txt") { Get-Content "build-x86/tests/security-results.txt" }

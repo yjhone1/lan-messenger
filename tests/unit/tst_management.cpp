@@ -130,10 +130,13 @@ private slots:
     auto* prompt = new QMessageBox(QMessageBox::Information, "test", "test", QMessageBox::Ok, dialog);
     QTimer::singleShot(0, prompt, [session = sessions.first()] { QMetaObject::invokeMethod(session, "expired", Qt::DirectConnection); });
     QTimer::singleShot(50, prompt, &QDialog::accept);
+    qInfo("Management expiry modal: entering event loop");
     prompt->exec();
+    qInfo("Management expiry modal: event loop returned");
     QVERIFY(guard);
     prompt->deleteLater();
     QTRY_VERIFY(guard.isNull());
+    qInfo("Management expiry modal: console safely destroyed");
   }
   void untrustedInstallerNeverExecutesAndIsNotAcceptedAsProduct() {
     QTemporaryDir directory;
