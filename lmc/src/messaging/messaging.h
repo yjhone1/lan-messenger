@@ -135,6 +135,8 @@ class lmcMessaging : public QObject {
   Q_OBJECT
 
 public:
+  QHostAddress connectedLocalAddress(const QString& peer) const { return pNetwork->connectedLocalAddress(peer); }
+  QHostAddress connectedPeerAddress(const QString& peer) const { return pNetwork->connectedPeerAddress(peer); }
   explicit lmcMessaging(QObject* parent = nullptr);
   ~lmcMessaging(void);
 
@@ -164,6 +166,7 @@ public:
 signals:
   void messageReceived(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void connectionStateChanged(void);
+  void receivedFileComplete(const QString& sender,const QString& path,const QString& name);
 
 private slots:
   void receiveBroadcast(DatagramHeader* pHeader, QString* lpszData);

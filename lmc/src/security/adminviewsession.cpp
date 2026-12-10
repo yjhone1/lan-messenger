@@ -82,3 +82,5 @@ void saveAdminView(QWidget* parent, AdminViewSession* session, const QString& ht
     QMessageBox::warning(parent, QObject::tr("저장 실패"), file.errorString());
   else QMessageBox::information(parent, QObject::tr("저장 완료"), QObject::tr("조회 결과를 저장했습니다.\n%1").arg(path));
 }
+
+bool AdminViewSession::isDesignatedPc() { AdminViewSession session; return session.designated(); }

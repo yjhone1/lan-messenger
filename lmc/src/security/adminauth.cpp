@@ -98,7 +98,7 @@ QJsonObject AdminAuth::challenge(const QString& requester, const QString& target
     if(it.value() <= now) it = m_retryAfter.erase(it); else ++it;
   }
   if(!configured() || requester.isEmpty() || target.isEmpty() ||
-     (action != "remote" && action != "diagnostics" && action != "agents-read" && action != "agents-write") || m_pending.size() >= 64 || m_retryAfter.value(requester) > now) return {};
+     (action != "remote" && action != "diagnostics" && action != "agents-read" && action != "agents-write" && action != "installed-programs" && action != "management-read" && action != "management-write") || m_pending.size() >= 64 || m_retryAfter.value(requester) > now) return {};
   const QByteArray nonce = randomBytes(24);
   if(nonce.isEmpty()) return {};
   const QString id = QString::fromLatin1(nonce.toHex());

@@ -60,6 +60,10 @@ private slots:
   void captureAndSendFrame();
 
 private:
+  friend class TstRemote;
+  // Private listener injection keeps loopback TLS fixtures out of the production constructor.
+  RemoteServer(RemoteTlsListener* listener, QObject* parent);
+  bool allowedSocket() const;
   void processPacket(quint8 type, const QByteArray& payload);
   void handleMousePacket(const RemoteMousePayload& mouse);
   void handleKeyPacket(const RemoteKeyPayload& key);

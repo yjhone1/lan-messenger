@@ -52,6 +52,8 @@
 #include "security/aiagentblocker.h"
 #include "security/adminauth.h"
 #include "security/agentmanagerdialog.h"
+#include "security/managementdialog.h"
+#include <QJsonArray>
 
 class lmcCore : public QObject {
   Q_OBJECT
@@ -75,6 +77,8 @@ private slots:
   void receiveMessage(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void connectionStateChanged(void);
   void showTransfers(void);
+  void showManagement();
+  void showPowerNotice(const QString& controller,const QString& operation,int seconds);
   void showHistory(void);
   void showSettings(void);
   void showHelp(QRect* pRect);
@@ -91,6 +95,7 @@ private slots:
   void chatRoomWindow_closed(QString* lpszThreadId);
   void startRemoteDesktop(QString* lpszUserId);
   void requestAdminDiagnostics(QString* lpszUserId);
+  void requestInstalledPrograms(const QString& target, quint64 generation);
   void requestAgentManagement(QString* lpszUserId);
   void onViewerClosed(const QString& targetUserId);
   void onAgentProcessBlocked(const QString& agentKey,
@@ -99,9 +104,11 @@ private slots:
                              qint64 pid);
 
 private:
+  bool adminViewCurrent(const QString& target,const QString& action,quint64 generation) const;
   void beginAdminAction(const QString& target, const QString& action, const QJsonObject& command = {});
   void agentManagementResult(const QString& target, const QJsonObject& result);
-  void adminActionStatus(const QString& target, const QString& action, const QString& text);
+  void adminActionStatus(const QString& target, const QString& action, const QString& text, quint64 generation = 0);
+  bool allowedRemotePeer(const QString& peer) const;
   void processAdminMessage(MessageType type, QString* peer, XmlMessage* message);
   QJsonObject adminSnapshot() const;
   void stop(void);
@@ -143,11 +150,22 @@ private:
   QPointer<lmcBroadcastWindow> pBroadcastWindow;
   QPointer<RemoteServer> pRemoteServer;
   QString remoteHostPeer;
+  QString m_remoteController;
   AdminAuth m_adminAuth;
   struct AdminRequest { QString password, action, nonce; QByteArray key; quint64 serial; QJsonObject command; };
   QPointer<AgentManagerDialog> m_agentManager;
   QMap<QString, AdminRequest> m_adminRequests;
   quint64 m_adminSerial = 0;
+  bool m_programQueryRunning = false;
+  QPointer<ManagementDialog> m_management;
+  bool m_managementBusy = false;
+  QJsonArray m_receivedInstallers;
+  QString m_powerController;
+  bool m_updateLaunching = false;
+  QDateTime m_powerUntil;
+  void handleManagement(const QString& peer,const QString& action,const QString& nonce,const QByteArray& proof,const QByteArray& payload,quint64 generation,bool self);
+  bool controllerAuthorized(const QString& peer,const QString& action,const QString& nonce,const QByteArray& key,const QByteArray& controllerPacket,const QByteArray& commandPayload = {}, QString* controller = nullptr);
+  void collectInstalledPrograms(const QString& peer, const QByteArray& key, const QString& nonce, quint64 generation, bool local, const QString& controller = {});
   QMap<QString, quint64> pendingRemoteRequests;
   quint64 remoteRequestSerial = 0;
   QMap<QString, QPointer<RemoteViewerWindow>> remoteViewerWindows;

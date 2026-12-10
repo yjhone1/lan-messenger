@@ -74,6 +74,7 @@ signals:
   void messageSent(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void chatStarting(QString* lpszUserId);
   void chatRoomStarting(QString* lpszThreadId);
+  void showManagement();
   void showTransfers(void);
   void showHistory(void);
   void showSettings(void);

@@ -711,6 +711,7 @@ void lmcMainWindow::createMainMenu(void) {
   exitAction = ActionHelper::createAction(pFileMenu, "E&xit", this, &lmcMainWindow::trayExitAction_triggered,
                                           QIcon(QPixmap(IDR_CLOSE, "PNG")));
   pToolsMenu = pMainMenu->addMenu("&Tools");
+  pToolsMenu->addAction(tr("관리자 PC 관리…"),this,[this]{emit showManagement();})->setObjectName("pcManagementAction");
   QMenu* utilities = pToolsMenu->addMenu(tr("&Utilities (This PC)"));
   utilities->setObjectName("localUtilitiesMenu");
   utilities->addAction(tr("AI Agent Settings..."), this, [this] { showLocalUtilityDialog(this); })->setObjectName("localAgentSettingsAction");

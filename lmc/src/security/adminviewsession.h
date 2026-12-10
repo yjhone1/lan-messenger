@@ -16,6 +16,7 @@ public:
   explicit AdminViewSession(QObject* parent = nullptr, AddressProvider addresses = {}, Clock clock = {});
   static bool designatedAddress(const QStringList& addresses);
   bool designated() const;
+  static bool isDesignatedPc();
   bool canSave() const { return m_active && designated(); }
   quint64 generation() const { return m_generation; }
   void begin();

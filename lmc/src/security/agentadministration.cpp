@@ -5,13 +5,14 @@
 #include <QJsonDocument>
 
 QByteArray administerAgents(AdminAuth& auth, const QString& requester, const QString& target,
-    const QString& action, const QString& nonce, const QByteArray& proof, const QByteArray& payload) {
+    const QString& action, const QString& nonce, const QByteArray& proof, const QByteArray& payload, const std::function<bool(const QByteArray&)>& gate) {
   if(action != "agents-read" && action != "agents-write") return {};
   QByteArray key;
   if(!auth.authorize(requester, target, action, nonce, proof, &key)) {
     AdminAudit::record("admin", "denied", "AI agent management authentication failed");
     return {};
   }
+  if(gate && !gate(key)) return {};
   auto* blocker = AiAgentBlocker::instance();
   QJsonObject result;
   if(action == "agents-read") {

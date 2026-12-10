@@ -5,7 +5,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" _lmc_sub_ver LIMIT_COUNT 1)
     string(STRIP "${_lmc_sub_ver}" _lmc_sub_ver)
 else()
-    set(_lmc_sub_ver "1.4.0.10")
+    set(_lmc_sub_ver "1.4.0.11")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LmcVersion.cmake")
@@ -30,8 +30,8 @@ endif()
 
 set(LMC_VERSION "${_lmc_sub_ver}" CACHE STRING "Application display version" FORCE)
 
-find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Xml)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Network Xml)
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Xml Concurrent)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Network Xml Concurrent)
 find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS LinguistTools)
 if(UNIX)
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Multimedia)
@@ -58,6 +58,7 @@ add_library(lmc_core STATIC
     src/gui/history/historywindow.cpp
     src/gui/widgets/imagepicker.cpp
     src/gui/widgets/imagepickeraction.cpp
+    src/app/pcmanagement.cpp
     src/app/adminactions.cpp
     src/app/apprunner.cpp
     src/app/lmc.cpp
@@ -94,6 +95,18 @@ add_library(lmc_core STATIC
     src/remote/remoteserver.cpp
     src/remote/remoteclient.cpp
     src/remote/remoteviewerwindow.cpp
+    src/security/managedpc.cpp
+    src/security/managedpc.h
+    src/security/managementaccess.cpp
+    src/security/managementaccess.h
+    src/security/managementdialog.cpp
+    src/security/managementdialog.h
+    src/security/remoteaccess.cpp
+    src/security/remoteaccess.h
+    src/security/installedprograms.cpp
+    src/security/installedprograms.h
+    src/security/installedprogramsview.cpp
+    src/security/installedprogramsview.h
     src/security/adminauth.cpp
     src/security/adminaudit.cpp
     src/security/terminationdiagnostics.cpp
@@ -204,6 +217,7 @@ target_link_libraries(lmc_core
         Qt${QT_VERSION_MAJOR}::Widgets
         Qt${QT_VERSION_MAJOR}::Network
         Qt${QT_VERSION_MAJOR}::Xml
+        Qt${QT_VERSION_MAJOR}::Concurrent
         OpenSSL::Crypto
 )
 
@@ -212,7 +226,7 @@ if(UNIX)
 endif()
 
 if(WIN32)
-    target_link_libraries(lmc_core PUBLIC advapi32 wevtapi psapi wtsapi32)
+    target_link_libraries(lmc_core PUBLIC advapi32 wevtapi psapi wtsapi32 crypt32 shell32 version)
 endif()
 
 add_executable(lmc WIN32
