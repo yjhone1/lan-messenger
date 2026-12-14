@@ -28,8 +28,20 @@ private slots:
   void unconfiguredFailsClosed() {
     AdminAuth auth;
     QVERIFY(!AdminAuth::configured());
-    QVERIFY(auth.challenge("requester", "target", "remote").isEmpty());
+    QCOMPARE(auth.challenge("requester", "target", "remote").value("error").toString(), QString("password-not-configured"));
     QVERIFY(!auth.authorize("requester", "target", "remote", "nonce", QByteArray(32, 'x')));
+  }
+  void challengeReasonsDistinguishThrottleAndUnsupportedRequest() {
+    QVERIFY(AdminAuth::setPassword(password));
+    qint64 now=1000; AdminAuth auth([&now]{return now;});
+    QCOMPARE(auth.challenge("peer","target","shell").value("error").toString(),QString("unsupported-request"));
+    const auto valid=auth.challenge("peer","target","diagnostics");
+    QVERIFY(!valid.value("nonce").toString().isEmpty());
+    const auto wait=auth.challenge("peer","target","diagnostics");
+    QCOMPARE(wait.value("error").toString(),QString("retry-wait"));
+    QCOMPARE(wait.value("retryAfterMs").toInt(),1000);
+    now+=1000;
+    QVERIFY(!auth.challenge("peer","target","diagnostics").value("nonce").toString().isEmpty());
   }
   void passwordChangeRequiresCurrentPassword() {
     QVERIFY(!AdminAuth::setPassword("short"));
@@ -66,7 +78,7 @@ private slots:
     const auto other = challenge.value("nonce").toString();
     const auto wrongPurpose = AdminAuth::proof(key, AdminAuth::context("another-requester", "target", "diagnostics", other));
     QVERIFY(!auth.authorize("another-requester", "target", "remote", other, wrongPurpose));
-    QVERIFY(auth.challenge("another-requester", "target", "remote").isEmpty()); // Failure backoff.
+    QCOMPARE(auth.challenge("another-requester", "target", "remote").value("error").toString(), QString("retry-wait")); // Failure backoff.
   }
   void incorrectPasswordAndCredentialRotationInvalidateProofs() {
     QVERIFY(AdminAuth::setPassword(password));

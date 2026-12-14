@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "managementdialog.h"
+#include "gui/contacts/userinfowindow.h"
+#include "agentmanagerdialog.h"
+#include <QDialogButtonBox>
 #include "installedprogramsview.h"
 #include "managementaccess.h"
 #include "managedpc.h"
@@ -66,7 +69,7 @@ void tableRows(QTableWidget* table, const QStringList& fields, const QJsonArray&
     }
 }
 } // namespace
-ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressProvider addresses) : QDialog(parent) {
+ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressProvider addresses) : QDialog(parent), m_addresses(addresses) {
   setAttribute(Qt::WA_DeleteOnClose);
   setWindowTitle(tr("관리자 PC 관리"));
   resize(1180, 760);
@@ -76,6 +79,11 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   auto* notice = new QLabel(tr("원격 작업: 192.168.x.x 내부망 / 대상 PC 관리자 인증은 매번 필요 / 조회 버튼을 누른 건만 수집합니다."), this);
   notice->setWordWrap(true);
   layout->addWidget(notice);
+  m_authStatus=new QLabel(tr("인증 상태: 조회 전 / 대상 PC의 비밀번호로 매번 인증합니다."),this);
+  m_authStatus->setObjectName("managementAuthenticationStatus");
+  m_authStatus->setTextFormat(Qt::PlainText);
+  m_authStatus->setWordWrap(true);
+  layout->addWidget(m_authStatus);
   auto* split = new QSplitter(this);
   layout->addWidget(split, 1);
   auto* left = new QWidget(split);
@@ -108,10 +116,8 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_health->setOpenLinks(false);
   m_health->setOpenExternalLinks(false);
   overview->addWidget(m_health);
-  button(overview, tr("이 조회 결과 저장… (212 관리자 PC)"), [this] {if(m_resultSession->canSave() && m_result.value("op")=="health")saveAdminView(this,m_resultSession,m_health->toHtml(),{{"target",m_target},{"result",m_result}}); });
-  button(overview, tr("기존 관리자 상태·종료 점검 열기"), [this] {if(!m_target.isEmpty())emit diagnosticsRequested(m_target); });
   button(overview, tr("원격 화면 제어 신청"), [this] {if(!m_target.isEmpty())emit remoteRequested(m_target); });
-  button(overview, tr("AI 에이전트 허용·차단 관리"), [this] {if(!m_target.isEmpty())emit agentsRequested(m_target); });
+
   m_programs = new InstalledProgramsView(this, addresses);
   m_tabs->addTab(m_programs, tr("프로그램·비교"));
   connect(m_programs, &InstalledProgramsView::queryRequested, this, &ManagementDialog::installedProgramsRequested);
@@ -141,21 +147,21 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   button(updates, tr("2. 대상 PC 수신 완료 설치 파일 조회"), [this] { submit({{"op", "updates"}}); });
   m_updates = table(updates, {tr("설치 파일"), tr("바이트"), tr("SHA-256"), tr("수신 완료 시각")});
   button(updates, tr("3. 승인한 파일의 설치 실행 요청…"), [this] {const auto row=selected(m_updates);if(row.isEmpty() || m_approvedHash.isEmpty() || row.value("sha256").toString()!=m_approvedHash || row.value("name").toString()!=m_approvedName){QMessageBox::warning(this,tr("승인 필요"),tr("먼저 같은 설치 파일을 이 창에서 선택·승인하고 대상 PC가 수신 완료해야 합니다."));return;}submit({{"op","update"},{"candidate",row.value("token")},{"sha256",m_approvedHash}},true); });
-  auto* audit = page(tr("작업 이력"));
-  button(audit, tr("대상 PC 관리자 작업 이력 조회"), [this] { submit({{"op", "audit"}}); });
-  m_audit = table(audit, {tr("UTC 시각"), tr("분류"), tr("결과"), tr("상세")});
-  auto* access = page(tr("등록·권한"));
-  auto* keyLabel = new QLabel(tr("이 관리 PC의 관리 키 지문:\n%1\n대상 PC에서 키를 등록하고 조회/변경 권한을 승인해야 합니다. 아래 권한 목록은 이 PC에 접근할 수 있는 관리 키입니다.").arg(ManagementAccess::fingerprint(ManagementAccess::publicKey())), this);
-  keyLabel->setTextFormat(Qt::PlainText);
-  keyLabel->setWordWrap(true);
-  keyLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  access->addWidget(keyLabel);
-  button(access, tr("선택 대상 PC에 이 관리 키 등록 신청…"), [this] { submit({{"op", "enroll"}}, true); });
-  m_controllers = table(access, {tr("이 PC에 등록된 관리 키"), tr("권한")});
-  button(access, tr("이 PC의 선택 관리 키: 조회만 허용"), [this] { editRole("read"); });
-  button(access, tr("이 PC의 선택 관리 키: 조회·변경 허용"), [this] { editRole("write"); });
-  button(access, tr("이 PC의 선택 관리 키: 등록 해제"), [this] { editRole({}); });
-  refreshControllers();
+  m_diagnostics = new lmcUserInfoWindow(this, addresses);
+  m_diagnostics->init(true);
+  m_diagnostics->moveAdminPages(m_tabs);
+  connect(m_diagnostics, &lmcUserInfoWindow::adminDiagnosticsRequested, this, [this](QString* target) {
+    if(!m_expired && target && *target==m_target && !m_target.isEmpty()) emit diagnosticsRequested(m_target,m_auxGeneration);
+  });
+  m_agentPage = new QWidget(m_tabs);
+  new QVBoxLayout(m_agentPage);
+  m_tabs->addTab(m_agentPage, tr("AI 에이전트 설정"));
+  auto* authentication = page(tr("인증 안내"));
+  auto* help = new QLabel(tr("① 대상 PC: 도구 → 유틸리티(현재 PC) → 관리자 비밀번호에서 메신저 관리자 비밀번호를 설정합니다.\n② 192.168.10.212: 이 PC의 관리자 비밀번호로 관리 창을 엽니다.\n③ 대상 PC 선택 → 조회 버튼 → 대상 PC에 설정한 메신저 관리자 비밀번호를 입력합니다.\n별도 관리 키 등록·상대방 승인창은 없습니다. Windows 로그인 비밀번호와는 별개입니다. 인증은 매 요청마다 수행하며 비밀번호를 전송하거나 기록하지 않습니다.\n실패 시 각 탭에 인증 준비·대기·응답 검증 단계가 표시됩니다. 원격 화면 제어 및 설치 실행의 기존 승인 절차는 유지됩니다."),this);
+  help->setObjectName("managementAuthenticationHelp");
+  authentication->addWidget(help);
+  authentication->addStretch();
+  refreshAuxiliary();
   for(auto* label : findChildren<QLabel*>()) {
     label->setWordWrap(true);
     label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
@@ -170,7 +176,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_status->setTextFormat(Qt::PlainText);
   m_status->setWordWrap(true);
   layout->addWidget(m_status);
-  auto* exportResult = new QPushButton(tr("현재 인증 조회 결과 저장… (212 관리자 PC)"), this);
+  auto* exportResult = new QPushButton(tr("종합 점검·프로세스·서비스 결과 저장…"), this);
   layout->addWidget(exportResult);
   connect(exportResult, &QPushButton::clicked, this, [this] {if(!m_resultSession->canSave()||m_result.isEmpty())return;QString html=m_result.value("op")=="health"?m_health->toHtml():"<h2>관리자 조회 결과</h2><pre>"+QString::fromUtf8(QJsonDocument(m_result).toJson(QJsonDocument::Indented)).toHtmlEscaped()+"</pre>";saveAdminView(this,m_resultSession,html,{{"target",m_target},{"result",m_result}}); });
   connect(m_peers, &QTableWidget::itemSelectionChanged, this, &ManagementDialog::choose);
@@ -179,7 +185,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   connect(m_resultSession, &AdminViewSession::expired, this, &ManagementDialog::clearResults);
   auto* policy = new QTimer(this);
   policy->setInterval(1000);
-  connect(policy, &QTimer::timeout, this, [this] {if(!RemoteAccess::hasLocalNetwork()){clearResults();close();} });
+  connect(policy, &QTimer::timeout, this, [this] {if(!m_consoleSession->designated()){expireConsole();} });
   policy->start();
   m_consoleSession->begin();
   QFile registry(registryPath());
@@ -228,8 +234,10 @@ void ManagementDialog::choose() {
   if(target == m_target)
     return;
   m_target = target;
+  m_authStatus->setText(tr("인증 상태: 대상 변경 / 조회 전"));
   clearResults();
   m_programs->setTarget(target);
+  refreshAuxiliary();
   m_approvedHash.clear();
   m_approvedName.clear();
 }
@@ -239,8 +247,9 @@ void ManagementDialog::clearResults() {
   m_waiting = false;
   m_result = {};
   m_resultSession->clear();
+  if(m_diagnostics) m_diagnostics->adminDiagnosticsStatus(m_target, tr("잠김: 다시 인증하여 조회하십시오."));
   m_health->clear();
-  for(auto* table : {m_processes, m_services, m_audit, m_updates})
+  for(auto* table : {m_processes, m_services, m_updates})
     table->setRowCount(0);
 }
 void ManagementDialog::submit(QJsonObject command, bool confirm) {
@@ -259,7 +268,7 @@ void ManagementDialog::submit(QJsonObject command, bool confirm) {
   m_waiting = true;
   m_result = {};
   m_resultSession->clear();
-  m_status->setText(tr("대상 PC 관리자 인증 및 관리 키 검증 중…"));
+  m_status->setText(tr("대상 PC 비밀번호 인증 중… (별도 등록 승인 없음)"));
   emit operationRequested(m_target, m_generation, command);
 }
 QJsonObject ManagementDialog::selected(QTableWidget* table) const {
@@ -288,8 +297,6 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
     tableRows(m_processes, {"name", "pid", "memory", "protected"}, data.value("rows").toArray());
   else if(op == "services")
     tableRows(m_services, {"name", "display", "state", "pid", "protected"}, data.value("rows").toArray());
-  else if(op == "audit")
-    tableRows(m_audit, {"time", "category", "result", "detail"}, data.value("rows").toArray());
   else if(op == "updates")
     tableRows(m_updates, {"name", "bytes", "sha256", "receivedUtc"}, data.value("rows").toArray());
   else if(op == "update") {
@@ -383,33 +390,27 @@ void ManagementDialog::editAsset() {
   saveRegistry();
   renderPeers();
 }
-void ManagementDialog::refreshControllers() {
-  QJsonArray rows;
-  const auto list = ManagementAccess::controllers();
-  for(auto it = list.constBegin(); it != list.constEnd(); ++it)
-    rows.append(QJsonObject{{"key", it.key()}, {"role", it.value().toString() == "write" ? tr("조회·변경") : tr("조회만")}});
-  tableRows(m_controllers, {"key", "role"}, rows);
-}
-void ManagementDialog::editRole(const QString& role) {
-  if(m_expired)
-    return;
-  const auto row = selected(m_controllers);
-  if(row.isEmpty())
-    return;
-  bool ok = false;
-  auto password = QInputDialog::getText(this, tr("로컬 관리자 인증"), tr("이 PC의 관리자 비밀번호를 입력하십시오."), QLineEdit::Password, {}, &ok);
-  if(!ok || m_expired)
-    return;
-  const bool valid = AdminAuth::verifyLocalPassword(password);
-  password.fill(QChar(0));
-  if(!valid) {
-    QMessageBox::warning(this, tr("인증 실패"), tr("이 PC의 관리자 비밀번호가 일치하지 않습니다."));
-    return;
-  }
-  if(ManagementAccess::setRole(row.value("key").toString(), role)) {
-    AdminAudit::record("management-access", "changed", "Local controller role changed: " + row.value("key").toString() + " role=" + role);
-    refreshControllers();
-  }
+void ManagementDialog::refreshAuxiliary() {
+  static std::atomic<quint64> generation{2000000};
+  m_auxGeneration = ++generation;
+  XmlMessage info;
+  info.addData(XN_USERID,m_target);
+  info.addData(XN_NAME,m_online.value(m_target).name);
+  info.addData(XN_ADDRESS,m_online.value(m_target).address);
+  info.addData(XN_VERSION,m_online.value(m_target).version);
+  m_diagnostics->setInfo(&info);
+  if(m_agents) { delete m_agents; m_agents=nullptr; }
+  m_agents = new AgentManagerDialog(m_target,m_online.value(m_target).name,m_agentPage,m_addresses);
+  m_agents->setWindowFlags(Qt::Widget);
+  m_agents->setAttribute(Qt::WA_DeleteOnClose,false);
+  if(auto* close=m_agents->findChild<QDialogButtonBox*>()) close->hide();
+  m_agentPage->layout()->addWidget(m_agents);
+  m_agents->setEnabled(!m_target.isEmpty() && !m_expired);
+  const auto target=m_target;
+  const auto token=m_auxGeneration;
+  connect(m_agents,&AgentManagerDialog::operationRequested,this,[this,target,token](const QJsonObject& command) {
+    if(auxiliaryCurrent(target,token)) emit agentOperationRequested(target,token,command);
+  });
 }
 
 void ManagementDialog::expireConsole() {
@@ -418,11 +419,16 @@ void ManagementDialog::expireConsole() {
   m_expired = true;
   clearResults();
   m_programs->setTarget({});
-  m_controllers->setRowCount(0);
+  if(m_agents) { m_agents->setStatus(tr("관리자 세션 만료")); m_agents->setEnabled(false); }
+  ++m_auxGeneration;
   m_peers->setRowCount(0);
   m_status->setText(tr("관리자 세션이 만료되었거나 내부망 연결이 해제되었습니다. 다시 인증하여 여십시오."));
   auto* pendingClose = new QTimer(this);
   pendingClose->setInterval(100);
   connect(pendingClose, &QTimer::timeout, this, [this, pendingClose] {if(QApplication::activeModalWidget())return;pendingClose->stop();pendingClose->deleteLater();close(); });
   pendingClose->start();
+}
+
+void ManagementDialog::authenticationProgress(const QString& target,const QString& text) {
+  if(!m_expired && target==m_target) m_authStatus->setText(tr("인증 상태: ")+text);
 }

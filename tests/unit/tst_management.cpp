@@ -16,6 +16,10 @@
 #include <windows.h>
 #endif
 #include "security/managementaccess.h"
+#include "security/remoteaccess.h"
+#include "gui/contacts/userinfowindow.h"
+#include <QTabWidget>
+#include <QLabel>
 #include "security/managedpc.h"
 #include "security/managementdialog.h"
 #include "security/agentadministration.h"
@@ -37,6 +41,37 @@ private slots:
     local.remove("Security/AdminSalt");
     local.remove("Security/AdminVerifier");
     local.sync();
+  }
+  void passwordQueriesNeedNoEnrolledController() {
+    lmcSettings local; local.remove("Management/Controllers"); local.sync();
+    QVERIFY(AdminAuth::setPassword("management-test-password-2026"));
+    QVERIFY(ManagementAccess::controllers().isEmpty());
+    AdminAuth auth;
+    const auto challenge=auth.challenge("admin212","target","management-read");
+    QCOMPARE(challenge.value("authorization").toString(),QString("password-source212-v1"));
+    const auto nonce=challenge.value("nonce").toString();
+    const auto key=AdminAuth::derive("management-test-password-2026",QByteArray::fromHex(challenge.value("salt").toString().toLatin1()));
+    QVERIFY(auth.authorize("admin212","target","management-read",nonce,AdminAuth::proof(key,AdminAuth::context("admin212","target","management-read",nonce))));
+    QVERIFY(ManagementAccess::controllers().isEmpty());
+    local.remove("Security/AdminSalt");local.remove("Security/AdminVerifier");local.sync();
+  }
+  void administratorSourceAndReportPlacement() {
+    QVERIFY(RemoteAccess::allowedAdministratorConnection(QHostAddress("192.168.200.3"),QHostAddress("192.168.10.212")));
+    QVERIFY(RemoteAccess::allowedAdministratorConnection(QHostAddress("192.168.1.3"),QHostAddress("::ffff:192.168.10.212")));
+    for(const auto& peer: QStringList{"192.168.10.211","192.168.1.212","10.0.0.212","127.0.0.1","8.8.8.8"})
+      QVERIFY(!RemoteAccess::allowedAdministratorConnection(QHostAddress("192.168.10.2"),QHostAddress(peer)));
+    QVERIFY(!RemoteAccess::allowedAdministratorConnection(QHostAddress("10.0.0.2"),QHostAddress("192.168.10.212")));
+    lmcUserInfoWindow user; user.init();
+    QVERIFY(!user.findChild<QTextBrowser*>("adminDiagnosticsReport"));
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    QVERIFY(dialog.findChild<QTextBrowser*>("adminDiagnosticsReport"));
+    QVERIFY(dialog.findChild<QTextBrowser*>("terminationDiagnosticsReport"));
+    QVERIFY(dialog.findChild<QLabel*>("managementAuthenticationHelp"));
+    QVERIFY(dialog.findChild<QLabel*>("managementAuthenticationStatus"));
+    QSet<QString> titles;
+    for(auto* tabs: dialog.findChildren<QTabWidget*>()) for(int i=0;i<tabs->count();++i) titles.insert(tabs->tabText(i));
+    QVERIFY(titles.contains("AI 에이전트 설정"));
+    QVERIFY(!titles.contains("등록·권한"));
   }
   void stableDeviceAndSigningIdentity() {
     const auto id = ManagementAccess::deviceId();

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "adminauth.h"
+#include "adminaudit.h"
+#include <QStringList>
 #include "core/settings.h"
 #include <QDateTime>
 #include <QFile>
@@ -97,23 +99,29 @@ QJsonObject AdminAuth::challenge(const QString& requester, const QString& target
   for(auto it = m_retryAfter.begin(); it != m_retryAfter.end();) {
     if(it.value() <= now) it = m_retryAfter.erase(it); else ++it;
   }
-  if(!configured() || requester.isEmpty() || target.isEmpty() ||
-     (action != "remote" && action != "diagnostics" && action != "agents-read" && action != "agents-write" && action != "installed-programs" && action != "management-read" && action != "management-write") || m_pending.size() >= 64 || m_retryAfter.value(requester) > now) return {};
+  if(!configured()) return {{"error", "password-not-configured"}};
+  if(requester.isEmpty() || target.isEmpty() ||
+     !QStringList{"remote", "diagnostics", "agents-read", "agents-write", "installed-programs", "management-read", "management-write"}.contains(action))
+    return {{"error", "unsupported-request"}};
+  if(m_retryAfter.value(requester) > now)
+    return {{"error", "retry-wait"}, {"retryAfterMs", double(m_retryAfter.value(requester)-now)}};
+  if(m_pending.size() >= 64) return {{"error", "busy"}};
   const QByteArray nonce = randomBytes(24);
-  if(nonce.isEmpty()) return {};
+  if(nonce.isEmpty()) return {{"error", "random-failed"}};
   const QString id = QString::fromLatin1(nonce.toHex());
   m_pending[id] = {requester, target, action, now + 30000, setting("Security/AdminVerifier")};
   m_retryAfter[requester] = now + 1000;
-  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}};
+  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}};
 }
 
 bool AdminAuth::authorize(const QString& requester, const QString& target, const QString& action,
                           const QString& nonce, const QByteArray& suppliedProof, QByteArray* key) {
-  if(!m_pending.contains(nonce)) return false;
+  if(!m_pending.contains(nonce)) { AdminAudit::record("admin-auth","rejected","Missing or consumed challenge"); return false; }
   const Pending pending = m_pending.take(nonce);
   const bool ok = pending.requester == requester && pending.target == target && pending.action == action &&
       pending.expires > m_clock() && equal(pending.key, setting("Security/AdminVerifier")) &&
       equal(proof(pending.key, context(requester, target, action, nonce)), suppliedProof);
+  AdminAudit::record("admin-auth",ok?"verified":"rejected", ok?"Password proof verified":"Password proof, expiry, peer, purpose or credential rotation rejected");
   if(ok && key) *key = pending.key;
   if(!ok) m_retryAfter[requester] = m_clock() + 30000;
   return ok;

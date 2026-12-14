@@ -30,3 +30,8 @@ bool RemoteAccess::hasLocalNetwork() {
   }
   return false;
 }
+
+bool RemoteAccess::allowedAdministratorConnection(const QHostAddress& local, const QHostAddress& peer) {
+  bool ok=false;
+  return allowedConnection(local,peer) && peer.toIPv4Address(&ok)==0xc0a80ad4u && ok;
+}

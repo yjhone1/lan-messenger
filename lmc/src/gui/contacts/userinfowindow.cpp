@@ -43,7 +43,7 @@ QString reportTime(const QString& text) {
 }
 QString reportLabel(const QString& value) {
   static const QMap<QString, QString> labels = {
-    {"network", "통신"}, {"admin", "관리자"}, {"agent", "AI 에이전트"}, {"agents", "AI 에이전트"},
+    {"admin-auth", "관리자 인증"}, {"verified", "검증 성공"}, {"rejected", "인증 거부"}, {"challenge-failed", "인증 준비 실패"}, {"source-denied", "요청 주소 거부"}, {"network", "통신"}, {"admin", "관리자"}, {"agent", "AI 에이전트"}, {"agents", "AI 에이전트"},
     {"state", "상태"}, {"error", "오류"}, {"failure", "실패"}, {"success", "성공"},
     {"configuration", "설정"}, {"authentication", "인증"}, {"read", "조회"}, {"denied", "거부"},
     {"recovery", "통신 복구 요청"}, {"recovered", "통신 복구 완료"}, {"retry", "재시도 대기"}};
@@ -69,6 +69,9 @@ QString reportDetail(const QString& value) {
   if(value.startsWith("Accepted connection from user ")) return "TCP 연결 수락 (암호화 연결 완료와는 별개)";
   if(value == "Authenticated read-only diagnostics query") return "관리자 인증 후 읽기 전용 상태 조회";
   if(value == "Administrator credential configured locally") return "해당 PC에서 관리자 비밀번호 설정";
+  if(value == "Password proof verified") return "대상 PC 비밀번호 증명 검증 성공";
+  if(value == "Missing or consumed challenge") return "인증 요청이 없거나 이미 사용된 일회용 요청";
+  if(value == "Password proof, expiry, peer, purpose or credential rotation rejected") return "비밀번호 증명·유효기간·요청자·목적 또는 비밀번호 변경 검사 실패 (세부 원인은 이 기록만으로 확정 불가)";
   if(value == "Connected") return "연결됨";
   if(value == "Disconnected") return "연결 끊김";
   return value;
@@ -238,7 +241,7 @@ lmcUserInfoWindow::lmcUserInfoWindow(QWidget* parent, AdminViewSession::AddressP
 lmcUserInfoWindow::~lmcUserInfoWindow() {
 }
 
-void lmcUserInfoWindow::init(void) {
+void lmcUserInfoWindow::init(bool adminPages) {
   setWindowIcon(QIcon(IDR_APPICON));
 
   QFont font = ui.lblUserName->font();
@@ -254,6 +257,7 @@ void lmcUserInfoWindow::init(void) {
   connect(ui.btnRemoteDesktop, &QPushButton::clicked, this, &lmcUserInfoWindow::requestRemoteDesktop);
   connect(ui.btnScreenCapture, &QPushButton::clicked, this, &lmcUserInfoWindow::onScreenCaptureClicked);
 
+  if(!adminPages) { m_programs->hide(); setUIText(); return; }
   auto* adminTab = new QWidget(ui.tabWidget);
   auto* adminLayout = new QVBoxLayout(adminTab);
   adminLayout->addWidget(new QLabel(tr("관리자 조회는 매번 인증이 필요합니다. 원격 작업은 양쪽 PC 모두 192.168.x.x 내부망일 때만 허용합니다."), adminTab));
@@ -293,7 +297,7 @@ void lmcUserInfoWindow::init(void) {
       QTextCursor cursor(&document);
       cursor.insertHtml(m_adminReport->toHtml()); cursor.insertBlock();
       cursor.insertHtml(m_terminationReport->toHtml());
-      saveAdminView(this, m_reportSession, document.toHtml(), m_savedSnapshot);
+      saveAdminView(parentWidget() ? parentWidget() : this, m_reportSession, document.toHtml(), m_savedSnapshot);
     });
   };
   addSave(adminLayout, adminTab, "adminDiagnosticsSave");
@@ -427,4 +431,21 @@ void lmcUserInfoWindow::clearAdminDiagnostics(const QString& text) {
   if(m_adminReport) m_adminReport->setPlainText(text);
   if(m_terminationReport) m_terminationReport->setPlainText(text);
   if(m_adminViews) m_adminViews->setCurrentIndex(0);
+}
+
+void lmcUserInfoWindow::moveAdminPages(QTabWidget* destination) {
+  // The existing report renderer remains the owner of authentication/session state.
+  // Only the two report pages are reparented into the administrator console.
+  auto* agents = findChild<QPushButton*>("agentManagementButton");
+  if(agents) agents->hide();
+  if(auto* duplicateSave=findChild<QPushButton*>("terminationDiagnosticsSave")) duplicateSave->hide();
+  const int programs = m_adminViews->indexOf(m_programs);
+  if(programs >= 0) { m_adminViews->removeTab(programs); m_programs->hide(); }
+  while(ui.tabWidget->count() > 2) {
+    const int index = 2;
+    auto* page = ui.tabWidget->widget(index);
+    const auto title = ui.tabWidget->tabText(index);
+    ui.tabWidget->removeTab(index);
+    destination->addTab(page, title);
+  }
 }

@@ -2,6 +2,7 @@
 #include "lmc.h"
 #include "security/managementaccess.h"
 #include "security/managedpc.h"
+#include "security/installedprograms.h"
 #include "security/adminaudit.h"
 #include "security/remoteaccess.h"
 #include <QInputDialog>
@@ -41,8 +42,8 @@ void lmcCore::showManagement() {
     m_management->activateWindow();
     return;
   }
-  if(!RemoteAccess::hasLocalNetwork()) {
-    QMessageBox::warning(pMainWindow, tr("관리자 PC 관리"), tr("192.168.x.x 내부망에서만 관리 창을 열 수 있습니다."));
+  if(!AdminViewSession::isDesignatedPc()) {
+    QMessageBox::warning(pMainWindow, tr("관리자 PC 관리"), tr("192.168.10.212 관리자 PC에서만 관리 창을 열 수 있습니다."));
     return;
   }
   static QElapsedTimer failed;
@@ -73,8 +74,8 @@ void lmcCore::showManagement() {
   connect(dialog, &ManagementDialog::operationRequested, this, [this](const QString& target, quint64 generation, QJsonObject command) {command["viewGeneration"]=QString::number(generation);beginAdminAction(target,ManagementAccess::readOperation(command.value("op").toString())?"management-read":"management-write",command); });
   connect(dialog, &ManagementDialog::installedProgramsRequested, this, &lmcCore::requestInstalledPrograms);
   connect(dialog, &ManagementDialog::remoteRequested, this, [this](QString target) { startRemoteDesktop(&target); });
-  connect(dialog, &ManagementDialog::agentsRequested, this, [this](QString target) { requestAgentManagement(&target); });
-  connect(dialog, &ManagementDialog::diagnosticsRequested, this, [this](QString target) {XmlMessage request;request.addData(XN_QUERYOP,QueryOpNames[QO_Get]);sendMessage(MT_Query,&target,&request); });
+  connect(dialog, &ManagementDialog::agentOperationRequested, this, [this](const QString& target, quint64 generation, QJsonObject command) {command["viewGeneration"]=QString::number(generation);beginAdminAction(target,command.value("op").toString().isEmpty()?"agents-read":"agents-write",command);});
+  connect(dialog, &ManagementDialog::diagnosticsRequested, this, [this](const QString& target, quint64 generation) {beginAdminAction(target,"diagnostics",{{"viewGeneration",QString::number(generation)}});});
   connect(dialog, &ManagementDialog::installerTransferRequested, this, [this](QString target, const QString& path) {if(!pMessaging->localUser || (target!=pMessaging->localUser->id && !allowedRemotePeer(target)))return;XmlMessage message;message.addData(XN_MODE,FileModeNames[FM_Send]);message.addData(XN_FILETYPE,FileTypeNames[FT_Normal]);message.addData(XN_FILEOP,FileOpNames[FO_Request]);message.addData(XN_FILEPATH,path);sendMessage(MT_File,&target,&message); });
   dialog->show();
 }
@@ -92,7 +93,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
   QString controller;
   const auto context = AdminAuth::context(peer, local, action + "/request", nonce);
   if(payload.size() > 24000 || !ManagementAccess::verify(context, AdminAuth::open(key, context, payload), &command, &controller)) {
-    reply(key, {{"ok", false}, {"message", tr("관리 키 서명 또는 요청 검증 실패")}});
+    reply(key, {{"ok", false}, {"message", tr("요청 서명 또는 암호화 검증 실패")}});
     return;
   }
   const auto op = command.value("op").toString();
@@ -104,33 +105,13 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     reply(key, {{"ok", false}, {"message", tr("대상 PC에서 다른 관리 작업이 진행 중입니다.")}});
     return;
   }
-  if(op == "enroll") {
-    m_managementBusy = true;
-    const auto title = tr("관리 PC 등록 승인");
-    const bool consent = plainQuestion(pMainWindow, title, tr("요청 PC 사용자 ID: %1\n관리 키 지문: %2\n이 PC에 대한 관리 키 등록을 승인하시겠습니까? 지문을 관리자와 대조하십시오.").arg(peer, controller), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
-    bool accepted = false;
-    QString password;
-    if(consent)
-      password = QInputDialog::getText(pMainWindow, title, tr("승인을 위해 이 PC의 관리자 비밀번호를 직접 입력하십시오."), QLineEdit::Password, {}, &accepted);
-    const bool valid = accepted && AdminAuth::verifyLocalPassword(password);
-    password.fill(QChar(0));
-    QString selected;
-    if(valid)
-      selected = QInputDialog::getItem(pMainWindow, title, tr("이 관리 키에 부여할 권한"), {tr("조회만 허용"), tr("조회·변경 허용")}, 0, false, &accepted);
-    const bool ok = valid && accepted && (self || allowedRemotePeer(peer)) && ManagementAccess::setRole(controller, selected == tr("조회·변경 허용") ? "write" : "read");
-    m_managementBusy = false;
-    AdminAudit::record("management-access", ok ? "enrolled" : "denied", "Controller " + controller + " requester=" + peer.left(32));
-    reply(key, {{"ok", ok}, {"op", op}, {"message", ok ? tr("대상 PC에서 관리 키와 권한을 등록했습니다.") : tr("대상 PC의 등록 승인이 취소되었거나 실패했습니다.")}});
-    return;
-  }
-  if(!self && !ManagementAccess::permitted(ManagementAccess::role(controller), op)) {
-    AdminAudit::record("management", "denied", "Controller " + controller.left(16) + " op=" + op.left(24));
-    reply(key, {{"ok", false}, {"message", tr("등록되지 않은 관리 키 또는 권한 부족입니다. 대상 PC에 관리 키 등록을 신청하십시오.")}});
+  if(op == "enroll" || !ManagementAccess::permitted("write", op) || (!self && !allowedAdminRequester(peer))) {
+    reply(key, {{"ok", false}, {"message", tr("허용되지 않은 관리 요청입니다. 등록 승인 없이 212 관리자 PC의 비밀번호 인증을 사용합니다.")}});
     return;
   }
   // Cancellation can affect only the pending shutdown scheduled by this controller in this app run.
   if(op == "cancel-power" && ((!self && m_powerController != controller) || m_powerController.isEmpty() || m_powerUntil < QDateTime::currentDateTimeUtc())) {
-    reply(key, {{"ok", false}, {"message", tr("이 관리 키가 등록한 유효한 예약이 없습니다.")}});
+    reply(key, {{"ok", false}, {"message", tr("이 관리 PC가 등록한 유효한 예약이 없습니다.")}});
     return;
   }
   if((op == "restart" || op == "shutdown") && !m_powerController.isEmpty() && m_powerUntil > QDateTime::currentDateTimeUtc()) {
@@ -172,10 +153,10 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     watcher->deleteLater();
     if(!pMessaging->localUser || pMessaging->localUser->id != local)
       return;
-    // Revoke access immediately if the target administrator removed or downgraded the key during collection.
-    if(!self && !ManagementAccess::permitted(ManagementAccess::role(controller), op)) {
+    // Recheck the actual administrator socket after asynchronous collection.
+    if(!self && !allowedAdminRequester(peer)) {
       AdminAudit::record("management", "revoked-during-work", "actor=" + controller.left(16) + " op=" + op + " result=" + data.value("message").toString());
-      reply(key, {{"ok", false}, {"message", tr("처리 중 관리 권한이 변경되었습니다. 작업이 이미 실행되었을 수 있으므로 대상 PC 이력을 확인하십시오.")}});
+      reply(key, {{"ok", false}, {"message", tr("처리 중 관리 PC의 내부망 연결 조건이 변경되었습니다. 작업이 이미 실행되었을 수 있으므로 대상 PC 이력을 확인하십시오.")}});
       return;
     }
     const auto staged = data.take("stagedPath").toString();
@@ -184,7 +165,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
       if(!self && !allowedRemotePeer(peer))
         return;
       const bool consent = plainQuestion(pMainWindow, tr("메신저 업데이트 설치 승인"), tr("관리 PC %1에서 전달한 %2 파일을 설치하시겠습니까?\nSHA-256: %3\nWindows 권한 승인이 필요하며 메신저가 종료될 수 있습니다.").arg(peer, QFileInfo(staged).fileName(), command.value("sha256").toString()), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
-      if(consent && (self || allowedRemotePeer(peer)) && (self || ManagementAccess::permitted(ManagementAccess::role(controller), "update"))) {
+      if(consent && (self || allowedRemotePeer(peer)) && (self || allowedAdminRequester(peer))) {
         launch = staged;
         data["message"] = tr("대상 사용자가 설치 요청을 승인했습니다. 실행을 예약했으며 설치 완료는 재접속 후 버전으로 확인하십시오.");
       } else {
@@ -222,7 +203,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
       m_updateLaunching = true;
       const auto expected = command.value("sha256").toString();
       QTimer::singleShot(1500, this, [this, launch, expected, peer, controller, self] {
-        if((!self && (!allowedRemotePeer(peer) || !ManagementAccess::permitted(ManagementAccess::role(controller), "update"))) || ManagedPc::installerHash(launch) != expected || !ManagedPc::verifiedInstallerProduct(launch)) {
+        if((!self && (!allowedRemotePeer(peer) || !allowedAdminRequester(peer))) || ManagedPc::installerHash(launch) != expected || !ManagedPc::verifiedInstallerProduct(launch)) {
           m_updateLaunching = false;
           QFile::remove(launch);
           AdminAudit::record("management-update", "cancelled", "Installer launch cancelled: access, network or approved file changed");
@@ -254,7 +235,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
       });
     }
   });
-  watcher->setFuture(QtConcurrent::run([command, workerContext, self, localAddress, peerAddress, controller] {if(!self && (!RemoteAccess::allowedConnection(localAddress,peerAddress)||!RemoteAccess::activeLocalAddress(localAddress)))return QJsonObject{{"ok",false},{"message","내부망 연결 조건이 변경되어 작업을 중단했습니다."}};if(!self && !ManagementAccess::permitted(ManagementAccess::role(controller),command.value("op").toString()))return QJsonObject{{"ok",false},{"message","관리 권한이 변경되어 작업을 중단했습니다."}};return ManagedPc::execute(command,workerContext); }));
+  watcher->setFuture(QtConcurrent::run([command, workerContext, self, localAddress, peerAddress] {if(!self && (!RemoteAccess::allowedConnection(localAddress,peerAddress)||!RemoteAccess::activeLocalAddress(localAddress)))return QJsonObject{{"ok",false},{"message","내부망 연결 조건이 변경되어 작업을 중단했습니다."}};if(!self && !InstalledPrograms::allowedRequester(peerAddress))return QJsonObject{{"ok",false},{"message","관리 권한이 변경되어 작업을 중단했습니다."}};return ManagedPc::execute(command,workerContext); }));
 }
 bool lmcCore::controllerAuthorized(const QString& peer, const QString& action, const QString& nonce, const QByteArray& key, const QByteArray& packet, const QByteArray& payload, QString* matchedController) {
   if(!pMessaging->localUser || packet.size() > 24000)
@@ -264,8 +245,7 @@ bool lmcCore::controllerAuthorized(const QString& peer, const QString& action, c
   QString controller;
   const bool verified = ManagementAccess::verify(context, AdminAuth::open(key, context, packet), &command, &controller) && command.value("op").toString() == action &&
                         command.value("payloadHash").toString() == QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
-  const auto role = verified ? ManagementAccess::role(controller) : QString();
-  const bool allowed = ManagementAccess::permittedAction(role, action);
+  const bool allowed = verified && allowedAdminRequester(peer) && ManagementAccess::permittedAction("write", action);
   AdminAudit::record("management-access", allowed ? "authorized" : "denied", "actor=" + controller.left(16) + " peer=" + peer.left(24) + " action=" + action);
   if(verified && allowed && action == "remote")
     m_remoteController = controller;
@@ -295,9 +275,11 @@ void lmcCore::showPowerNotice(const QString& controller, const QString& operatio
 }
 
 bool lmcCore::adminViewCurrent(const QString& target, const QString& action, quint64 generation) const {
+  if(action=="diagnostics" || action.startsWith("agents-"))
+    return m_management && m_management->auxiliaryCurrent(target,generation);
   if(action.startsWith("management-"))
     return m_management && m_management->pending(target, generation);
   if(action == "installed-programs")
-    return (pUserInfoWindow && pUserInfoWindow->programsView()->pending(target, generation)) || (m_management && m_management->programsView()->pending(target, generation));
+    return m_management && m_management->programsView()->pending(target, generation);
   return true;
 }

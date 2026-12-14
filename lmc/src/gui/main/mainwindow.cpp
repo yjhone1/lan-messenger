@@ -28,6 +28,7 @@
 #include <QUrl>
 #include <QShortcut>
 #include "mainwindow.h"
+#include "security/adminviewsession.h"
 #include "security/utilitydialog.h"
 #include "security/terminationdiagnostics.h"
 #include "gui/widgets/actionhelper.h"
@@ -711,10 +712,14 @@ void lmcMainWindow::createMainMenu(void) {
   exitAction = ActionHelper::createAction(pFileMenu, "E&xit", this, &lmcMainWindow::trayExitAction_triggered,
                                           QIcon(QPixmap(IDR_CLOSE, "PNG")));
   pToolsMenu = pMainMenu->addMenu("&Tools");
-  pToolsMenu->addAction(tr("관리자 PC 관리…"),this,[this]{emit showManagement();})->setObjectName("pcManagementAction");
+  auto* managementAction = pToolsMenu->addAction(tr("관리자 PC 관리…"),this,[this]{emit showManagement();});
+  managementAction->setObjectName("pcManagementAction");
+  managementAction->setVisible(AdminViewSession::isDesignatedPc());
+  auto* managementPolicy = new QTimer(this);
+  connect(managementPolicy, &QTimer::timeout, this, [managementAction] { managementAction->setVisible(AdminViewSession::isDesignatedPc()); });
+  managementPolicy->start(1000);
   QMenu* utilities = pToolsMenu->addMenu(tr("&Utilities (This PC)"));
   utilities->setObjectName("localUtilitiesMenu");
-  utilities->addAction(tr("AI Agent Settings..."), this, [this] { showLocalUtilityDialog(this); })->setObjectName("localAgentSettingsAction");
   utilities->addAction(tr("Administrator Password..."), this, [this] { configureLocalAdminPassword(this); })->setObjectName("localAdminPasswordAction");
   captureAction = ActionHelper::createAction(utilities, "Screen &Capture (OpenSourceCapture)...", this,
                                              &lmcMainWindow::captureAction_triggered,
