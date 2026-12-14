@@ -17,6 +17,7 @@
 #endif
 #include "security/managementaccess.h"
 #include "security/remoteaccess.h"
+#include "security/agentmanagerdialog.h"
 #include "gui/contacts/userinfowindow.h"
 #include <QTabWidget>
 #include <QLabel>
@@ -72,6 +73,12 @@ private slots:
     for(auto* tabs: dialog.findChildren<QTabWidget*>()) for(int i=0;i<tabs->count();++i) titles.insert(tabs->tabText(i));
     QVERIFY(titles.contains("AI 에이전트 설정"));
     QVERIFY(!titles.contains("등록·권한"));
+    auto* agents=dialog.agentsView();
+    QVERIFY(agents);
+    agents->show();
+    QVERIFY(!agents->isHidden());
+    agents->reject();
+    QVERIFY(!agents->isHidden());
   }
   void stableDeviceAndSigningIdentity() {
     const auto id = ManagementAccess::deviceId();
