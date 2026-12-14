@@ -75,3 +75,8 @@ set_tests_properties(management PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscree
 
 target_compile_definitions(tst_management PRIVATE LMC_PRODUCT_FIXTURE="$<TARGET_FILE:lmc>")
 add_dependencies(tst_management lmc)
+
+add_executable(tst_agentdaily unit/tst_agentdaily.cpp)
+target_link_libraries(tst_agentdaily PRIVATE lmc_core Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME agentdaily COMMAND tst_agentdaily)
+set_tests_properties(agentdaily PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

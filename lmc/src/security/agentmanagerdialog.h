@@ -27,6 +27,8 @@ private:
   QString m_receivedUtc;
   QTableWidget* m_table;
   QLabel* m_status;
+  QLabel* m_modeStatus;
+  QPushButton *m_enableEnforcement, *m_disableEnforcement;
   QPushButton *m_refresh, *m_add, *m_edit, *m_remove, *m_allow, *m_block;
   bool m_busy = false;
   AdminViewSession* m_session;

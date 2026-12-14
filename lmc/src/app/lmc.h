@@ -51,6 +51,7 @@
 #include "remote/remoteviewerwindow.h"
 #include "security/aiagentblocker.h"
 #include "security/adminauth.h"
+#include "security/agentdailymonitor.h"
 #include "security/agentmanagerdialog.h"
 #include "security/managementdialog.h"
 #include <QJsonArray>
@@ -152,6 +153,10 @@ private:
   QString remoteHostPeer;
   QString m_remoteController;
   AdminAuth m_adminAuth;
+  AgentDailyMonitor* m_agentDaily = nullptr;
+  QDateTime m_dailyNextSend;
+  void flushAgentDailyReports();
+  void processAgentDailyMessage(MessageType type, QString* peer, XmlMessage* message);
   struct AdminRequest { QString password, action, nonce; QByteArray key; quint64 serial; QJsonObject command; };
   QPointer<AgentManagerDialog> m_agentManager;
   QMap<QString, AdminRequest> m_adminRequests;

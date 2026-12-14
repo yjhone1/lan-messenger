@@ -74,6 +74,8 @@ public:
 
   void start(int intervalMs = 3000);
   void stop();
+  void setEnforcementEnabled(bool enabled);
+  bool enforcementEnabled() const { return m_enforcementEnabled; }
   bool monitoring() const { return m_scanTimer->isActive(); }
   QJsonObject managementSnapshot() const;
   // Caller must authenticate the target administrator before accepting a command.
@@ -102,6 +104,9 @@ private:
   static bool validateCustomAgent(AiAgentSpec& spec, QString* error);
   static void saveCustomSpecs();
 
+  void updateEnforcementTimer();
+  bool m_enforcementEnabled = false, m_started = false;
+  int m_interval = 3000;
   QMap<QString, bool> m_policy;
   QTimer* m_scanTimer;
 };

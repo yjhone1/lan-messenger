@@ -396,6 +396,8 @@ void lmcMessaging::processMessage(MessageHeader* pHeader, XmlMessage* pMessage) 
   case MT_RemoteReject:
   case MT_RemoteClose:
   case MT_UtilityPolicy:
+  case MT_AgentDailyAlert:
+  case MT_AgentDailyAck:
   case MT_AdminChallenge:
   case MT_AdminChallengeReply:
   case MT_AdminDiagnostics:

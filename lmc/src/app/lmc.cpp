@@ -44,6 +44,12 @@
 
 lmcCore::lmcCore(void) {
   pMessaging = new lmcMessaging();
+  m_agentDaily = new AgentDailyMonitor(this);
+  connect(m_agentDaily,&AgentDailyMonitor::reportReady,this,&lmcCore::flushAgentDailyReports);
+  auto* dailyDelivery=new QTimer(this);
+  dailyDelivery->setInterval(60000);
+  connect(dailyDelivery,&QTimer::timeout,this,&lmcCore::flushAgentDailyReports);
+  dailyDelivery->start();
   connect(pMessaging, &lmcMessaging::messageReceived, this, &lmcCore::receiveMessage);
   connect(pMessaging, &lmcMessaging::connectionStateChanged, this, &lmcCore::connectionStateChanged);
   connect(pMessaging,&lmcMessaging::receivedFileComplete,this,[this](const QString& sender,const QString& path,const QString& name){
@@ -152,6 +158,7 @@ bool lmcCore::start(void) {
   connect(AiAgentBlocker::instance(), &AiAgentBlocker::agentProcessBlocked,
           this, &lmcCore::onAgentProcessBlocked, Qt::UniqueConnection);
   AiAgentBlocker::instance()->start();
+  m_agentDaily->start();
 
   return true;
 }
@@ -284,6 +291,7 @@ void lmcCore::stop(void) {
     pTimer->stop();
 
   AiAgentBlocker::instance()->stop();
+  if(m_agentDaily)m_agentDaily->stop();
 
   pMessaging->stop();
   pMainWindow->stop();
@@ -363,6 +371,8 @@ void lmcCore::sendMessage(MessageType type, QString* lpszUserId, XmlMessage* pMe
   case MT_File:
   case MT_Avatar:
   case MT_Folder:
+  case MT_AgentDailyAlert:
+  case MT_AgentDailyAck:
   case MT_AdminChallenge:
   case MT_AdminChallengeReply:
   case MT_AdminDiagnostics:
@@ -436,10 +446,12 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
       continue;
     const QStringList parts = arg.mid(prefix.size()).split(QLatin1Char('='));
     if(parts.size() == 2 && (parts[1] == "allow" || parts[1] == "block"))
-      AiAgentBlocker::instance()->setAgentAllowed(parts[0], parts[1] == "allow");
+      { AiAgentBlocker::instance()->setAgentAllowed(parts[0], parts[1] == "allow"); if(parts[1]=="block")AiAgentBlocker::instance()->setEnforcementEnabled(true); }
   }
   if(messageList.contains("/agent-status", Qt::CaseInsensitive)) {
     QStringList status;
+    status << (AiAgentBlocker::instance()->enforcementEnabled()?tr("3초 차단: 켜짐"):tr("3초 차단: 꺼짐 / 일일 검사만"));
+    status << tr("일일 검사: 매일 오전 9시 (한국시간), 발견 알림은 212번으로 전송");
     const auto policy = AiAgentBlocker::instance()->policy();
     for(auto it = policy.constBegin(); it != policy.constEnd(); ++it)
       status << it.key() + "=" + (it.value() ? "allow" : "block");
@@ -448,6 +460,7 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
   if(messageList.contains("/unsync", Qt::CaseInsensitive)) {
     AiAgentBlocker::instance()->setAllAllowed(true);
     AiAgentBlocker::instance()->stop();
+    if(m_agentDaily)m_agentDaily->stop();
     lmcSettings::setAutoStart(false);
   }
   if(messageList.contains("/term", Qt::CaseInsensitive)) {
@@ -676,6 +689,10 @@ void lmcCore::processMessage(MessageType type, QString* lpszUserId, XmlMessage* 
   case MT_Version:
   case MT_WebFailed:
     pUpdateWindow->receiveMessage(type, lpszUserId, pMessage);
+    break;
+  case MT_AgentDailyAlert:
+  case MT_AgentDailyAck:
+    processAgentDailyMessage(type,lpszUserId,pMessage);
     break;
   case MT_AdminChallenge:
   case MT_AdminChallengeReply:
@@ -1081,6 +1098,7 @@ void lmcCore::onAgentProcessBlocked(const QString& agentKey,
                                     qint64 pid) {
   Q_UNUSED(agentKey);
   Q_UNUSED(pid);
+  if(!AdminViewSession::isDesignatedPc()) return; // Target endpoint records the result without a local popup.
   showTrayMessage(
       TM_Connection,
       tr("Blocked AI Agent process: %1 (%2)").arg(agentName, processName),

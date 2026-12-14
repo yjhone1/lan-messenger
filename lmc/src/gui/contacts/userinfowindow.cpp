@@ -43,7 +43,7 @@ QString reportTime(const QString& text) {
 }
 QString reportLabel(const QString& value) {
   static const QMap<QString, QString> labels = {
-    {"admin-auth", "관리자 인증"}, {"verified", "검증 성공"}, {"rejected", "인증 거부"}, {"challenge-failed", "인증 준비 실패"}, {"source-denied", "요청 주소 거부"}, {"network", "통신"}, {"admin", "관리자"}, {"agent", "AI 에이전트"}, {"agents", "AI 에이전트"},
+    {"agent-daily", "AI 일일 검사"}, {"agent-enforcement", "AI 주기 차단"}, {"checked", "검사 완료"}, {"received", "알림 수신"}, {"delivered", "알림 전달 확인"}, {"enabled", "켜짐"}, {"disabled", "꺼짐"}, {"admin-auth", "관리자 인증"}, {"verified", "검증 성공"}, {"rejected", "인증 거부"}, {"challenge-failed", "인증 준비 실패"}, {"source-denied", "요청 주소 거부"}, {"network", "통신"}, {"admin", "관리자"}, {"agent", "AI 에이전트"}, {"agents", "AI 에이전트"},
     {"state", "상태"}, {"error", "오류"}, {"failure", "실패"}, {"success", "성공"},
     {"configuration", "설정"}, {"authentication", "인증"}, {"read", "조회"}, {"denied", "거부"},
     {"recovery", "통신 복구 요청"}, {"recovered", "통신 복구 완료"}, {"retry", "재시도 대기"}};
@@ -95,6 +95,11 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
     row(key == "메신저연결" ? "메신저 연결" : key == "수신가능" ? "수신 가능" : "에이전트 감시 동작",
         value.isBool() ? (value.toBool() ? "예" : "아니요") : "정보 없음");
   }
+  const auto daily=snapshot.value("에이전트일일검사").toObject();
+  if(snapshot.contains("에이전트3초차단설정"))row("AI 에이전트 3초 차단 설정",snapshot.value("에이전트3초차단설정").toBool()?"켜짐":"꺼짐 / 일일 검사만");
+  row("AI 일일 검사 예정","매일 오전 9시 (한국시간), 메신저 실행 중");
+  row("AI 최근 일일 검사",daily.isEmpty()?QStringLiteral("제공된 기록 없음"):reportTime(daily.value("time").toString()));
+  if(!daily.isEmpty())row("AI 일일 검사 결과",daily.value("ok").toBool()?QStringLiteral("검사 완료"):QStringLiteral("검사 실패: ")+daily.value("error").toString());
   html += "</table><h3>사용자 목록·연결 설정 점검</h3><p>조회 PC가 192.168.10.212이면 자동 잠금 없이 저장할 수 있으며, 다른 PC는 1분 후 잠깁니다.</p>";
   const auto connection = snapshot.value("목록연결설정점검").toObject();
   html += "<table border='1' cellspacing='0' cellpadding='6' width='100%'>";

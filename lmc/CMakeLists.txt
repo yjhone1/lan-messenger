@@ -97,6 +97,9 @@ add_library(lmc_core STATIC
     src/remote/remoteviewerwindow.cpp
     src/security/managedpc.cpp
     src/security/managedpc.h
+    src/security/agentdailymonitor.cpp
+    src/security/agentdailymonitor.h
+    src/app/agentdaily.cpp
     src/security/managementaccess.cpp
     src/security/managementaccess.h
     src/security/managementdialog.cpp

@@ -18,6 +18,8 @@
 #include "security/managementaccess.h"
 #include "security/remoteaccess.h"
 #include "security/agentmanagerdialog.h"
+#include "security/agentdailymonitor.h"
+#include <QUuid>
 #include "gui/contacts/userinfowindow.h"
 #include <QTabWidget>
 #include <QLabel>
@@ -55,6 +57,17 @@ private slots:
     QVERIFY(auth.authorize("admin212","target","management-read",nonce,AdminAuth::proof(key,AdminAuth::context("admin212","target","management-read",nonce))));
     QVERIFY(ManagementAccess::controllers().isEmpty());
     local.remove("Security/AdminSalt");local.remove("Security/AdminVerifier");local.sync();
+  }
+  void discoveryReportsRenderAndKeepSelectionAcrossRosterRefresh() {
+    const QJsonObject report{{"protocol",1},{"ok",true},{"id",QUuid::createUuid().toString(QUuid::WithoutBraces)},
+      {"deviceId",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"day","2026-12-14"},{"time","2026-12-14T00:00:00.000Z"},
+      {"matches",QJsonArray{QJsonObject{{"key","fixture"},{"name","Test Agent"},{"executable","test-agent.exe"},{"count",1}}}}};
+    QCOMPARE(AgentDailyMonitor::receive("daily-fixture-peer","Fixture PC","192.168.1.2",report),1);
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    auto* rows=dialog.findChild<QTableWidget*>("agentDailyReports");QVERIFY(rows);QCOMPARE(rows->rowCount(),1);
+    QCOMPARE(rows->item(0,1)->text(),QString("Fixture PC"));QVERIFY(rows->item(0,3)->text().contains("test-agent.exe"));
+    rows->selectRow(0);dialog.refreshDailyReports();QCOMPARE(rows->currentRow(),0);
+    lmcSettings s;s.remove("Management/AgentDailyReports");s.sync();
   }
   void automaticRosterNeedsNoRegistrationAndDropsDepartedPeers() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});

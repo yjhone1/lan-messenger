@@ -148,6 +148,8 @@ enum MessageType {
   MT_Refresh,
   MT_Join,
   MT_Leave,
+  MT_AgentDailyAlert,
+  MT_AgentDailyAck,
   MT_Max
 };
 
@@ -189,7 +191,9 @@ const QString MessageTypeNames[] = {
   "webfailed",
   "refresh",
   "join",
-  "leave"};
+  "leave",
+  "agentdailyalert",
+  "agentdailyack"};
 
 enum FileMode {
   FM_Blank = 0,

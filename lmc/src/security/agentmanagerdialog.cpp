@@ -22,16 +22,26 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   setWindowTitle(tr("AI 에이전트 관리 — %1").arg(name));
   resize(800, 540);
   auto* layout = new QVBoxLayout(this);
-  auto* notice = new QLabel(tr("대상: %1\n조회·변경마다 대상 PC의 관리자 비밀번호로 인증합니다. 차단은 메신저 실행 중 일치하는 프로세스를 주기적으로 종료하는 설정입니다. 추가·수정한 항목은 허용으로 저장됩니다.").arg(name), this);
+  auto* notice = new QLabel(tr("대상: %1\n조회·변경마다 대상 PC의 관리자 비밀번호로 인증합니다. 기본은 매일 오전 9시(한국시간) 실행 중인 에이전트를 검사해 212번에 알립니다. 선택 항목 차단 또는 3초 차단 시작을 인증하면 주기적으로 종료를 시도합니다. 추가·수정한 항목은 허용으로 저장됩니다.").arg(name), this);
   notice->setWordWrap(true);
   notice->setTextFormat(Qt::PlainText);
   layout->addWidget(notice);
   m_refresh = new QPushButton(tr("비밀번호로 조회 / 새로고침"), this);
   m_refresh->setObjectName("agentManagerRefresh");
   layout->addWidget(m_refresh);
+  m_modeStatus=new QLabel(tr("검사·차단 모드: 비밀번호로 대상 PC 설정을 먼저 조회하십시오."),this);
+  m_modeStatus->setObjectName("agentEnforcementStatus");m_modeStatus->setWordWrap(true);m_modeStatus->setTextFormat(Qt::PlainText);
+  layout->addWidget(m_modeStatus);
+  auto* modes=new QHBoxLayout;
+  m_enableEnforcement=new QPushButton(tr("이 PC의 3초 차단 시작…"),this);
+  m_disableEnforcement=new QPushButton(tr("3초 차단 중지 / 일일 검사만"),this);
+  m_enableEnforcement->setObjectName("agentEnforcementEnable");m_disableEnforcement->setObjectName("agentEnforcementDisable");
+  modes->addWidget(m_enableEnforcement);modes->addWidget(m_disableEnforcement);layout->addLayout(modes);
+  connect(m_enableEnforcement,&QPushButton::clicked,this,[this]{if(QMessageBox::question(this,tr("3초 차단 시작"),tr("대상 PC에서 차단으로 지정한 항목을 3초마다 확인하고 종료를 시도합니다. 대상 PC의 비밀번호로 적용하시겠습니까?"))==QMessageBox::Yes)submit({{"op","enforcement"},{"enabled",true}});});
+  connect(m_disableEnforcement,&QPushButton::clicked,this,[this]{submit({{"op","enforcement"},{"enabled",false}});});
   m_table = new QTableWidget(0, 4, this);
   m_table->setObjectName("agentManagerTable");
-  m_table->setHorizontalHeaderLabels({tr("이름"), tr("실행 파일"), tr("정책"), tr("구분")});
+  m_table->setHorizontalHeaderLabels({tr("이름"), tr("실행 파일"), tr("설정한 정책"), tr("구분")});
   m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
   m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
   m_table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -68,7 +78,7 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   };
   connect(m_allow, &QPushButton::clicked, this, [policy] { policy(true); });
   connect(m_block, &QPushButton::clicked, this, [this, policy] {
-    if(QMessageBox::question(this, tr("AI 에이전트 차단"), tr("대상 PC에서 선택한 에이전트의 실행 중인 프로세스가 종료될 수 있습니다. 차단하시겠습니까?")) == QMessageBox::Yes) policy(false);
+    if(QMessageBox::question(this, tr("AI 에이전트 차단"), tr("대상 PC에서 3초 차단을 켜고 선택한 에이전트의 종료를 시도합니다. 차단하시겠습니까?")) == QMessageBox::Yes) policy(false);
   });
   connect(m_remove, &QPushButton::clicked, this, [this] {
     const auto entry = m_state.value("agents").toArray().at(m_table->currentRow()).toObject();
@@ -115,6 +125,7 @@ void AgentManagerDialog::setStatus(const QString& text) {
   m_receivedUtc.clear();
   m_state = {}; m_table->setRowCount(0);
   m_session->clear();
+  m_modeStatus->setText(tr("검사·차단 모드: 다시 인증하여 조회하십시오."));
   m_busy = false; m_status->setText(text); updateControls();
 }
 
@@ -122,12 +133,13 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
   m_receivedUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
   m_state = result.value("state").toObject();
   const auto entries = m_state.value("agents").toArray();
+  m_modeStatus->setText(!m_state.contains("enforcementEnabled")?tr("대상 PC는 모드 제어를 지원하지 않는 구버전입니다. 일일 검사·모드 전환은 새 버전으로 업데이트하십시오."):(m_state.value("enforcementEnabled").toBool()?tr("현재 모드: 3초 차단 켜짐 / 매일 오전 9시 일일 검사도 수행"):tr("현재 모드: 일일 검사·212 알림만 / 3초 차단 꺼짐")));
   m_table->setRowCount(0);
   for(const auto& value : entries) {
     const auto entry = value.toObject();
     const int row = m_table->rowCount(); m_table->insertRow(row);
     const QStringList fields{entry.value("name").toString(), entry.value("executables").toString(),
-        entry.value("allowed").toBool() ? tr("허용") : tr("차단"), entry.value("custom").toBool() ? tr("사용자 추가") : tr("기본 제공")};
+        entry.value("allowed").toBool() ? tr("허용") : (m_state.contains("enforcementEnabled") && !m_state.value("enforcementEnabled").toBool() ? tr("차단 지정 · 중지됨") : tr("차단")), entry.value("custom").toBool() ? tr("사용자 추가") : tr("기본 제공")};
     for(int column = 0; column < 4; ++column) m_table->setItem(row, column, new QTableWidgetItem(fields.at(column)));
   }
   m_busy = false;
@@ -142,9 +154,12 @@ void AgentManagerDialog::updateControls() {
   const bool selected = row >= 0 && row < entries.size();
   const bool custom = selected && entries.at(row).toObject().value("custom").toBool();
   m_refresh->setEnabled(!m_busy);
+  const bool modes=!m_busy && m_state.contains("enforcementEnabled");
+  m_enableEnforcement->setEnabled(modes && !m_state.value("enforcementEnabled").toBool());
+  m_disableEnforcement->setEnabled(modes && m_state.value("enforcementEnabled").toBool());
   m_add->setEnabled(!m_busy && !m_state.isEmpty());
   m_edit->setEnabled(!m_busy && custom); m_remove->setEnabled(!m_busy && custom);
-  m_allow->setEnabled(!m_busy && selected); m_block->setEnabled(!m_busy && selected);
+  m_allow->setEnabled(!m_busy && selected); m_block->setEnabled(!m_busy && selected && m_state.contains("enforcementEnabled"));
 }
 
 void AgentManagerDialog::edit(bool existing) {

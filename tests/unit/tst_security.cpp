@@ -337,6 +337,8 @@ void tst_Security::enforcementStopsWhenMessengerStops() {
   fixture.start(QCoreApplication::applicationFilePath(), {"--agent-fixture"});
   QVERIFY(fixture.waitForStarted());
   QVERIFY(fixture.waitForReadyRead());
+  blocker->setEnforcementEnabled(true);
+  blocker->start(1000);
   blocker->setAgentAllowed("opencode", false);
   QTRY_COMPARE(fixture.state(), QProcess::NotRunning);
   blocker->start(1000);

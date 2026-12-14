@@ -22,6 +22,7 @@
 #include "security/aiagentblocker.h"
 #include "core/settings.h"
 #include "core/trace.h"
+#include "adminaudit.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -56,6 +57,8 @@ AiAgentBlocker::AiAgentBlocker(QObject* parent)
       m_policy(defaultPolicy()),
       m_scanTimer(new QTimer(this)) {
   loadFromSettings();
+  lmcSettings settings;
+  m_enforcementEnabled = settings.value("Security/AgentEnforcementEnabled",false).toBool();
   connect(m_scanTimer, &QTimer::timeout, this, &AiAgentBlocker::enforceNow);
 }
 
@@ -283,6 +286,7 @@ bool AiAgentBlocker::saveCustomAgent(const QString& key, const QString& name, co
   saveToSettings();
   emit specsChanged();
   emit policyChanged(m_policy);
+  updateEnforcementTimer();
   return true;
 }
 
@@ -297,6 +301,7 @@ bool AiAgentBlocker::removeCustomAgent(const QString& key) {
   saveCustomSpecs();
   emit specsChanged();
   emit policyChanged(m_policy);
+  updateEnforcementTimer();
   return true;
 }
 
@@ -385,6 +390,7 @@ void AiAgentBlocker::setAgentAllowed(const QString& key, bool allowed) {
   m_policy[key] = allowed;
   saveToSettings();
   emit policyChanged(m_policy);
+  updateEnforcementTimer();
   if(!allowed) {
     enforceNow();
   }
@@ -400,6 +406,7 @@ void AiAgentBlocker::setPolicy(const QMap<QString, bool>& newPolicy) {
   m_policy = merged;
   saveToSettings();
   emit policyChanged(m_policy);
+  updateEnforcementTimer();
   enforceNow();
 }
 
@@ -409,6 +416,7 @@ void AiAgentBlocker::setAllAllowed(bool allowed) {
   }
   saveToSettings();
   emit policyChanged(m_policy);
+  updateEnforcementTimer();
   if(!allowed) {
     enforceNow();
   }
@@ -425,7 +433,9 @@ void AiAgentBlocker::applySerializedPolicy(const QString& serialized) {
 void AiAgentBlocker::start(int intervalMs) {
   if(intervalMs < 1000)
     intervalMs = 1000;
-  m_scanTimer->start(intervalMs);
+  m_started = true;
+  m_interval = intervalMs;
+  updateEnforcementTimer();
   enforceNow();
 }
 
@@ -434,8 +444,12 @@ QJsonObject AiAgentBlocker::managementSnapshot() const {
   for(const auto& spec : specs()) agents.append(QJsonObject{
       {"key", spec.key}, {"name", spec.name}, {"executables", spec.matchExecutables.join(", ")},
       {"custom", isCustomAgent(spec.key)}, {"allowed", isAllowed(spec.key)}});
-  const auto revision = QCryptographicHash::hash(QJsonDocument(agents).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex();
-  return {{"agents", agents}, {"revision", QString::fromLatin1(revision)}};
+  const QJsonObject policy{{"agents",agents},{"enforcementEnabled",m_enforcementEnabled}};
+  const auto revision=QCryptographicHash::hash(QJsonDocument(policy).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
+  lmcSettings settings;
+  return {{"agents",agents},{"revision",QString::fromLatin1(revision)},{"enforcementEnabled",m_enforcementEnabled},
+    {"enforcementIntervalMs",3000},{"dailySchedule","매일 오전 9시 (한국시간)"},
+    {"dailyLastResult",QJsonDocument::fromJson(settings.value("Security/AgentDailyLastResult").toByteArray()).object()}};
 }
 
 QJsonObject AiAgentBlocker::applyManagementCommand(const QJsonObject& command) {
@@ -450,6 +464,9 @@ QJsonObject AiAgentBlocker::applyManagementCommand(const QJsonObject& command) {
   QString error;
   if(op == "policy" && known && command.value("allowed").isBool()) {
     setAgentAllowed(key, command.value("allowed").toBool());
+    if(!command.value("allowed").toBool())setEnforcementEnabled(true);
+  } else if(op == "enforcement" && command.value("enabled").isBool()) {
+    setEnforcementEnabled(command.value("enabled").toBool());
   } else if(op == "save" && command.value("key").isString() && command.value("name").isString() && command.value("executables").isArray()) {
     const auto values = command.value("executables").toArray();
     if(values.isEmpty() || values.size() > 16) return result(false, tr("실행 파일 이름은 1~16개를 입력하십시오."));
@@ -468,6 +485,7 @@ QJsonObject AiAgentBlocker::applyManagementCommand(const QJsonObject& command) {
   for(const auto& spec : specs()) if(isCustomAgent(spec.key)) custom.append(QJsonObject{
       {"key", spec.key}, {"name", spec.name}, {"executables", QJsonArray::fromStringList(spec.matchExecutables)}});
   settings.setValue("Security/CustomAiAgents", QJsonDocument(custom).toJson(QJsonDocument::Compact));
+  settings.setValue("Security/AgentEnforcementEnabled",m_enforcementEnabled);
   settings.beginGroup(QLatin1String(IDS_AIAGENT_GROUP));
   settings.remove("");
   for(auto it = m_policy.constBegin(); it != m_policy.constEnd(); ++it) settings.setValue(it.key(), it.value());
@@ -478,6 +496,7 @@ QJsonObject AiAgentBlocker::applyManagementCommand(const QJsonObject& command) {
 }
 
 void AiAgentBlocker::stop() {
+  m_started=false;
   if(m_scanTimer->isActive()) {
     m_scanTimer->stop();
   }
@@ -504,6 +523,7 @@ void AiAgentBlocker::saveToSettings() const {
 
 int AiAgentBlocker::enforceNow() {
   int blockedCount = 0;
+  if(!m_started || !m_enforcementEnabled) return 0;
 
   // Quick check: if every agent is allowed, skip OS enumeration entirely
   bool anyBlocked = false;
@@ -614,4 +634,19 @@ int AiAgentBlocker::enforceNow() {
 #endif
 
   return blockedCount;
+}
+
+void AiAgentBlocker::updateEnforcementTimer() {
+  bool blocked=false;
+  for(auto it=m_policy.constBegin();it!=m_policy.constEnd();++it) if(!it.value()){blocked=true;break;}
+  if(m_started && m_enforcementEnabled && blocked) m_scanTimer->start(m_interval);
+  else m_scanTimer->stop();
+}
+void AiAgentBlocker::setEnforcementEnabled(bool enabled) {
+  m_enforcementEnabled=enabled;
+  lmcSettings settings;
+  settings.setValue("Security/AgentEnforcementEnabled",enabled);settings.sync();
+  updateEnforcementTimer();
+  AdminAudit::record("agent-enforcement",enabled?"enabled":"disabled",enabled?"3-second enforcement enabled by explicit configuration":"3-second enforcement disabled; daily check remains enabled");
+  if(enabled)enforceNow();
 }

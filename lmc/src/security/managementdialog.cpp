@@ -2,6 +2,7 @@
 #include "managementdialog.h"
 #include "gui/contacts/userinfowindow.h"
 #include "agentmanagerdialog.h"
+#include "agentdailymonitor.h"
 #include <QDialogButtonBox>
 #include "installedprogramsview.h"
 #include "managementaccess.h"
@@ -146,6 +147,17 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_agentPage = new QWidget(m_tabs);
   new QVBoxLayout(m_agentPage);
   m_tabs->addTab(m_agentPage, tr("AI 에이전트 설정"));
+  auto* discoveries=page(tr("일일 발견 알림"));
+  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)의 실행 중인 에이전트 발견 보고입니다. 설치된 전체 프로그램 목록이나 현재 실행 상태를 증명하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
+  dailyNotice->setObjectName("agentDailyNotice");discoveries->addWidget(dailyNotice);
+  m_dailyReports=table(discoveries,{tr("검사 시각 (한국시간)"),tr("대상 PC"),tr("IP"),tr("발견 에이전트·실행 파일")});
+  m_dailyReports->setObjectName("agentDailyReports");
+  button(discoveries,tr("선택한 발견 PC의 AI 설정 열기"),[this]{
+    const int row=m_dailyReports->currentRow();if(row<0||!m_dailyReports->item(row,0))return;
+    const auto id=m_dailyReports->item(row,0)->data(Qt::UserRole).toString();
+    for(int i=0;i<m_peers->rowCount();++i)if(m_peers->item(i,0)->data(Qt::UserRole).toString()==id){m_peers->selectRow(i);m_tabs->setCurrentWidget(m_agentPage);m_status->setText(tr("대상 PC를 선택했습니다. AI 설정에서 비밀번호로 조회한 뒤 차단을 지정하십시오."));return;}
+    m_status->setText(tr("현재 대화 상대 목록에 없는 PC입니다. 대상 PC가 연결된 뒤 다시 선택하십시오."));
+  });
   auto* authentication = page(tr("인증 안내"));
   auto* help = new QLabel(tr("① 대상 PC: 도구 → 유틸리티(현재 PC) → 관리자 비밀번호에서 메신저 관리자 비밀번호를 설정합니다.\n② 192.168.10.212: 이 PC의 관리자 비밀번호로 관리 창을 엽니다.\n③ 대상 PC 선택 → 조회 버튼 → 대상 PC에 설정한 메신저 관리자 비밀번호를 입력합니다.\n별도 관리 키 등록·상대방 승인창은 없습니다. Windows 로그인 비밀번호와는 별개입니다. 인증은 매 요청마다 수행하며 비밀번호를 전송하거나 기록하지 않습니다.\n실패 시 각 탭에 인증 준비·대기·응답 검증 단계가 표시됩니다. 원격 화면 제어 및 설치 실행의 기존 승인 절차는 유지됩니다."),this);
   help->setObjectName("managementAuthenticationHelp");
@@ -178,10 +190,12 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   connect(policy, &QTimer::timeout, this, [this] {if(!m_consoleSession->designated()){expireConsole();} });
   policy->start();
   m_consoleSession->begin();
+  refreshDailyReports();
 }
 void ManagementDialog::setPeers(const QList<User>& peers) {
   if(m_expired)
     return;
+  refreshDailyReports();
   m_online.clear();
   for(const auto& user : peers)
     if(RemoteAccess::allowedAddress(QHostAddress(user.address)))
@@ -371,6 +385,7 @@ void ManagementDialog::expireConsole() {
   if(m_agents) { m_agents->setStatus(tr("관리자 세션 만료")); m_agents->setEnabled(false); }
   ++m_auxGeneration;
   m_peers->setRowCount(0);
+  m_dailyReports->setRowCount(0);
   m_status->setText(tr("관리자 세션이 만료되었거나 내부망 연결이 해제되었습니다. 다시 인증하여 여십시오."));
   auto* pendingClose = new QTimer(this);
   pendingClose->setInterval(100);
@@ -380,4 +395,25 @@ void ManagementDialog::expireConsole() {
 
 void ManagementDialog::authenticationProgress(const QString& target,const QString& text) {
   if(!m_expired && target==m_target) m_authStatus->setText(tr("인증 상태: ")+text);
+}
+
+void ManagementDialog::refreshDailyReports() {
+  if(m_expired || !m_consoleSession->designated()) { m_dailyReports->setRowCount(0); return; }
+  const int selectedRow=m_dailyReports->currentRow();
+  const auto selectedPeer=selectedRow>=0 && m_dailyReports->item(selectedRow,0)?m_dailyReports->item(selectedRow,0)->data(Qt::UserRole).toString():QString();
+  QSignalBlocker block(m_dailyReports);
+  const auto reports=AgentDailyMonitor::received();
+  m_dailyReports->setRowCount(0);
+  for(int i=reports.size()-1;i>=0;--i){
+    const auto report=reports[i].toObject();
+    auto payload=report;payload.remove("peer");payload.remove("peerName");payload.remove("address");
+    if(!AgentDailyMonitor::validReport(payload))continue;
+    QStringList matches;for(const auto& v:report.value("matches").toArray()){const auto m=v.toObject();matches<<m.value("name").toString()+" / "+m.value("executable").toString()+QString(" (%1)").arg(m.value("count").toInt());}
+    if(report.value("truncated").toBool())matches<<tr("일부 항목 생략");
+    const auto time=QDateTime::fromString(report.value("time").toString(),Qt::ISODateWithMs).toOffsetFromUtc(9*3600).toString("yyyy-MM-dd HH:mm:ss");
+    const QStringList cells{time,report.value("peerName").toString(),report.value("address").toString(),matches.join("; ")};
+    const int row=m_dailyReports->rowCount();m_dailyReports->insertRow(row);
+    for(int c=0;c<cells.size();++c){auto* item=new QTableWidgetItem(cells[c]);item->setData(Qt::UserRole,report.value("peer").toString());m_dailyReports->setItem(row,c,item);}
+    if(report.value("peer").toString()==selectedPeer)m_dailyReports->selectRow(row);
+  }
 }
