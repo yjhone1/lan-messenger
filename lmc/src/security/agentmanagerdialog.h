@@ -12,6 +12,7 @@ class AgentManagerDialog : public QDialog {
   Q_OBJECT
 public:
   AgentManagerDialog(const QString& target, const QString& name, QWidget* parent = nullptr, AdminViewSession::AddressProvider addresses = {});
+  void reject() override;
   QString target() const { return m_target; }
   void setResult(const QJsonObject& result);
   void setStatus(const QString& text);

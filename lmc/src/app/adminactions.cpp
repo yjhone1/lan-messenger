@@ -20,7 +20,7 @@
 void lmcCore::beginAdminAction(const QString& target, const QString& action, const QJsonObject& command) {
   TerminationDiagnostics::activity(action == "diagnostics" ? "관리자 상태 조회 요청" : "관리자 인증 작업 요청");
   const quint64 generation = command.value("viewGeneration").toString().toULongLong();
-  if(action == "installed-programs" && !AdminViewSession::isDesignatedPc()) {
+  if(!AdminViewSession::isDesignatedPc()) {
     adminActionStatus(target, action, tr("192.168.10.212 관리자 PC에서만 조회할 수 있습니다."), generation); return;
   }
   if(!pMessaging->localUser) return;
@@ -38,7 +38,7 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
     }
   }
   bool ok = false;
-  QString password = QInputDialog::getText(pUserInfoWindow ? static_cast<QWidget*>(pUserInfoWindow.data()) : pMainWindow,
+  QString password = QInputDialog::getText(m_management ? static_cast<QWidget*>(m_management.data()) : pMainWindow,
       tr("관리자 인증"), tr("대상 PC에 설정된 관리자 비밀번호를 입력하십시오:"), QLineEdit::Password, {}, &ok);
   if(!ok || password.isEmpty()) {
     adminActionStatus(target, action, tr("인증이 취소되었습니다."), generation);
@@ -69,9 +69,9 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
       else agentManagementResult(target, result);
     } else if(m_adminAuth.authorize(local, local, action, nonce,
         AdminAuth::proof(key, AdminAuth::context(local, local, action, nonce)))) {
-      if(pUserInfoWindow && action == "diagnostics") pUserInfoWindow->showAdminDiagnostics(target, adminSnapshot());
-    } else if(pUserInfoWindow) {
-      pUserInfoWindow->adminDiagnosticsStatus(target, tr("인증 실패: 로컬 관리자 비밀번호 설정을 확인하십시오."));
+      if(m_management && action == "diagnostics") m_management->diagnosticsView()->showAdminDiagnostics(target, adminSnapshot());
+    } else if(m_management) {
+      m_management->diagnosticsView()->adminDiagnosticsStatus(target, tr("인증 실패: 로컬 관리자 비밀번호 설정을 확인하십시오."));
     }
     password.fill(QChar(0));
     return;
@@ -83,6 +83,7 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
   const quint64 serial = ++m_adminSerial;
   m_adminRequests[target] = {password, action, {}, {}, serial, command};
   password.fill(QChar(0));
+  if(m_management)m_management->authenticationProgress(target,tr("인증 준비 요청 중: 대상 PC의 연결과 비밀번호 설정 확인"));
   XmlMessage request;
   request.addData("adminaction", action);
   QString peer = target;
@@ -119,6 +120,10 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(!pending.action.isEmpty()) adminActionStatus(*peer, pending.action, tr("허용된 내부망 연결이 아니므로 원격 작업을 차단했습니다."), pending.command.value("viewGeneration").toString().toULongLong());
     return;
   }
+  if((type == MT_AdminChallenge || type == MT_AdminDiagnostics) && !allowedAdminRequester(*peer)) {
+    AdminAudit::record("admin-auth", "source-denied", "Only actual socket source 192.168.10.212 may request administration");
+    return;
+  }
   if(type == MT_AdminChallenge) {
     const QString action = message->data("adminaction");
     const auto challenge = action == "installed-programs" && !InstalledPrograms::allowedRequester(pMessaging->connectedPeerAddress(*peer))
@@ -133,7 +138,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(message->data("adminchallenge").size() > 2048) return;
     const auto challenge = QJsonDocument::fromJson(message->data("adminchallenge").toUtf8()).object();
     auto& pending = m_adminRequests[*peer];
-    if(pending.action == "installed-programs" && !AdminViewSession::isDesignatedPc()) {
+    if(!AdminViewSession::isDesignatedPc()) {
       const auto generation = pending.command.value("viewGeneration").toString().toULongLong();
       m_adminRequests.remove(*peer);
       adminActionStatus(*peer, "installed-programs", tr("관리자 PC 주소가 변경되었습니다."), generation); return;
@@ -146,11 +151,26 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       const QString action = pending.action;
       const auto generation = pending.command.value("viewGeneration").toString().toULongLong();
       m_adminRequests.remove(*peer);
-      adminActionStatus(*peer, action,
-          tr("인증 불가: 대상 PC의 관리자 비밀번호·앱 버전·요청 PC 주소를 확인하십시오. 관리 키 등록도 필요합니다."), generation);
-      QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("상대방의 관리자 인증이 준비되지 않았거나 재시도 대기 중입니다."));
+      const auto error = challenge.value("error").toString();
+      QString reason = tr("인증 준비 실패: 응답 형식이 잘못되었거나 구버전의 빈 응답입니다. 양쪽 메신저를 업데이트하십시오.");
+      if(error == "password-not-configured") reason = tr("인증 준비 실패: 대상 PC의 메신저 관리자 비밀번호가 설정되지 않았습니다. 대상 PC의 도구 → 유틸리티(현재 PC) → 관리자 비밀번호에서 설정하십시오.");
+      else if(error == "retry-wait") reason = tr("인증 준비 대기: 약 %1초 후 다시 조회하십시오. 비밀번호 검증은 아직 진행하지 않았습니다.").arg(qMax(1, (challenge.value("retryAfterMs").toInt()+999)/1000));
+      else if(error == "busy") reason = tr("인증 준비 실패: 대상 PC의 인증 요청이 많습니다. 잠시 후 다시 조회하십시오.");
+      else if(error == "unsupported-request") reason = tr("인증 준비 실패: 대상 PC가 이 요청을 지원하지 않습니다. 양쪽 버전을 확인하십시오.");
+      else if(error == "random-failed") reason = tr("인증 준비 실패: 대상 PC에서 보안 난수 생성에 실패했습니다.");
+      adminActionStatus(*peer, action, reason, generation);
+      AdminAudit::record("admin-auth", "challenge-failed", error.isEmpty() ? "invalid-or-legacy-reply" : error);
+      QMessageBox::warning(m_management ? static_cast<QWidget*>(m_management.data()) : pMainWindow, tr("관리자 인증"), reason);
       return;
     }
+    if(challenge.value("authorization").toString() != "password-source212-v1") {
+      const auto action=pending.action;
+      const auto generation=pending.command.value("viewGeneration").toString().toULongLong();
+      m_adminRequests.remove(*peer);
+      adminActionStatus(*peer,action,tr("대상 PC는 별도 등록 방식의 구버전입니다. 대상 PC도 새 버전으로 업데이트해야 승인창 없는 비밀번호 인증을 사용할 수 있습니다."),generation);
+      return;
+    }
+    if(m_management)m_management->authenticationProgress(*peer,tr("인증 준비 완료 → 비밀번호 증명 검증 및 조회 응답 대기 중"));
     pending.key = AdminAuth::derive(pending.password, QByteArray::fromHex(saltHex));
     pending.password.fill(QChar(0)); pending.password.clear();
     pending.nonce = QString::fromLatin1(nonceHex);
@@ -236,6 +256,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     const auto pending = m_adminRequests.value(*peer);
     if((pending.action != "diagnostics" && pending.action != "agents-read" && pending.action != "agents-write" && pending.action != "installed-programs" && pending.action != "management-read" && pending.action != "management-write") || pending.key.isEmpty() || message->data("adminnonce") != pending.nonce) return;
     m_adminRequests.remove(*peer);
+    if(!adminViewCurrent(*peer,pending.action,pending.command.value("viewGeneration").toString().toULongLong()))return;
     const auto generation = pending.command.value("viewGeneration").toString().toULongLong();
     if(message->data("adminsnapshot").size() > 400000) {
       adminActionStatus(*peer, pending.action, tr("응답 크기 제한 초과. 변경 결과를 다시 조회하십시오."), generation); return;
@@ -244,6 +265,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     const auto body = AdminAuth::open(pending.key, AdminAuth::context(local, *peer, purpose, pending.nonce),
         QByteArray::fromBase64(message->data("adminsnapshot").toLatin1()));
     const auto snapshot = QJsonDocument::fromJson(body).object();
+    if(m_management)m_management->authenticationProgress(*peer,snapshot.isEmpty()?tr("실패: 대상 PC 인증 거부 또는 암호화 응답 검증 실패. 비밀번호·요청 만료·대상 PC 기록을 확인하십시오."):tr("성공: 대상 PC 비밀번호 인증 및 응답 무결성 검증 완료"));
     if(pending.action.startsWith("management-")) {
       if(snapshot.isEmpty())adminActionStatus(*peer,pending.action,tr("관리 인증 또는 응답 검증 실패"),generation);
       else if(m_management)m_management->result(*peer,generation,snapshot);return;
@@ -251,7 +273,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(pending.action == "installed-programs") {
       if(snapshot.isEmpty() || !AdminViewSession::isDesignatedPc())
         adminActionStatus(*peer, pending.action, tr("조회 실패: 인증·주소·연결·상대방 버전을 확인하십시오."), generation);
-      else { if(pUserInfoWindow)pUserInfoWindow->programsView()->result(*peer,generation,snapshot);if(m_management)m_management->programsView()->result(*peer,generation,snapshot); }
+      else { if(m_management)m_management->programsView()->result(*peer,generation,snapshot); }
       return;
     }
     if(pending.action.startsWith("agents-")) {
@@ -259,41 +281,33 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       else agentManagementResult(*peer, snapshot);
       return;
     }
-    if(pUserInfoWindow) {
-      if(snapshot.isEmpty()) pUserInfoWindow->adminDiagnosticsStatus(*peer,
-          tr("인증 실패 또는 응답 검증 실패: 관리자 비밀번호·관리 키 등록·권한 및 상대방 설정을 확인하십시오."));
-      else pUserInfoWindow->showAdminDiagnostics(*peer, snapshot);
+    if(m_management && adminViewCurrent(*peer,pending.action,generation)) {
+      if(snapshot.isEmpty()) m_management->diagnosticsView()->adminDiagnosticsStatus(*peer,
+          tr("인증 실패 또는 응답 검증 실패: 대상 PC의 관리자 비밀번호 및 상대방 설정을 확인하십시오."));
+      else m_management->diagnosticsView()->showAdminDiagnostics(*peer, snapshot);
     }
   }
 }
 
 void lmcCore::adminActionStatus(const QString& target, const QString& action, const QString& text, quint64 generation) {
+  if(generation && (action=="diagnostics" || action.startsWith("agents-")) && !adminViewCurrent(target,action,generation))return;
+  if(m_management)m_management->authenticationProgress(target,text);
   if(action == "installed-programs") {
-    if(pUserInfoWindow) pUserInfoWindow->programsView()->status(target, generation, text);
     if(m_management)m_management->programsView()->status(target,generation,text);
   } else if(action.startsWith("management-")) {
     if(m_management)m_management->status(target,generation,text);
   } else if(action.startsWith("agents-")) {
-    if(m_agentManager && m_agentManager->target() == target) m_agentManager->setStatus(text);
-  } else if(pUserInfoWindow) pUserInfoWindow->adminDiagnosticsStatus(target, text);
+    if(m_management && m_management->agentsView() && m_management->agentsView()->target()==target) m_management->agentsView()->setStatus(text);
+  } else if(m_management) m_management->diagnosticsView()->adminDiagnosticsStatus(target, text);
 }
 
 void lmcCore::agentManagementResult(const QString& target, const QJsonObject& result) {
-  if(m_agentManager && m_agentManager->target() == target) m_agentManager->setResult(result);
+  if(m_management && m_management->agentsView() && m_management->agentsView()->target()==target) m_management->agentsView()->setResult(result);
 }
 
 void lmcCore::requestAgentManagement(QString* id) {
-  if(!id || id->isEmpty()) return;
-  if(m_agentManager) { m_agentManager->close(); }
-  const QString target = *id;
-  const auto* user = pMessaging->getUser(id);
-  const QString name = user ? user->name + " (" + target + ")" : target;
-  auto* dialog = new AgentManagerDialog(target, name, pUserInfoWindow);
-  m_agentManager = dialog;
-  connect(dialog, &AgentManagerDialog::operationRequested, this, [this, target](const QJsonObject& command) {
-    beginAdminAction(target, command.isEmpty() ? "agents-read" : "agents-write", command);
-  });
-  dialog->show();
+  Q_UNUSED(id);
+  showManagement();
 }
 
 void lmcCore::requestInstalledPrograms(const QString& target, quint64 generation) {
@@ -314,12 +328,12 @@ void lmcCore::collectInstalledPrograms(const QString& peer, const QByteArray& ke
     const auto snapshot = watcher->result(); watcher->deleteLater();
     if(!pMessaging->localUser || pMessaging->localUser->id != local) return;
     if(self) {
-      if(AdminViewSession::isDesignatedPc()){if(pUserInfoWindow)pUserInfoWindow->programsView()->result(peer,generation,snapshot);if(m_management)m_management->programsView()->result(peer,generation,snapshot);}
+      if(AdminViewSession::isDesignatedPc()){if(m_management)m_management->programsView()->result(peer,generation,snapshot);}
       return;
     }
     // Recheck the actual connected socket after collection; advertised user addresses are never trusted.
     if(!allowedRemotePeer(peer) || !InstalledPrograms::allowedRequester(pMessaging->connectedPeerAddress(peer))) return;
-    if(!ManagementAccess::permittedAction(ManagementAccess::role(controller),"installed-programs")){XmlMessage response;response.addData("adminnonce",nonce);QString target=peer;sendMessage(MT_AdminDiagnosticsReply,&target,&response);return;}
+
     const auto sealed = AdminAuth::seal(key, AdminAuth::context(peer, local, "installed-programs/reply", nonce), QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
     XmlMessage response; response.addData("adminnonce", nonce); response.addData("adminsnapshot", QString::fromLatin1(sealed.toBase64()));
     QString target = peer; sendMessage(MT_AdminDiagnosticsReply, &target, &response);
@@ -331,4 +345,8 @@ void lmcCore::collectInstalledPrograms(const QString& peer, const QByteArray& ke
 bool lmcCore::allowedRemotePeer(const QString& peer) const {
   const auto local = pMessaging->connectedLocalAddress(peer);
   return RemoteAccess::allowedConnection(local, pMessaging->connectedPeerAddress(peer)) && RemoteAccess::activeLocalAddress(local);
+}
+
+bool lmcCore::allowedAdminRequester(const QString& peer) const {
+  return allowedRemotePeer(peer) && RemoteAccess::allowedAdministratorConnection(pMessaging->connectedLocalAddress(peer),pMessaging->connectedPeerAddress(peer));
 }

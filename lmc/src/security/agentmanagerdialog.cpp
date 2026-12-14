@@ -164,3 +164,8 @@ void AgentManagerDialog::edit(bool existing) {
   submit({{"op", "save"}, {"key", entry.value("key").toString()}, {"name", name->text()},
       {"executables", QJsonArray::fromStringList(executables->text().split(QRegularExpression("[,;\\n]"), Qt::KeepEmptyParts))}});
 }
+
+void AgentManagerDialog::reject() {
+  // An embedded management tab must remain visible when Escape is pressed.
+  if(windowType() != Qt::Widget) QDialog::reject();
+}

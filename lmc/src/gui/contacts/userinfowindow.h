@@ -49,7 +49,8 @@ public:
   lmcUserInfoWindow(QWidget* parent = 0, AdminViewSession::AddressProvider addresses = {});
   ~lmcUserInfoWindow();
 
-  void init(void);
+  void init(bool adminPages = false);
+  void moveAdminPages(QTabWidget* destination);
   void setInfo(XmlMessage* pMessage, const QString& localUserId = QString());
   void settingsChanged(void);
   void showAdminDiagnostics(const QString& target, const QJsonObject& snapshot);

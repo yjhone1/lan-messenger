@@ -112,7 +112,7 @@ void tst_Security::captureIsAlwaysEnabledUponInstall() {
 
 void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   lmcUserInfoWindow window(nullptr, [] { return QStringList{"192.168.10.211"}; });
-  window.init();
+  window.init(true);
   XmlMessage user;
   user.addData(XN_USERID, "report-peer");
   user.addData(XN_NAME, "<b>Remote PC</b>");
@@ -236,7 +236,7 @@ void tst_Security::viewingAddressControlsExpiryAndExport() {
   QVERIFY(!session.findChild<QTimer*>("adminViewExpiry")->isActive());
   addresses = QStringList{"192.168.10.211"}; session.refresh();
   QCOMPARE(expired.count(), 2); QVERIFY(!session.canSave());
-  lmcUserInfoWindow window(nullptr, [] { return QStringList{"192.168.10.212"}; }); window.init();
+  lmcUserInfoWindow window(nullptr, [] { return QStringList{"192.168.10.212"}; }); window.init(true);
   XmlMessage user; user.addData(XN_USERID, "remote-211"); user.addData(XN_ADDRESS, "192.168.10.211");
   window.setInfo(&user, "local");
   auto* save = window.findChild<QPushButton*>("adminDiagnosticsSave");

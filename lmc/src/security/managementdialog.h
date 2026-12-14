@@ -11,11 +11,17 @@ class QTextBrowser;
 class QTabWidget;
 class QSpinBox;
 class InstalledProgramsView;
+class lmcUserInfoWindow;
+class AgentManagerDialog;
 class ManagementDialog : public QDialog {
   Q_OBJECT
 public:
   explicit ManagementDialog(QWidget* parent = nullptr, AdminViewSession::AddressProvider addresses = {});
   bool pending(const QString& target,quint64 generation) const { return !m_expired && m_waiting && target==m_target && generation==m_generation; }
+  lmcUserInfoWindow* diagnosticsView() const { return m_diagnostics; }
+  AgentManagerDialog* agentsView() const { return m_agents; }
+  bool auxiliaryCurrent(const QString& target, quint64 generation) const { return !m_expired && target==m_target && generation==m_auxGeneration; }
+  void authenticationProgress(const QString& target, const QString& text);
   void setPeers(const QList<User>& peers);
   void result(const QString& target, quint64 generation, const QJsonObject& data);
   void status(const QString& target, quint64 generation, const QString& text);
@@ -25,9 +31,9 @@ public:
 signals:
   void operationRequested(const QString& target, quint64 generation, const QJsonObject& command);
   void installedProgramsRequested(const QString& target, quint64 generation);
-  void diagnosticsRequested(const QString& target);
+  void diagnosticsRequested(const QString& target, quint64 generation);
+  void agentOperationRequested(const QString& target, quint64 generation, const QJsonObject& command);
   void remoteRequested(const QString& target);
-  void agentsRequested(const QString& target);
   void installerTransferRequested(const QString& target, const QString& path);
 
 private:
@@ -36,17 +42,22 @@ private:
   void submit(QJsonObject command, bool confirm = false);
   void saveRegistry();
   void editAsset();
-  void refreshControllers();
-  void editRole(const QString& role);
+  void refreshAuxiliary();
   void clearResults();
   void expireConsole();
   QJsonObject selected(QTableWidget* table) const;
   AdminViewSession* m_consoleSession;
   AdminViewSession* m_resultSession;
-  QTableWidget *m_peers, *m_processes, *m_services, *m_audit, *m_updates, *m_controllers;
+  QTableWidget *m_peers, *m_processes, *m_services, *m_updates;
   QTextBrowser* m_health;
+  lmcUserInfoWindow* m_diagnostics;
+  AgentManagerDialog* m_agents = nullptr;
+  QWidget* m_agentPage;
+  AdminViewSession::AddressProvider m_addresses;
+  quint64 m_auxGeneration = 0;
   InstalledProgramsView* m_programs;
   QLabel* m_status;
+  QLabel* m_authStatus;
   QTabWidget* m_tabs;
   QSpinBox* m_delay;
   QMap<QString, User> m_online;

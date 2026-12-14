@@ -52,7 +52,7 @@ lmcCore::lmcCore(void) {
     while(m_receivedInstallers.size()>20)m_receivedInstallers.removeFirst();
   });
   auto* accessPolicy=new QTimer(this);accessPolicy->setInterval(1000);
-  connect(accessPolicy,&QTimer::timeout,this,[this]{if(pRemoteServer&&!m_remoteController.isEmpty()&&ManagementAccess::role(m_remoteController)!="write")pRemoteServer->stopServer();});accessPolicy->start();
+  connect(accessPolicy,&QTimer::timeout,this,[this]{if(pRemoteServer&&!m_remoteController.isEmpty()&&!allowedAdminRequester(remoteHostPeer))pRemoteServer->stopServer();});accessPolicy->start();
   pMainWindow = new lmcMainWindow();
   connect(pMainWindow, &lmcMainWindow::appExiting, this, &lmcCore::exitApp);
   connect(pMainWindow, &lmcMainWindow::chatStarting, this, &lmcCore::startChat);
@@ -1120,7 +1120,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No);
 
-    if(reply == QMessageBox::Yes && allowedRemotePeer(*lpszUserId) && ManagementAccess::role(m_remoteController)=="write") {
+    if(reply == QMessageBox::Yes && allowedRemotePeer(*lpszUserId) && allowedAdminRequester(*lpszUserId)) {
       if(!pRemoteServer) {
         pRemoteServer = new RemoteServer(this);
         connect(pRemoteServer, &RemoteServer::serverStopped, this, [this] { remoteHostPeer.clear();m_remoteController.clear(); });
