@@ -22,6 +22,7 @@ public:
   AgentManagerDialog* agentsView() const { return m_agents; }
   bool auxiliaryCurrent(const QString& target, quint64 generation) const { return !m_expired && target==m_target && generation==m_auxGeneration; }
   void authenticationProgress(const QString& target, const QString& text);
+  void refreshDailyReports();
   void setPeers(const QList<User>& peers);
   void result(const QString& target, quint64 generation, const QJsonObject& data);
   void status(const QString& target, quint64 generation, const QString& text);
@@ -40,15 +41,13 @@ private:
   void renderPeers();
   void choose();
   void submit(QJsonObject command, bool confirm = false);
-  void saveRegistry();
-  void editAsset();
   void refreshAuxiliary();
   void clearResults();
   void expireConsole();
   QJsonObject selected(QTableWidget* table) const;
   AdminViewSession* m_consoleSession;
   AdminViewSession* m_resultSession;
-  QTableWidget *m_peers, *m_processes, *m_services, *m_updates;
+  QTableWidget *m_peers, *m_processes, *m_services, *m_updates, *m_dailyReports;
   QTextBrowser* m_health;
   lmcUserInfoWindow* m_diagnostics;
   AgentManagerDialog* m_agents = nullptr;
@@ -61,7 +60,7 @@ private:
   QTabWidget* m_tabs;
   QSpinBox* m_delay;
   QMap<QString, User> m_online;
-  QJsonObject m_assets;
+  QJsonObject m_observations; // Per-window authenticated results; never used to populate the roster.
   QString m_target, m_approvedHash, m_approvedName;
   quint64 m_generation = 0;
   bool m_waiting = false;

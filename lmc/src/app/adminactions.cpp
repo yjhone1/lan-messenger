@@ -103,6 +103,8 @@ QJsonObject lmcCore::adminSnapshot() const {
   return {{"조회시각_UTC", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
       {"메신저연결", pMessaging->isConnected()}, {"수신가능", pMessaging->canReceive()},
       {"에이전트감시동작", AiAgentBlocker::instance()->monitoring()},
+      {"에이전트3초차단설정",AiAgentBlocker::instance()->enforcementEnabled()},
+      {"에이전트일일검사",AiAgentBlocker::instance()->managementSnapshot().value("dailyLastResult")},
       {"현재에이전트정책_종료성공과는별개", policy},
       {"최근운영기록_최대200개", AdminAudit::recent()},
       {"종료원인점검", TerminationDiagnostics::snapshot()},

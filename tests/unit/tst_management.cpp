@@ -18,6 +18,8 @@
 #include "security/managementaccess.h"
 #include "security/remoteaccess.h"
 #include "security/agentmanagerdialog.h"
+#include "security/agentdailymonitor.h"
+#include <QUuid>
 #include "gui/contacts/userinfowindow.h"
 #include <QTabWidget>
 #include <QLabel>
@@ -55,6 +57,44 @@ private slots:
     QVERIFY(auth.authorize("admin212","target","management-read",nonce,AdminAuth::proof(key,AdminAuth::context("admin212","target","management-read",nonce))));
     QVERIFY(ManagementAccess::controllers().isEmpty());
     local.remove("Security/AdminSalt");local.remove("Security/AdminVerifier");local.sync();
+  }
+  void discoveryReportsRenderAndKeepSelectionAcrossRosterRefresh() {
+    const QJsonObject report{{"protocol",1},{"ok",true},{"id",QUuid::createUuid().toString(QUuid::WithoutBraces)},
+      {"deviceId",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"day","2026-12-14"},{"time","2026-12-14T00:00:00.000Z"},
+      {"matches",QJsonArray{QJsonObject{{"key","fixture"},{"name","Test Agent"},{"executable","test-agent.exe"},{"count",1}}}}};
+    QCOMPARE(AgentDailyMonitor::receive("daily-fixture-peer","Fixture PC","192.168.1.2",report),1);
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    auto* rows=dialog.findChild<QTableWidget*>("agentDailyReports");QVERIFY(rows);QCOMPARE(rows->rowCount(),1);
+    QCOMPARE(rows->item(0,1)->text(),QString("Fixture PC"));QVERIFY(rows->item(0,3)->text().contains("test-agent.exe"));
+    rows->selectRow(0);dialog.refreshDailyReports();QCOMPARE(rows->currentRow(),0);
+    lmcSettings s;s.remove("Management/AgentDailyReports");s.sync();
+  }
+  void automaticRosterNeedsNoRegistrationAndDropsDepartedPeers() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    QVERIFY(dialog.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
+    QVERIFY(dialog.windowFlags().testFlag(Qt::WindowMinimizeButtonHint));
+    for(auto* button: dialog.findChildren<QPushButton*>()) QVERIFY(!button->text().contains("PC 등록"));
+    auto* notice=dialog.findChild<QLabel*>("managementServiceAgentNotice");
+    QVERIFY(notice && notice->text().contains("차단 정책"));
+    User peer; peer.id="auto-peer"; peer.name="Auto"; peer.address="192.168.10.20";
+    dialog.setPeers({peer});
+    auto* rows=dialog.findChild<QTableWidget*>("managementPeers");
+    QCOMPARE(rows->rowCount(),1); QCOMPARE(rows->columnCount(),6);
+    rows->selectRow(0);
+    QSignalSpy queries(&dialog,&ManagementDialog::operationRequested);
+    for(auto* button: dialog.findChildren<QPushButton*>()) if(button->text()==QString::fromUtf8("대상 PC 관리자 인증 후 종합 점검"))button->click();
+    QCOMPARE(queries.size(),1);
+    const auto generation=queries.first()[1].toULongLong();
+    QVERIFY(dialog.pending(peer.id,generation));
+    dialog.result(peer.id,generation,{{"ok",true},{"op","health"},{"deviceId","auto-device"},{"collectedUtc","2026-12-14T00:00:00Z"}});
+    QCOMPARE(rows->item(0,4)->text(),QString("2026-12-14T00:00:00Z"));
+    dialog.setPeers({});
+    QCOMPARE(rows->rowCount(),0);
+    QVERIFY(dialog.findChild<QTextBrowser*>("managementHealth")->toPlainText().isEmpty());
+    QVERIFY(!dialog.pending(peer.id,generation));
+    User outside=peer;outside.address="10.0.0.20";
+    dialog.setPeers({outside}); QCOMPARE(rows->rowCount(),0);
+    dialog.setPeers({peer}); QCOMPARE(rows->rowCount(),1);
   }
   void administratorSourceAndReportPlacement() {
     QVERIFY(RemoteAccess::allowedAdministratorConnection(QHostAddress("192.168.200.3"),QHostAddress("192.168.10.212")));

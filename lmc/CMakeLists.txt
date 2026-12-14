@@ -5,7 +5,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" _lmc_sub_ver LIMIT_COUNT 1)
     string(STRIP "${_lmc_sub_ver}" _lmc_sub_ver)
 else()
-    set(_lmc_sub_ver "1.4.0.12")
+    set(_lmc_sub_ver "1.4.0.13")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LmcVersion.cmake")
@@ -97,6 +97,9 @@ add_library(lmc_core STATIC
     src/remote/remoteviewerwindow.cpp
     src/security/managedpc.cpp
     src/security/managedpc.h
+    src/security/agentdailymonitor.cpp
+    src/security/agentdailymonitor.h
+    src/app/agentdaily.cpp
     src/security/managementaccess.cpp
     src/security/managementaccess.h
     src/security/managementdialog.cpp
