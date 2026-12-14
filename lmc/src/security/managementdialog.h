@@ -40,8 +40,6 @@ private:
   void renderPeers();
   void choose();
   void submit(QJsonObject command, bool confirm = false);
-  void saveRegistry();
-  void editAsset();
   void refreshAuxiliary();
   void clearResults();
   void expireConsole();
@@ -61,7 +59,7 @@ private:
   QTabWidget* m_tabs;
   QSpinBox* m_delay;
   QMap<QString, User> m_online;
-  QJsonObject m_assets;
+  QJsonObject m_observations; // Per-window authenticated results; never used to populate the roster.
   QString m_target, m_approvedHash, m_approvedName;
   quint64 m_generation = 0;
   bool m_waiting = false;

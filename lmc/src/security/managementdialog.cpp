@@ -20,17 +20,12 @@
 #include <QTextBrowser>
 #include <QLineEdit>
 #include <QSpinBox>
-#include <QInputDialog>
 #include <QMessageBox>
 #include <QTabWidget>
 #include <QJsonDocument>
 #include <QJsonArray>
-#include <QStandardPaths>
-#include <QSaveFile>
-#include <QFile>
 #include <QFileInfo>
 #include <QFileDialog>
-#include <QDir>
 #include <QTimer>
 #include <QSignalBlocker>
 #include <QApplication>
@@ -45,9 +40,6 @@ QMessageBox::StandardButton plainQuestion(QWidget* parent, const QString& title,
 }
 } // namespace
 namespace {
-QString registryPath() {
-  return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/management/pcs.json";
-}
 QString esc(const QJsonValue& value) {
   return value.toVariant().toString().toHtmlEscaped();
 }
@@ -72,6 +64,7 @@ void tableRows(QTableWidget* table, const QStringList& fields, const QJsonArray&
 ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressProvider addresses) : QDialog(parent), m_addresses(addresses) {
   setAttribute(Qt::WA_DeleteOnClose);
   setWindowTitle(tr("관리자 PC 관리"));
+  setWindowFlags(windowFlags() | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
   resize(1180, 760);
   m_consoleSession = new AdminViewSession(this, addresses);
   m_resultSession = new AdminViewSession(this, addresses);
@@ -89,22 +82,16 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   auto* left = new QWidget(split);
   auto* leftLayout = new QVBoxLayout(left);
   auto* search = new QLineEdit(left);
-  search->setPlaceholderText(tr("이름·IP·부서·담당자 검색"));
+  search->setPlaceholderText(tr("이름·IP 검색"));
   leftLayout->addWidget(search);
-  m_peers = new QTableWidget(0, 8, left);
+  m_peers = new QTableWidget(0, 6, left);
   m_peers->setObjectName("managementPeers");
-  m_peers->setHorizontalHeaderLabels({tr("대화명 / PC명"), tr("IP"), tr("부서"), tr("담당자"), tr("버전"), tr("목록 상태"), tr("마지막 인증 조회"), tr("업데이트 확인")});
+  m_peers->setHorizontalHeaderLabels({tr("대화명 / PC명"), tr("IP"), tr("버전"), tr("목록 상태"), tr("마지막 인증 조회"), tr("업데이트 확인")});
   m_peers->setSelectionBehavior(QAbstractItemView::SelectRows);
   m_peers->setSelectionMode(QAbstractItemView::SingleSelection);
   m_peers->setEditTriggers(QAbstractItemView::NoEditTriggers);
   m_peers->horizontalHeader()->setStretchLastSection(true);
   leftLayout->addWidget(m_peers);
-  auto* asset = new QPushButton(tr("선택 PC 등록 / 부서·담당자 편집"), left);
-  leftLayout->addWidget(asset);
-  connect(asset, &QPushButton::clicked, this, &ManagementDialog::editAsset);
-  auto* forget = new QPushButton(tr("선택 PC 등록 해제"), left);
-  leftLayout->addWidget(forget);
-  connect(forget, &QPushButton::clicked, this, [this] {if(m_target.isEmpty() || !m_assets.contains(m_target))return; if(plainQuestion(this,tr("등록 해제"),tr("관리 목록에서만 제거합니다. 대상 PC의 설정이나 권한은 변경하지 않습니다. 계속하시겠습니까?"))==QMessageBox::Yes){m_assets.remove(m_target);saveRegistry();renderPeers();} });
   m_tabs = new QTabWidget(split);
   auto page = [this](const QString& title) {auto* widget=new QWidget(m_tabs);m_tabs->addTab(widget,title);return new QVBoxLayout(widget); };
   auto button = [this](QVBoxLayout* target, const QString& text, const std::function<void()>& callback) {auto* value=new QPushButton(text,this);target->addWidget(value);connect(value,&QPushButton::clicked,this,callback);return value; };
@@ -126,6 +113,9 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_processes = table(processes, {tr("프로그램"), tr("PID"), tr("메모리 바이트"), tr("보호 항목")});
   button(processes, tr("선택 프로세스 종료…"), [this] {const auto row=selected(m_processes);if(row.isEmpty() || row.value("protected").toBool())return;submit({{"op","kill"},{"name",row.value("name")},{"pid",row.value("pid")},{"started",row.value("started")}},true); });
   auto* services = page(tr("서비스"));
+  auto* serviceNotice = new QLabel(tr("이 표는 Windows 서비스의 실행 상태입니다. AI 에이전트 차단 정책·종료 성공 여부를 뜻하지 않습니다. 차단 설정은 AI 에이전트 설정 탭에서, 실제 종료 성공·실패는 관리자 상태 조회의 최근 운영 기록에서 확인하십시오."),this);
+  serviceNotice->setObjectName("managementServiceAgentNotice");
+  services->addWidget(serviceNotice);
   button(services, tr("관리자 인증 후 서비스 조회"), [this] { submit({{"op", "services"}}); });
   services->addWidget(new QLabel(tr("상태 번호: 1 정지 / 2 시작 중 / 3 정지 중 / 4 실행 중 / 7 일시 중지. 보호 서비스는 변경할 수 없습니다."), this));
   m_services = table(services, {tr("서비스 이름"), tr("표시 이름"), tr("상태"), tr("PID"), tr("보호 항목")});
@@ -170,7 +160,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   split->setStretchFactor(0, 2);
   split->setStretchFactor(1, 3);
   split->setSizes({450, 700});
-  m_status = new QLabel(tr("대상 PC를 선택하십시오. 목록은 메신저의 현재 대화 상대 및 수동 등록 PC입니다."), this);
+  m_status = new QLabel(tr("대상 PC를 선택하십시오. 메신저에서 발견한 대화 상대가 자동 표시되며 PC 등록은 필요하지 않습니다."), this);
   m_status->setMaximumHeight(70);
   m_status->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
   m_status->setTextFormat(Qt::PlainText);
@@ -180,7 +170,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   layout->addWidget(exportResult);
   connect(exportResult, &QPushButton::clicked, this, [this] {if(!m_resultSession->canSave()||m_result.isEmpty())return;QString html=m_result.value("op")=="health"?m_health->toHtml():"<h2>관리자 조회 결과</h2><pre>"+QString::fromUtf8(QJsonDocument(m_result).toJson(QJsonDocument::Indented)).toHtmlEscaped()+"</pre>";saveAdminView(this,m_resultSession,html,{{"target",m_target},{"result",m_result}}); });
   connect(m_peers, &QTableWidget::itemSelectionChanged, this, &ManagementDialog::choose);
-  connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {for(int r=0;r<m_peers->rowCount();++r){bool match=false;for(int c=0;c<5;++c)match=match||m_peers->item(r,c)->text().contains(text,Qt::CaseInsensitive);m_peers->setRowHidden(r,!match);} });
+  connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {for(int r=0;r<m_peers->rowCount();++r){bool match=false;for(int c=0;c<2;++c)match=match||m_peers->item(r,c)->text().contains(text,Qt::CaseInsensitive);m_peers->setRowHidden(r,!match);} });
   connect(m_consoleSession, &AdminViewSession::expired, this, &ManagementDialog::expireConsole);
   connect(m_resultSession, &AdminViewSession::expired, this, &ManagementDialog::clearResults);
   auto* policy = new QTimer(this);
@@ -188,11 +178,6 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   connect(policy, &QTimer::timeout, this, [this] {if(!m_consoleSession->designated()){expireConsole();} });
   policy->start();
   m_consoleSession->begin();
-  QFile registry(registryPath());
-  if(registry.size() <= 512 * 1024 && registry.open(QIODevice::ReadOnly))
-    m_assets = QJsonDocument::fromJson(registry.readAll()).object();
-  if(m_assets.size() > 1000)
-    m_assets = {};
 }
 void ManagementDialog::setPeers(const QList<User>& peers) {
   if(m_expired)
@@ -202,21 +187,29 @@ void ManagementDialog::setPeers(const QList<User>& peers) {
     if(RemoteAccess::allowedAddress(QHostAddress(user.address)))
       m_online[user.id] = user;
   renderPeers();
+  if(!m_target.isEmpty() && !m_online.contains(m_target)) {
+    // Discovery can change during a modal editor. Invalidate results without deleting its parent.
+    m_diagnostics->adminDiagnosticsStatus(m_target,tr("대상이 대화 상대 목록에서 사라졌습니다. 다시 발견된 뒤 조회하십시오."));
+    if(m_agents) { m_agents->setStatus(tr("대상 PC 연결 끊김")); m_agents->setEnabled(false); }
+    ++m_auxGeneration;
+    m_target.clear();
+    clearResults();
+    m_programs->setTarget({});
+    XmlMessage empty; m_diagnostics->setInfo(&empty);
+    m_status->setText(tr("대상 PC가 목록에서 사라졌습니다. 자동으로 발견되는 대화 상대를 선택하십시오."));
+  }
 }
 void ManagementDialog::renderPeers() {
   const auto previous = m_target;
   QSignalBlocker block(m_peers);
-  QStringList ids = m_assets.keys();
-  for(auto it = m_online.constBegin(); it != m_online.constEnd(); ++it)
-    if(!ids.contains(it.key()))
-      ids.append(it.key());
+  const QStringList ids = m_online.keys();
   m_peers->setRowCount(ids.size());
   int selectedRow = -1;
   for(int r = 0; r < ids.size(); ++r) {
     const auto id = ids[r];
-    const auto stored = m_assets.value(id).toObject();
+    const auto stored = m_observations.value(id).toObject();
     const auto user = m_online.value(id);
-    QStringList values{m_online.contains(id) ? user.name : stored.value("name").toString(), m_online.contains(id) ? user.address : stored.value("ip").toString(), stored.value("department").toString(), stored.value("owner").toString(), m_online.contains(id) ? user.version : stored.value("version").toString(), m_online.contains(id) ? tr("대화 상대 목록에 있음") : tr("목록에 없음"), stored.value("verifiedUtc").toString(), stored.value("updateState").toString()};
+    QStringList values{user.name, user.address, user.version, tr("대화 상대 목록에 있음"), stored.value("verifiedUtc").toString(), stored.value("updateState").toString()};
     for(int c = 0; c < values.size(); ++c) {
       auto* item = new QTableWidgetItem(values[c]);
       item->setData(Qt::UserRole, id);
@@ -300,15 +293,14 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
   else if(op == "updates")
     tableRows(m_updates, {"name", "bytes", "sha256", "receivedUtc"}, data.value("rows").toArray());
   else if(op == "update") {
-    auto asset = m_assets.value(target).toObject();
+    auto asset = m_observations.value(target).toObject();
     const auto user = m_online.value(target);
     asset["name"] = user.name.left(128);
     asset["ip"] = user.address;
     asset["version"] = user.version.left(64);
     asset["updateExpected"] = m_approvedName.section('-', 1, 1);
     asset["updateState"] = tr("설치 실행 예약 / 재접속 후 인증 조회 필요");
-    m_assets[target] = asset;
-    saveRegistry();
+    m_observations[target] = asset;
     renderPeers();
   } else if(op == "health") {
     QString html = "<h2>PC 종합 점검</h2><table border='1'>";
@@ -329,11 +321,11 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
     for(const auto& value : data.value("eventCoverage").toArray())
       html += "<p>" + esc(value) + "</p>";
     m_health->setHtml(html);
-    if(m_assets.contains(target)) {
-      auto asset = m_assets.value(target).toObject();
+    {
+      auto asset = m_observations.value(target).toObject();
       const auto old = asset.value("deviceId").toString();
       if(!old.isEmpty() && old != data.value("deviceId").toString())
-        m_status->setText(tr("주의: 저장된 PC 식별자와 현재 응답이 다릅니다. 재설치·설정 초기화·다른 PC 여부를 확인하십시오."));
+        m_status->setText(tr("주의: 이 창에서 앞서 조회한 PC 식별자와 현재 응답이 다릅니다. 재설치·설정 초기화·다른 PC 여부를 확인하십시오."));
       else {
         asset["deviceId"] = data.value("deviceId");
         asset["verifiedUtc"] = data.value("collectedUtc");
@@ -341,54 +333,11 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
         asset["host"] = data.value("host");
         if(!asset.value("updateExpected").toString().isEmpty())
           asset["updateState"] = asset.value("updateExpected") == data.value("version") ? tr("인증 조회 버전 일치 확인") : tr("현재 버전이 요청 버전과 다름 / 이력 확인 필요");
-        m_assets[target] = asset;
-        saveRegistry();
+        m_observations[target] = asset;
         renderPeers();
       }
     }
   }
-}
-void ManagementDialog::saveRegistry() {
-  QDir().mkpath(QFileInfo(registryPath()).absolutePath());
-  QSaveFile file(registryPath());
-  const auto bytes = QJsonDocument(m_assets).toJson(QJsonDocument::Compact);
-  if(bytes.size() > 512 * 1024) {
-    QMessageBox::warning(this, tr("저장 제한"), tr("PC 등록 정보가 저장 크기 제한을 초과했습니다."));
-    return;
-  }
-  if(!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner) || file.write(bytes) != bytes.size() || !file.commit())
-    QMessageBox::warning(this, tr("PC 등록 저장 실패"), file.errorString());
-}
-void ManagementDialog::editAsset() {
-  if(m_expired)
-    return;
-  if(m_target.isEmpty())
-    return;
-  if(!m_assets.contains(m_target) && m_assets.size() >= 1000)
-    return;
-  auto asset = m_assets.value(m_target).toObject();
-  bool ok = false;
-  const auto department = QInputDialog::getText(this, tr("PC 등록"), tr("부서 (최대 100자)"), QLineEdit::Normal, asset.value("department").toString(), &ok);
-  if(!ok || m_expired)
-    return;
-  const auto owner = QInputDialog::getText(this, tr("PC 등록"), tr("담당자 (최대 100자)"), QLineEdit::Normal, asset.value("owner").toString(), &ok);
-  if(!ok || m_expired)
-    return;
-  const auto user = m_online.value(m_target);
-  asset["department"] = department.left(100);
-  asset["owner"] = owner.left(100);
-  if(m_online.contains(m_target)) {
-    asset["name"] = user.name.left(128);
-    asset["ip"] = user.address;
-    asset["version"] = user.version;
-  }
-  if(m_result.value("op") == "health" && m_result.value("ok").toBool()) {
-    asset["deviceId"] = m_result.value("deviceId");
-    asset["verifiedUtc"] = m_result.value("collectedUtc");
-  }
-  m_assets[m_target] = asset;
-  saveRegistry();
-  renderPeers();
 }
 void ManagementDialog::refreshAuxiliary() {
   static std::atomic<quint64> generation{2000000};
