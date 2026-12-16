@@ -142,13 +142,16 @@ bool AgentDailyMonitor::validReport(const QJsonObject& report) {
      !report.value("ok").toBool() || QUuid(report.value("id").toString()).isNull() ||
      QUuid(report.value("deviceId").toString()).isNull() || !QDate::fromString(report.value("day").toString(), Qt::ISODate).isValid() ||
      !QDateTime::fromString(report.value("time").toString(), Qt::ISODateWithMs).isValid() || !report.value("matches").isArray()) return false;
-  const QStringList fields{"ok","matches","truncated","scope","day","time","id","deviceId","protocol"};
+  const QStringList fields{"ok","matches","truncated","scope","day","time","id","deviceId","protocol","kind"};
   for(const auto& key:report.keys())if(!fields.contains(key))return false;
   const auto timestamp=QDateTime::fromString(report.value("time").toString(),Qt::ISODateWithMs);
   if(timestamp.toOffsetFromUtc(9*3600).date()!=QDate::fromString(report.value("day").toString(),Qt::ISODate))return false;
   if(report.contains("scope") && (!report.value("scope").isString() || report.value("scope").toString().size()>256))return false;
   const auto rows = report.value("matches").toArray();
-  if(rows.isEmpty() || rows.size() > 32) return false;
+  if(report.contains("kind") && !report.value("kind").isString())return false;
+  const auto kind=report.value("kind").toString("daily");
+  if(kind!="daily" && kind!="manual")return false;
+  if((rows.isEmpty() && kind!="manual") || rows.size() > 32) return false;
   for(const auto& value : rows) {
     const auto row = value.toObject();
     for(const auto& field : {QStringLiteral("key"), QStringLiteral("name"), QStringLiteral("executable")}) {
@@ -175,12 +178,25 @@ int AgentDailyMonitor::receive(const QString& peer, const QString& name, const Q
   auto rows = received();
   for(int i = rows.size()-1; i >= 0; --i) {
     const auto old = rows[i].toObject();
-    if(old.value("peer").toString() != peer) continue;
-    if(old.value("id") == report.value("id") || old.value("day").toString() >= report.value("day").toString()) return 0;
+    if(old.value("peer").toString() != peer || old.value("kind").toString("daily")!=report.value("kind").toString("daily")) continue;
+    if(old.value("id") == report.value("id") || (report.value("kind").toString("daily")=="daily" && old.value("day").toString() >= report.value("day").toString())) return 0;
     rows.removeAt(i);
   }
   auto row = report; row["peer"] = peer; row["peerName"] = name.left(100); row["address"] = address;
   rows.append(row);
   while(rows.size() > 100 || QJsonDocument(rows).toJson(QJsonDocument::Compact).size() > 512 * 1024) rows.removeFirst();
   return writeArray("Management/AgentDailyReports", rows) ? 1 : -1;
+}
+
+QJsonObject AgentDailyMonitor::inspectNow(const QList<AiAgentSpec>& specs, Collector collector) {
+  const auto now=QDateTime::currentDateTimeUtc();
+  auto report=collector?collector(specs):collect(specs);
+  if(!report.value("ok").toBool())return {{"ok",false},{"op","agent-scan"},{"message",QObject::tr("지금 검사 실패: %1").arg(report.value("error").toString())}};
+  report["kind"]="manual";report["protocol"]=1;
+  report["id"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
+  report["deviceId"]=ManagementAccess::deviceId();
+  report["time"]=now.toString(Qt::ISODateWithMs);
+  report["day"]=now.toOffsetFromUtc(9*3600).date().toString(Qt::ISODate);
+  if(!validReport(report))return {{"ok",false},{"op","agent-scan"},{"message",QObject::tr("지금 검사 결과 검증 실패")}};
+  return {{"ok",true},{"op","agent-scan"},{"report",report},{"message",QObject::tr("지금 검사 완료: 발견 항목 %1개. 일일 검사 일정과 차단 설정은 변경하지 않았습니다.").arg(report.value("matches").toArray().size())}};
 }

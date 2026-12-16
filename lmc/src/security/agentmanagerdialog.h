@@ -7,6 +7,7 @@
 class QTableWidget;
 class QLabel;
 class QPushButton;
+class QPlainTextEdit;
 
 class AgentManagerDialog : public QDialog {
   Q_OBJECT
@@ -16,7 +17,10 @@ public:
   QString target() const { return m_target; }
   void setResult(const QJsonObject& result);
   void setStatus(const QString& text);
+  void setScanResult(const QJsonObject& result);
+  void setScanStatus(const QString& text);
 signals:
+  void scanRequested();
   void operationRequested(const QJsonObject& command);
 private:
   void submit(QJsonObject command);
@@ -28,6 +32,10 @@ private:
   QTableWidget* m_table;
   QLabel* m_status;
   QLabel* m_modeStatus;
+  QPushButton* m_scan;
+  QPlainTextEdit* m_scanDetails;
+  AdminViewSession* m_scanSession;
+  QJsonObject m_lastScan;
   QPushButton *m_enableEnforcement, *m_disableEnforcement;
   QPushButton *m_refresh, *m_add, *m_edit, *m_remove, *m_allow, *m_block;
   bool m_busy = false;

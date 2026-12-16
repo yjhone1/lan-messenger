@@ -448,7 +448,7 @@ QJsonObject AiAgentBlocker::managementSnapshot() const {
   const auto revision=QCryptographicHash::hash(QJsonDocument(policy).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
   lmcSettings settings;
   return {{"agents",agents},{"revision",QString::fromLatin1(revision)},{"enforcementEnabled",m_enforcementEnabled},
-    {"enforcementIntervalMs",3000},{"dailySchedule","매일 오전 9시 (한국시간)"},
+    {"enforcementIntervalMs",3000},{"blockedCount",blockedCount(policy)},{"dailySchedule","매일 오전 9시 (한국시간)"},
     {"dailyLastResult",QJsonDocument::fromJson(settings.value("Security/AgentDailyLastResult").toByteArray()).object()}};
 }
 
@@ -649,4 +649,16 @@ void AiAgentBlocker::setEnforcementEnabled(bool enabled) {
   updateEnforcementTimer();
   AdminAudit::record("agent-enforcement",enabled?"enabled":"disabled",enabled?"3-second enforcement enabled by explicit configuration":"3-second enforcement disabled; daily check remains enabled");
   if(enabled)enforceNow();
+}
+
+int AiAgentBlocker::blockedCount(const QJsonObject& state) {
+  int count=0;
+  for(const auto& value:state.value("agents").toArray())if(value.toObject().value("allowed").isBool() && !value.toObject().value("allowed").toBool())++count;
+  return count;
+}
+QString AiAgentBlocker::enforcementStatus(const QJsonObject& state) {
+  if(!state.contains("enforcementEnabled") || !state.value("agents").isArray())return tr("대상 PC는 차단 모드 조회를 지원하지 않는 구버전입니다. 업데이트하십시오.");
+  const int count=blockedCount(state);
+  if(count==0)return tr("차단 대상 없음");
+  return state.value("enforcementEnabled").toBool()?tr("3초 차단 켜짐 · 차단 대상 %1개").arg(count):tr("3초 차단 꺼짐 · 차단 지정 %1개").arg(count);
 }

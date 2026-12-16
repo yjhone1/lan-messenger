@@ -3,6 +3,7 @@
 #include "security/managementaccess.h"
 #include "security/managedpc.h"
 #include "security/installedprograms.h"
+#include "security/agentdailymonitor.h"
 #include "security/adminaudit.h"
 #include "security/remoteaccess.h"
 #include <QInputDialog>
@@ -72,6 +73,7 @@ void lmcCore::showManagement() {
   connect(roster, &QTimer::timeout, dialog, refresh);
   roster->start(); // Existing in-memory contact list only; no remote collection.
   connect(dialog, &ManagementDialog::operationRequested, this, [this](const QString& target, quint64 generation, QJsonObject command) {command["viewGeneration"]=QString::number(generation);beginAdminAction(target,ManagementAccess::readOperation(command.value("op").toString())?"management-read":"management-write",command); });
+  connect(dialog,&ManagementDialog::manualScanNotification,this,[this](const QString& text,bool found){showTrayMessage(TM_Connection,text,tr("AI 지금 검사 결과"),found?TMI_Warning:TMI_Info);});
   connect(dialog, &ManagementDialog::installedProgramsRequested, this, &lmcCore::requestInstalledPrograms);
   connect(dialog, &ManagementDialog::remoteRequested, this, [this](QString target) { startRemoteDesktop(&target); });
   connect(dialog, &ManagementDialog::agentOperationRequested, this, [this](const QString& target, quint64 generation, QJsonObject command) {command["viewGeneration"]=QString::number(generation);beginAdminAction(target,command.value("op").toString().isEmpty()?"agents-read":"agents-write",command);});
@@ -150,6 +152,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     m_managementBusy = false;
     QScopedValueRollback<bool> busy(m_managementBusy, true);
     auto data = watcher->result();
+    if(op=="agent-scan" && data.value("ok").toBool())data["state"]=AiAgentBlocker::instance()->managementSnapshot();
     watcher->deleteLater();
     if(!pMessaging->localUser || pMessaging->localUser->id != local)
       return;
@@ -235,7 +238,8 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
       });
     }
   });
-  watcher->setFuture(QtConcurrent::run([command, workerContext, self, localAddress, peerAddress] {if(!self && (!RemoteAccess::allowedConnection(localAddress,peerAddress)||!RemoteAccess::activeLocalAddress(localAddress)))return QJsonObject{{"ok",false},{"message","내부망 연결 조건이 변경되어 작업을 중단했습니다."}};if(!self && !InstalledPrograms::allowedRequester(peerAddress))return QJsonObject{{"ok",false},{"message","관리 권한이 변경되어 작업을 중단했습니다."}};return ManagedPc::execute(command,workerContext); }));
+  const auto agentSpecs=op=="agent-scan"?AiAgentBlocker::specs():QList<AiAgentSpec>();
+  watcher->setFuture(QtConcurrent::run([command, workerContext, self, localAddress, peerAddress, agentSpecs] {if(!self && (!RemoteAccess::allowedConnection(localAddress,peerAddress)||!RemoteAccess::activeLocalAddress(localAddress)))return QJsonObject{{"ok",false},{"message","내부망 연결 조건이 변경되어 작업을 중단했습니다."}};if(!self && !InstalledPrograms::allowedRequester(peerAddress))return QJsonObject{{"ok",false},{"message","관리 권한이 변경되어 작업을 중단했습니다."}};if(command.value("op").toString()=="agent-scan")return AgentDailyMonitor::inspectNow(agentSpecs);return ManagedPc::execute(command,workerContext); }));
 }
 bool lmcCore::controllerAuthorized(const QString& peer, const QString& action, const QString& nonce, const QByteArray& key, const QByteArray& packet, const QByteArray& payload, QString* matchedController) {
   if(!pMessaging->localUser || packet.size() > 24000)

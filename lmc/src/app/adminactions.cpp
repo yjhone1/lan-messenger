@@ -104,6 +104,7 @@ QJsonObject lmcCore::adminSnapshot() const {
       {"메신저연결", pMessaging->isConnected()}, {"수신가능", pMessaging->canReceive()},
       {"에이전트감시동작", AiAgentBlocker::instance()->monitoring()},
       {"에이전트3초차단설정",AiAgentBlocker::instance()->enforcementEnabled()},
+      {"에이전트차단대상수",AiAgentBlocker::blockedCount(AiAgentBlocker::instance()->managementSnapshot())},
       {"에이전트일일검사",AiAgentBlocker::instance()->managementSnapshot().value("dailyLastResult")},
       {"현재에이전트정책_종료성공과는별개", policy},
       {"최근운영기록_최대200개", AdminAudit::recent()},
@@ -173,6 +174,13 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       return;
     }
     if(m_management)m_management->authenticationProgress(*peer,tr("인증 준비 완료 → 비밀번호 증명 검증 및 조회 응답 대기 중"));
+    if(pending.command.value("op").toString()=="agent-scan" && !challenge.value("features").toArray().contains("agent-scan-v1")) {
+      const auto action=pending.action;
+      const auto generation=pending.command.value("viewGeneration").toString().toULongLong();
+      m_adminRequests.remove(*peer);
+      adminActionStatus(*peer,action,tr("대상 PC는 지금 검사를 지원하지 않습니다. 양쪽 메신저를 새 버전으로 업데이트하십시오."),generation);
+      return;
+    }
     pending.key = AdminAuth::derive(pending.password, QByteArray::fromHex(saltHex));
     pending.password.fill(QChar(0)); pending.password.clear();
     pending.nonce = QString::fromLatin1(nonceHex);

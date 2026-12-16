@@ -450,7 +450,7 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
   }
   if(messageList.contains("/agent-status", Qt::CaseInsensitive)) {
     QStringList status;
-    status << (AiAgentBlocker::instance()->enforcementEnabled()?tr("3초 차단: 켜짐"):tr("3초 차단: 꺼짐 / 일일 검사만"));
+    status << AiAgentBlocker::enforcementStatus(AiAgentBlocker::instance()->managementSnapshot());
     status << tr("일일 검사: 매일 오전 9시 (한국시간), 발견 알림은 212번으로 전송");
     const auto policy = AiAgentBlocker::instance()->policy();
     for(auto it = policy.constBegin(); it != policy.constEnd(); ++it)

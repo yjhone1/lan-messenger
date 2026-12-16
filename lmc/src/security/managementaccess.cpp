@@ -162,7 +162,7 @@ bool ManagementAccess::setRole(const QString& controller, const QString& value) 
   return settings.status() == QSettings::NoError;
 }
 bool ManagementAccess::readOperation(const QString& op) {
-  return QStringList{"health", "processes", "services", "audit", "updates"}.contains(op);
+  return QStringList{"health", "processes", "services", "audit", "updates", "agent-scan"}.contains(op);
 }
 bool ManagementAccess::permitted(const QString& value, const QString& op) {
   if(readOperation(op))
