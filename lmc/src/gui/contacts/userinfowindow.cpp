@@ -96,7 +96,10 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
         value.isBool() ? (value.toBool() ? "예" : "아니요") : "정보 없음");
   }
   const auto daily=snapshot.value("에이전트일일검사").toObject();
-  if(snapshot.contains("에이전트3초차단설정"))row("AI 에이전트 3초 차단 설정",snapshot.value("에이전트3초차단설정").toBool()?"켜짐":"꺼짐 / 일일 검사만");
+  int blocked=snapshot.value("에이전트차단대상수").toInt(-1);
+  const auto policySummary=snapshot.value("현재에이전트정책_종료성공과는별개").toObject();
+  if(blocked<0 && !policySummary.isEmpty()){blocked=0;for(auto it=policySummary.constBegin();it!=policySummary.constEnd();++it)if(it.value().toString()=="차단")++blocked;}
+  if(snapshot.contains("에이전트3초차단설정"))row("AI 에이전트 3초 차단 상태",blocked==0?QStringLiteral("차단 대상 없음"):(snapshot.value("에이전트3초차단설정").toBool()?QStringLiteral("켜짐"):QStringLiteral("꺼짐 / 일일 검사만")));
   row("AI 일일 검사 예정","매일 오전 9시 (한국시간), 메신저 실행 중");
   row("AI 최근 일일 검사",daily.isEmpty()?QStringLiteral("제공된 기록 없음"):reportTime(daily.value("time").toString()));
   if(!daily.isEmpty())row("AI 일일 검사 결과",daily.value("ok").toBool()?QStringLiteral("검사 완료"):QStringLiteral("검사 실패: ")+daily.value("error").toString());

@@ -78,6 +78,8 @@ public:
   bool enforcementEnabled() const { return m_enforcementEnabled; }
   bool monitoring() const { return m_scanTimer->isActive(); }
   QJsonObject managementSnapshot() const;
+  static int blockedCount(const QJsonObject& state);
+  static QString enforcementStatus(const QJsonObject& state);
   // Caller must authenticate the target administrator before accepting a command.
   QJsonObject applyManagementCommand(const QJsonObject& command);
 

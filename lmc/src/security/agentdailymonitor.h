@@ -19,6 +19,7 @@ public:
   void tick();
   static QString dueDay(const QDateTime& now, const QString& lastDay);
   static QJsonObject collect(const QList<AiAgentSpec>& specs);
+  static QJsonObject inspectNow(const QList<AiAgentSpec>& specs, Collector collector = {});
   static bool validReport(const QJsonObject& report);
   static bool allowedRoute(const QHostAddress& local, const QHostAddress& peer, bool receivingAtAdmin);
   static QJsonArray pending();

@@ -111,7 +111,7 @@ QJsonObject AdminAuth::challenge(const QString& requester, const QString& target
   const QString id = QString::fromLatin1(nonce.toHex());
   m_pending[id] = {requester, target, action, now + 30000, setting("Security/AdminVerifier")};
   m_retryAfter[requester] = now + 1000;
-  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}};
+  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"agent-scan-v1"}}};
 }
 
 bool AdminAuth::authorize(const QString& requester, const QString& target, const QString& action,

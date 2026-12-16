@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "agentmanagerdialog.h"
+#include "agentdailymonitor.h"
+#include "aiagentblocker.h"
+#include <QPlainTextEdit>
+#include <QDateTime>
 #include <QDialogButtonBox>
 #include <QDateTime>
 #include <QFormLayout>
@@ -17,7 +21,9 @@
 
 AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& name, QWidget* parent, AdminViewSession::AddressProvider addresses)
     : QDialog(parent), m_target(target) {
-  m_session = new AdminViewSession(this, std::move(addresses));
+  m_session = new AdminViewSession(this, addresses);
+  m_scanSession = new AdminViewSession(this, std::move(addresses));
+  m_scanSession->setObjectName("agentScanSession");
   setAttribute(Qt::WA_DeleteOnClose);
   setWindowTitle(tr("AI 에이전트 관리 — %1").arg(name));
   resize(800, 540);
@@ -29,6 +35,13 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   m_refresh = new QPushButton(tr("비밀번호로 조회 / 새로고침"), this);
   m_refresh->setObjectName("agentManagerRefresh");
   layout->addWidget(m_refresh);
+  m_scan=new QPushButton(tr("지금 검사 · 결과/알림 확인"),this);
+  m_scan->setObjectName("agentScanNow");layout->addWidget(m_scan);
+  m_scanDetails=new QPlainTextEdit(this);m_scanDetails->setReadOnly(true);
+  m_scanDetails->setObjectName("agentScanDetails");m_scanDetails->setMaximumHeight(140);
+  m_scanDetails->setPlaceholderText(tr("지금 검사 결과: 아직 검사하지 않았습니다."));layout->addWidget(m_scanDetails);
+  connect(m_scan,&QPushButton::clicked,this,[this]{if(m_busy)return;m_scanSession->clear();m_lastScan={};m_scanDetails->setPlainText(tr("대상 PC 비밀번호 인증 및 지금 검사 응답 대기 중…"));m_busy=true;updateControls();emit scanRequested();});
+  connect(m_scanSession,&AdminViewSession::expired,this,[this]{setScanStatus(tr("지금 검사 결과가 잠겼습니다. 다시 검사하십시오."));});
   m_modeStatus=new QLabel(tr("검사·차단 모드: 비밀번호로 대상 PC 설정을 먼저 조회하십시오."),this);
   m_modeStatus->setObjectName("agentEnforcementStatus");m_modeStatus->setWordWrap(true);m_modeStatus->setTextFormat(Qt::PlainText);
   layout->addWidget(m_modeStatus);
@@ -100,8 +113,9 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
       for(int column = 0; column < 4; ++column) html += "<td>" + m_table->item(row, column)->text().toHtmlEscaped() + "</td>";
       html += "</tr>";
     }
+    if(m_scanSession->canSave() && !m_lastScan.isEmpty())html+="</table><h3>지금 검사 결과</h3><pre>"+m_scanDetails->toPlainText().toHtmlEscaped()+"</pre><table>";
     html += "</table><p>응답 수신 시각 (UTC): " + m_receivedUtc.toHtmlEscaped() + "</p></body></html>";
-    saveAdminView(this, m_session, html, {{"target", m_target}, {"receivedUtc", m_receivedUtc}, {"state", m_state}});
+    saveAdminView(this, m_session, html, {{"target", m_target}, {"receivedUtc", m_receivedUtc}, {"state", m_state},{"manualScan",m_scanSession->canSave()?m_lastScan:QJsonObject()}});
   });
   connect(m_session, &AdminViewSession::expired, this, [this] {
     setStatus(tr("잠김: 1분이 지났습니다. 다시 조회하십시오."));
@@ -123,6 +137,7 @@ void AgentManagerDialog::submit(QJsonObject command) {
 
 void AgentManagerDialog::setStatus(const QString& text) {
   m_receivedUtc.clear();
+  m_scanSession->clear();m_scanDetails->clear();m_lastScan={};
   m_state = {}; m_table->setRowCount(0);
   m_session->clear();
   m_modeStatus->setText(tr("검사·차단 모드: 다시 인증하여 조회하십시오."));
@@ -133,7 +148,7 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
   m_receivedUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
   m_state = result.value("state").toObject();
   const auto entries = m_state.value("agents").toArray();
-  m_modeStatus->setText(!m_state.contains("enforcementEnabled")?tr("대상 PC는 모드 제어를 지원하지 않는 구버전입니다. 일일 검사·모드 전환은 새 버전으로 업데이트하십시오."):(m_state.value("enforcementEnabled").toBool()?tr("현재 모드: 3초 차단 켜짐 / 매일 오전 9시 일일 검사도 수행"):tr("현재 모드: 일일 검사·212 알림만 / 3초 차단 꺼짐")));
+  m_modeStatus->setText(tr("현재 모드: %1 / 일일 검사 오전 9시").arg(AiAgentBlocker::enforcementStatus(m_state)));
   m_table->setRowCount(0);
   for(const auto& value : entries) {
     const auto entry = value.toObject();
@@ -154,8 +169,9 @@ void AgentManagerDialog::updateControls() {
   const bool selected = row >= 0 && row < entries.size();
   const bool custom = selected && entries.at(row).toObject().value("custom").toBool();
   m_refresh->setEnabled(!m_busy);
+  m_scan->setEnabled(!m_busy);
   const bool modes=!m_busy && m_state.contains("enforcementEnabled");
-  m_enableEnforcement->setEnabled(modes && !m_state.value("enforcementEnabled").toBool());
+  m_enableEnforcement->setEnabled(modes && AiAgentBlocker::blockedCount(m_state)>0 && !m_state.value("enforcementEnabled").toBool());
   m_disableEnforcement->setEnabled(modes && m_state.value("enforcementEnabled").toBool());
   m_add->setEnabled(!m_busy && !m_state.isEmpty());
   m_edit->setEnabled(!m_busy && custom); m_remove->setEnabled(!m_busy && custom);
@@ -183,4 +199,21 @@ void AgentManagerDialog::edit(bool existing) {
 void AgentManagerDialog::reject() {
   // An embedded management tab must remain visible when Escape is pressed.
   if(windowType() != Qt::Widget) QDialog::reject();
+}
+
+void AgentManagerDialog::setScanStatus(const QString& text) {
+  m_scanSession->clear();m_lastScan={};m_scanDetails->setPlainText(text);m_busy=false;updateControls();
+}
+void AgentManagerDialog::setScanResult(const QJsonObject& result) {
+  const auto report=result.value("report").toObject();
+  if(!result.value("ok").toBool()){setScanStatus(result.value("message").toString(tr("지금 검사 실패")));return;}
+  if(result.value("op").toString()!="agent-scan" || report.value("kind").toString()!="manual" || !AgentDailyMonitor::validReport(report)){setScanStatus(tr("지금 검사 결과 검증 실패"));return;}
+  if(result.value("state").isObject())setResult(result);
+  m_lastScan=report;
+  const auto matches=report.value("matches").toArray();
+  const auto time=QDateTime::fromString(report.value("time").toString(),Qt::ISODateWithMs).toOffsetFromUtc(9*3600).toString("yyyy-MM-dd HH:mm:ss 'KST'");
+  QStringList lines{tr("지금 검사 완료 · %1").arg(time),matches.isEmpty()?tr("실행 중인 일치 에이전트 발견 없음"):tr("발견 항목 %1개").arg(matches.size())};
+  for(const auto& value:matches){const auto row=value.toObject();lines<<row.value("name").toString()+" | "+row.value("executable").toString()+tr(" | %1개").arg(row.value("count").toInt());}
+  if(report.value("truncated").toBool())lines<<tr("일부 항목은 표시 한도로 생략되었습니다.");
+  m_scanDetails->setPlainText(lines.join("\n"));m_busy=false;m_scanSession->begin();updateControls();
 }

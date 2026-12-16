@@ -35,12 +35,13 @@ signals:
   void diagnosticsRequested(const QString& target, quint64 generation);
   void agentOperationRequested(const QString& target, quint64 generation, const QJsonObject& command);
   void remoteRequested(const QString& target);
+  void manualScanNotification(const QString& message, bool found);
   void installerTransferRequested(const QString& target, const QString& path);
 
 private:
   void renderPeers();
   void choose();
-  void submit(QJsonObject command, bool confirm = false);
+  bool submit(QJsonObject command, bool confirm = false);
   void refreshAuxiliary();
   void clearResults();
   void expireConsole();
@@ -66,4 +67,5 @@ private:
   bool m_waiting = false;
   bool m_expired = false;
   QJsonObject m_result;
+  QString m_operation;
 };

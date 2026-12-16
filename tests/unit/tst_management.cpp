@@ -20,6 +20,7 @@
 #include "security/agentmanagerdialog.h"
 #include "security/agentdailymonitor.h"
 #include <QUuid>
+#include <QPlainTextEdit>
 #include "gui/contacts/userinfowindow.h"
 #include <QTabWidget>
 #include <QLabel>
@@ -68,6 +69,29 @@ private slots:
     QCOMPARE(rows->item(0,1)->text(),QString("Fixture PC"));QVERIFY(rows->item(0,3)->text().contains("test-agent.exe"));
     rows->selectRow(0);dialog.refreshDailyReports();QCOMPARE(rows->currentRow(),0);
     lmcSettings s;s.remove("Management/AgentDailyReports");s.sync();
+  }
+  void immediateScanReportsZeroAndRejectsStaleReplies() {
+    lmcSettings settings;settings.remove("Management/AgentDailyReports");settings.sync();
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    User first;first.id="manual-one";first.name="One";first.address="192.168.1.2";
+    User second=first;second.id="manual-two";second.name="Two";second.address="192.168.1.3";
+    dialog.setPeers({first,second});auto* peers=dialog.findChild<QTableWidget*>("managementPeers");peers->selectRow(0);
+    QSignalSpy queries(&dialog,&ManagementDialog::operationRequested),notifications(&dialog,&ManagementDialog::manualScanNotification);
+    auto* scan=dialog.agentsView()->findChild<QPushButton*>("agentScanNow");QVERIFY(scan && scan->isEnabled());
+    scan->click();QCOMPARE(queries.size(),1);QVERIFY(!scan->isEnabled());
+    QCOMPARE(queries.first()[2].toJsonObject().value("op").toString(),QString("agent-scan"));QVERIFY(ManagementAccess::readOperation("agent-scan"));
+    auto result=AgentDailyMonitor::inspectNow({},[](const QList<AiAgentSpec>&){return QJsonObject{{"ok",true},{"matches",QJsonArray()}};});
+    result["state"]=QJsonObject{{"agents",QJsonArray{QJsonObject{{"name","Test"},{"executables","test.exe"},{"allowed",true},{"key","fixture"},{"custom",false}}}}, {"enforcementEnabled",true},{"revision","fixture"}};
+    dialog.result(first.id,queries.first()[1].toULongLong(),result);
+    QCOMPARE(notifications.size(),1);QVERIFY(!notifications.first()[1].toBool());
+    QVERIFY(dialog.agentsView()->findChild<QPlainTextEdit*>("agentScanDetails")->toPlainText().contains("발견 없음"));
+    QVERIFY(dialog.agentsView()->findChild<QLabel*>("agentEnforcementStatus")->text().contains("차단 대상 없음"));
+    QVERIFY(!dialog.agentsView()->findChild<QPushButton*>("agentEnforcementEnable")->isEnabled());
+    auto* reports=dialog.findChild<QTableWidget*>("agentDailyReports");QCOMPARE(reports->rowCount(),1);QVERIFY(reports->item(0,3)->text().contains("발견 없음"));
+    scan->click();QCOMPARE(queries.size(),2);const auto generation=queries.last()[1].toULongLong();
+    peers->selectRow(1);dialog.result(first.id,generation,result);QCOMPARE(notifications.size(),1);
+    QVERIFY(dialog.agentsView()->findChild<QPlainTextEdit*>("agentScanDetails")->toPlainText().isEmpty());
+    settings.remove("Management/AgentDailyReports");settings.sync();
   }
   void automaticRosterNeedsNoRegistrationAndDropsDepartedPeers() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});

@@ -45,7 +45,7 @@ QString esc(const QJsonValue& value) {
   return value.toVariant().toString().toHtmlEscaped();
 }
 QString operationName(const QString& op) {
-  const QMap<QString, QString> names{{"health", "종합 점검"}, {"processes", "프로세스 조회"}, {"services", "서비스 조회"}, {"audit", "작업 이력 조회"}, {"updates", "수신 설치 파일 조회"}, {"kill", "프로세스 종료"}, {"service-start", "서비스 시작"}, {"service-stop", "서비스 정지"}, {"service-restart", "서비스 재시작"}, {"lock", "화면 잠금"}, {"restart", "예약 재부팅"}, {"shutdown", "예약 종료"}, {"cancel-power", "예약 취소"}, {"update", "메신저 업데이트"}, {"enroll", "관리 키 등록"}};
+  const QMap<QString, QString> names{{"agent-scan", "AI 지금 검사"}, {"health", "종합 점검"}, {"processes", "프로세스 조회"}, {"services", "서비스 조회"}, {"audit", "작업 이력 조회"}, {"updates", "수신 설치 파일 조회"}, {"kill", "프로세스 종료"}, {"service-start", "서비스 시작"}, {"service-stop", "서비스 정지"}, {"service-restart", "서비스 재시작"}, {"lock", "화면 잠금"}, {"restart", "예약 재부팅"}, {"shutdown", "예약 종료"}, {"cancel-power", "예약 취소"}, {"update", "메신저 업데이트"}, {"enroll", "관리 키 등록"}};
   return names.value(op, QStringLiteral("알 수 없는 작업"));
 }
 QString bytes(double value) {
@@ -147,10 +147,10 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_agentPage = new QWidget(m_tabs);
   new QVBoxLayout(m_agentPage);
   m_tabs->addTab(m_agentPage, tr("AI 에이전트 설정"));
-  auto* discoveries=page(tr("일일 발견 알림"));
-  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)의 실행 중인 에이전트 발견 보고입니다. 설치된 전체 프로그램 목록이나 현재 실행 상태를 증명하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
+  auto* discoveries=page(tr("AI 검사 알림"));
+  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)의 일일 발견 보고와 지금 검사 결과입니다. 설치된 전체 프로그램 목록이나 현재 실행 상태를 증명하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
   dailyNotice->setObjectName("agentDailyNotice");discoveries->addWidget(dailyNotice);
-  m_dailyReports=table(discoveries,{tr("검사 시각 (한국시간)"),tr("대상 PC"),tr("IP"),tr("발견 에이전트·실행 파일")});
+  m_dailyReports=table(discoveries,{tr("검사 시각 (한국시간)"),tr("대상 PC"),tr("IP"),tr("발견 에이전트·실행 파일"),tr("검사 구분")});
   m_dailyReports->setObjectName("agentDailyReports");
   button(discoveries,tr("선택한 발견 PC의 AI 설정 열기"),[this]{
     const int row=m_dailyReports->currentRow();if(row<0||!m_dailyReports->item(row,0))return;
@@ -178,7 +178,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_status->setTextFormat(Qt::PlainText);
   m_status->setWordWrap(true);
   layout->addWidget(m_status);
-  auto* exportResult = new QPushButton(tr("종합 점검·프로세스·서비스 결과 저장…"), this);
+  auto* exportResult = new QPushButton(tr("최근 관리 조회 결과 저장…"), this);
   layout->addWidget(exportResult);
   connect(exportResult, &QPushButton::clicked, this, [this] {if(!m_resultSession->canSave()||m_result.isEmpty())return;QString html=m_result.value("op")=="health"?m_health->toHtml():"<h2>관리자 조회 결과</h2><pre>"+QString::fromUtf8(QJsonDocument(m_result).toJson(QJsonDocument::Indented)).toHtmlEscaped()+"</pre>";saveAdminView(this,m_resultSession,html,{{"target",m_target},{"result",m_result}}); });
   connect(m_peers, &QTableWidget::itemSelectionChanged, this, &ManagementDialog::choose);
@@ -259,24 +259,26 @@ void ManagementDialog::clearResults() {
   for(auto* table : {m_processes, m_services, m_updates})
     table->setRowCount(0);
 }
-void ManagementDialog::submit(QJsonObject command, bool confirm) {
+bool ManagementDialog::submit(QJsonObject command, bool confirm) {
   if(m_expired || m_target.isEmpty() || m_waiting)
-    return;
+    return false;
   if(!m_online.contains(m_target)) {
     m_status->setText(tr("대상이 현재 대화 상대 목록에 없습니다."));
-    return;
+    return false;
   }
   if(confirm && plainQuestion(this, tr("관리 작업 확인"), tr("대상: %1 (%2)\n작업: %3\n%4\n계속하시겠습니까?").arg(m_online.value(m_target).name, m_online.value(m_target).address, operationName(command.value("op").toString()), command.value("name").toString())) != QMessageBox::Yes)
-    return;
+    return false;
   if(m_expired)
-    return;
+    return false;
   static std::atomic<quint64> serial{1000000};
   m_generation = ++serial;
   m_waiting = true;
+  m_operation=command.value("op").toString();
   m_result = {};
   m_resultSession->clear();
   m_status->setText(tr("대상 PC 비밀번호 인증 중… (별도 등록 승인 없음)"));
   emit operationRequested(m_target, m_generation, command);
+  return true;
 }
 QJsonObject ManagementDialog::selected(QTableWidget* table) const {
   const int row = table->currentRow();
@@ -286,6 +288,8 @@ void ManagementDialog::status(const QString& target, quint64 generation, const Q
   if(target != m_target || generation != m_generation || !m_waiting)
     return;
   m_waiting = false;
+  if(m_operation=="agent-scan" && m_agents){m_agents->setStatus(text);m_agents->setScanStatus(text);}
+  m_operation.clear();
   m_status->setText(text);
 }
 void ManagementDialog::result(const QString& target, quint64 generation, const QJsonObject& data) {
@@ -293,8 +297,23 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
     return;
   if(target != m_target || generation != m_generation || !m_waiting)
     return;
-  m_waiting = false;
+  const bool manual=m_operation=="agent-scan";
+  m_waiting = false;m_operation.clear();
   m_result = data;
+  if(manual) {
+    if(m_agents)m_agents->setScanResult(data);
+    const auto report=data.value("report").toObject();
+    if(data.value("ok").toBool() && data.value("op").toString()=="agent-scan" && report.value("kind").toString()=="manual" && AgentDailyMonitor::validReport(report)) {
+      const auto user=m_online.value(target);
+      const int saved=AgentDailyMonitor::receive(target,user.name,user.address,report);
+      const int count=report.value("matches").toArray().size();
+      m_status->setText(data.value("message").toString()+(saved<0?tr(" 알림 기록 저장에는 실패했습니다."):QString()));
+      m_resultSession->begin();refreshDailyReports();
+      if(saved!=0)emit manualScanNotification(tr("%1 (%2) 지금 검사 완료: %3").arg(user.name,user.address,count?tr("발견 항목 %1개").arg(count):tr("발견 없음")),count>0);
+      AdminAudit::record("agent-manual","read",QString("Immediate scan reply received; matching entries=%1").arg(count));
+    } else m_status->setText(data.value("ok").toBool()?tr("지금 검사 결과 검증 실패"):data.value("message").toString(tr("지금 검사 실패")));
+    return;
+  }
   m_status->setText(data.value("message").toString());
   if(!data.value("ok").toBool())
     return;
@@ -371,6 +390,7 @@ void ManagementDialog::refreshAuxiliary() {
   m_agents->setEnabled(!m_target.isEmpty() && !m_expired);
   const auto target=m_target;
   const auto token=m_auxGeneration;
+  connect(m_agents,&AgentManagerDialog::scanRequested,this,[this,target,token]{if(auxiliaryCurrent(target,token) && !submit({{"op","agent-scan"}}))m_agents->setScanStatus(tr("지금 검사를 시작하지 못했습니다. 연결 상태 또는 진행 중인 관리 작업을 확인하십시오."));});
   connect(m_agents,&AgentManagerDialog::operationRequested,this,[this,target,token](const QJsonObject& command) {
     if(auxiliaryCurrent(target,token)) emit agentOperationRequested(target,token,command);
   });
@@ -409,9 +429,10 @@ void ManagementDialog::refreshDailyReports() {
     auto payload=report;payload.remove("peer");payload.remove("peerName");payload.remove("address");
     if(!AgentDailyMonitor::validReport(payload))continue;
     QStringList matches;for(const auto& v:report.value("matches").toArray()){const auto m=v.toObject();matches<<m.value("name").toString()+" / "+m.value("executable").toString()+QString(" (%1)").arg(m.value("count").toInt());}
+    if(matches.isEmpty())matches<<tr("발견 없음");
     if(report.value("truncated").toBool())matches<<tr("일부 항목 생략");
     const auto time=QDateTime::fromString(report.value("time").toString(),Qt::ISODateWithMs).toOffsetFromUtc(9*3600).toString("yyyy-MM-dd HH:mm:ss");
-    const QStringList cells{time,report.value("peerName").toString(),report.value("address").toString(),matches.join("; ")};
+    const QStringList cells{time,report.value("peerName").toString(),report.value("address").toString(),matches.join("; "),report.value("kind").toString()=="manual"?tr("지금 검사"):tr("일일 검사")};
     const int row=m_dailyReports->rowCount();m_dailyReports->insertRow(row);
     for(int c=0;c<cells.size();++c){auto* item=new QTableWidgetItem(cells[c]);item->setData(Qt::UserRole,report.value("peer").toString());m_dailyReports->setItem(row,c,item);}
     if(report.value("peer").toString()==selectedPeer)m_dailyReports->selectRow(row);
