@@ -142,13 +142,16 @@ void AgentManagerDialog::submit(QJsonObject command) {
 }
 
 void AgentManagerDialog::setStatus(const QString& text) {
+  const auto status=m_batchActive?tr("일괄 작업 중단: %1개 요청 완료. 마지막 요청의 적용 여부는 다시 조회하십시오. %2").arg(m_batchCompleted).arg(text):text;
+  m_pendingBatch={};m_batchCommands={};m_batchActive=false;
+  if(auto* preview=findChild<QDialog*>("agentBatchPreview"))preview->reject();
   if(auto* editor=findChild<QDialog*>("agentEntryEditor"))editor->reject();
   m_receivedUtc.clear();
   m_scanPending=false;m_scanSession->clear();m_scanDetails->clear();m_lastScan={};
   m_pendingCatalog={};m_state = {}; m_table->setRowCount(0);
   m_session->clear();
   m_modeStatus->setText(tr("검사·차단 모드: 다시 인증하여 조회하십시오."));
-  m_busy = false; m_status->setText(text); updateControls();
+  m_busy = false; m_status->setText(status); updateControls();
 }
 
 void AgentManagerDialog::setResult(const QJsonObject& result) {
@@ -169,6 +172,16 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
   m_status->setText(result.value("message").toString(tr("대상 PC의 현재 설정을 조회했습니다.")));
   updateControls();
   const auto pending=m_pendingCatalog;m_pendingCatalog={};
+  if(m_batchActive){
+    if(!result.value("ok").toBool()){m_batchCommands={};m_batchActive=false;m_status->setText(tr("일괄 작업 중단: %1개 요청 적용 완료. %2").arg(m_batchCompleted).arg(result.value("message").toString()));return;}
+    ++m_batchCompleted;m_busy=true;updateControls();
+    QTimer::singleShot(0,this,[this]{if(m_batchActive){m_busy=false;advanceCatalogBatch();}});return;
+  }
+  if(!m_pendingBatch.isEmpty()){
+    const auto batch=m_pendingBatch;const bool block=m_pendingBatchBlock;m_pendingBatch={};
+    if(result.value("ok").toBool())importCatalogEntries(batch,block);
+    return;
+  }
   if(!pending.isEmpty() && result.value("ok").toBool())QTimer::singleShot(0,this,[this,pending]{importCatalogEntry(pending);});
 }
 
@@ -214,6 +227,75 @@ void AgentManagerDialog::importCatalogEntry(const QJsonObject& entry) {
   QJsonObject initial=entry;initial["executables"]=remaining.join(", ");
   if(remaining.isEmpty())initial["note"]=entry.value("note").toString()+tr("\n자동으로 추가할 전용 실행 파일이 없습니다. 대상 PC에서 확인한 전용 실행 파일 이름을 직접 입력하십시오.");
   edit(false,initial);
+}
+
+void AgentManagerDialog::importCatalogEntries(const QJsonArray& entries, bool block) {
+  if(m_busy || entries.isEmpty() || m_target.isEmpty())return;
+  if(auto* preview=findChild<QDialog*>("agentBatchPreview")){preview->raise();return;}
+  if(m_state.isEmpty()){m_pendingBatch=entries;m_pendingBatchBlock=block;submit({});return;}
+  const auto agents=m_state.value("agents").toArray();
+  QJsonArray commands;QStringList seen,keys,summary;int skipped=0,added=0,existing=0;
+  for(const auto& value:entries){const auto entry=value.toObject();bool applicable=false;
+    if(entry.value("domain").toBool()){++skipped;continue;}
+    for(const auto& file:entry.value("executables").toArray()){
+      const auto exe=file.toString().toLower();if(seen.contains(exe)){applicable=true;continue;}
+      QJsonObject found;
+      for(const auto& agentValue:agents){const auto agent=agentValue.toObject();QStringList names;
+        for(const auto& item:agent.value("matchExecutables").toArray())names.append(item.toString());
+        names.append(AgentCatalog::executableNames(agent.value("executables").toString()));
+        if(names.contains(exe,Qt::CaseInsensitive)){found=agent;break;}
+      }
+      if(!found.isEmpty()){
+        if(!found.value("processControl").toBool(true))continue;
+        applicable=true;seen.append(exe);const auto key=found.value("key").toString();if(keys.contains(key))continue;keys.append(key);++existing;
+        summary.append(tr("기존: %1").arg(found.value("name").toString()));
+        if(block)commands.append(QJsonObject{{"op","policy"},{"key",key},{"allowed",false}});
+      }else{
+        AiAgentSpec candidate;candidate.name=exe;candidate.matchExecutables=QStringList{exe};
+        if(!AiAgentBlocker::validateCustomAgent(candidate,nullptr))continue;
+        applicable=true;seen.append(exe);++added;summary.append(tr("추가: %1").arg(exe));
+        commands.append(QJsonObject{{"op","save"},{"key",""},{"name",exe},{"executables",QJsonArray{exe}}});
+        if(block)commands.append(QJsonObject{{"op","catalog-policy"},{"executable",exe}});
+      }
+    }
+    if(!applicable)++skipped;
+  }
+  if(commands.isEmpty()){m_status->setText(tr("추가할 새 실행 파일이 없습니다. 기존 %1개, 참고·제외 %2개입니다.").arg(existing).arg(skipped));return;}
+  if(block && !m_state.contains("enforcementEnabled")){m_status->setText(tr("대상 PC를 최신 버전으로 업데이트한 뒤 다시 조회하십시오."));return;}
+  auto* preview=new QDialog(this);preview->setWindowTitle(tr("기준표 선택 항목 일괄 적용"));
+  preview->setObjectName("agentBatchPreview");preview->setAttribute(Qt::WA_DeleteOnClose);preview->resize(600,420);
+  auto* layout=new QVBoxLayout(preview);
+  auto* notice=new QLabel(tr("대상: %1\n새 실행 파일 %2개 / 기존 설정 %3개 / 참고·제외 행 %4개\n%5\n오류 발생 시 중단하며 이미 적용한 항목은 유지됩니다.")
+      .arg(m_target).arg(added).arg(existing).arg(skipped).arg(block?tr("추가 후 차단하고 3초 차단을 켭니다."):tr("새 항목은 허용으로 추가하며 기존 정책은 유지합니다.")),preview);
+  notice->setTextFormat(Qt::PlainText);notice->setWordWrap(true);layout->addWidget(notice);
+  auto* details=new QPlainTextEdit(summary.join("\n"),preview);details->setObjectName("agentBatchPreviewDetails");details->setReadOnly(true);layout->addWidget(details);
+  auto* buttons=new QDialogButtonBox(QDialogButtonBox::Apply|QDialogButtonBox::Cancel,preview);layout->addWidget(buttons);
+  connect(buttons->button(QDialogButtonBox::Apply),&QPushButton::clicked,preview,&QDialog::accept);
+  connect(buttons,&QDialogButtonBox::rejected,preview,&QDialog::reject);
+  buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+  const auto revision=m_state.value("revision");
+  connect(preview,&QDialog::finished,this,[this,commands,revision](int answer){
+    if(answer!=QDialog::Accepted)return;
+    if(m_busy || m_state.isEmpty() || m_state.value("revision")!=revision){m_status->setText(tr("설정이 변경되었습니다. 다시 선택하여 적용하십시오."));return;}
+    m_batchCompleted=0;m_batchCommands=commands;m_batchActive=true;advanceCatalogBatch();
+  });preview->open();
+}
+
+void AgentManagerDialog::advanceCatalogBatch() {
+  if(m_batchCommands.isEmpty()){m_batchActive=false;updateControls();m_status->setText(tr("일괄 적용 완료: %1개 요청을 저장했습니다. 실제 종료 성공 여부는 운영 기록을 확인하십시오.").arg(m_batchCompleted));return;}
+  auto command=m_batchCommands.first().toObject();m_batchCommands.removeAt(0);
+  if(command.value("op")=="catalog-policy"){
+    const auto exe=command.value("executable").toString();QString key;
+    for(const auto& value:m_state.value("agents").toArray()){const auto agent=value.toObject();
+      if(!agent.value("processControl").toBool(true))continue;
+      QStringList names=AgentCatalog::executableNames(agent.value("executables").toString());
+      for(const auto& file:agent.value("matchExecutables").toArray())names.append(file.toString());
+      if(names.contains(exe,Qt::CaseInsensitive)){key=agent.value("key").toString();break;}
+    }
+    if(key.isEmpty()){m_batchCommands={};m_batchActive=false;m_status->setText(tr("일괄 작업 중단: 추가한 항목을 확인하지 못했습니다. 목록을 새로고침하십시오."));return;}
+    command={{"op","policy"},{"key",key},{"allowed",false}};
+  }
+  submit(command);
 }
 
 void AgentManagerDialog::edit(bool existing, const QJsonObject& initial) {

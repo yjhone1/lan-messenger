@@ -3,6 +3,7 @@
 #define AGENTMANAGERDIALOG_H
 #include <QDialog>
 #include <QJsonObject>
+#include <QJsonArray>
 #include "adminviewsession.h"
 class QTableWidget;
 class QLabel;
@@ -20,6 +21,7 @@ public:
   void setScanResult(const QJsonObject& result);
   void setScanStatus(const QString& text);
   void importCatalogEntry(const QJsonObject& entry);
+  void importCatalogEntries(const QJsonArray& entries, bool block);
 signals:
   void catalogRequested();
   void scanRequested();
@@ -27,11 +29,15 @@ signals:
   void operationRequested(const QJsonObject& command);
 private:
   void submit(QJsonObject command);
+  void advanceCatalogBatch();
   void edit(bool existing, const QJsonObject& initial = {});
   void updateControls();
   QString m_target;
   QJsonObject m_state;
   QJsonObject m_pendingCatalog;
+  QJsonArray m_pendingBatch, m_batchCommands;
+  bool m_pendingBatchBlock = false, m_batchActive = false;
+  int m_batchCompleted = 0;
   QString m_receivedUtc;
   QTableWidget* m_table;
   QLabel* m_status;

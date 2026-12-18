@@ -1,4 +1,4 @@
-# LAN Messenger 1.4.0.17
+# LAN Messenger 1.4.0.18
 
 개인용 내부망 메신저입니다. C++17 / Qt 5·6 기반 Windows 앱과 React 웹 시뮬레이터를 포함합니다.
 
@@ -9,9 +9,9 @@
 - AI 에이전트 목록·검사·설정 관리
 - 운영 기록과 연결 상태 점검
 
-## v1.4.0.17
+## v1.4.0.18
 
-설정 항목 연결과 안내 문구, 배포 기록 정리를 개선했습니다.
+기준표 항목의 일괄 추가와 설정 적용을 개선했습니다.
 Windows 32비트·64비트 설치 파일을 제공합니다. 양쪽 PC를 같은 버전으로 업데이트하십시오.
 
 [다운로드](https://github.com/yjhone1/lan-messenger/releases/latest) · [관리 안내](docs/pc-management.md) · [빌드 안내](docs/build.md)
