@@ -36,6 +36,49 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void catalogBatchCancelAndChangedRevisionDoNotApply() {
+    AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});QSignalSpy requests(&agents,&AgentManagerDialog::operationRequested);
+    const auto response=[](const QString& revision){return QJsonObject{{"ok",true},{"state",QJsonObject{{"revision",revision},{"enforcementEnabled",false},{"agents",QJsonArray()}}}};};
+    const QJsonArray entries{QJsonObject{{"executables",QJsonArray{"new-fixture.exe"}}}};
+    agents.setResult(response("r1"));agents.importCatalogEntries(entries,true);
+    auto* preview=agents.findChild<QMessageBox*>("agentBatchPreview");QVERIFY(preview);preview->done(QMessageBox::Cancel);QCOMPARE(requests.size(),0);
+    QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+    agents.importCatalogEntries(entries,true);preview=agents.findChild<QMessageBox*>("agentBatchPreview");QVERIFY(preview);
+    agents.setResult(response("r2"));preview->done(QMessageBox::Yes);QCOMPARE(requests.size(),0);
+  }
+  void catalogBatchAddOnlyPreservesPoliciesAndStopsOnDisconnect() {
+    AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});QSignalSpy requests(&agents,&AgentManagerDialog::operationRequested);
+    const QJsonObject state{{"revision","r1"},{"enforcementEnabled",false},{"agents",QJsonArray{QJsonObject{{"key","existing"},{"matchExecutables",QJsonArray{"existing.exe"}},{"processControl",true},{"allowed",false}}}}};
+    agents.setResult({{"ok",true},{"state",state}});
+    agents.importCatalogEntries(QJsonArray{QJsonObject{{"executables",QJsonArray{"existing.exe","new-a.exe","new-b.exe"}}}},false);
+    agents.findChild<QMessageBox*>("agentBatchPreview")->done(QMessageBox::Yes);QCOMPARE(requests.size(),1);
+    QCOMPARE(requests.first()[0].toJsonObject().value("op").toString(),QString("save"));
+    agents.setResult({{"ok",true},{"state",state}});agents.setStatus("disconnected");QCoreApplication::processEvents();QCOMPARE(requests.size(),1);
+  }
+  void catalogBatchDeduplicatesAndUsesEachReturnedRevision() {
+    AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});
+    QSignalSpy requests(&agents,&AgentManagerDialog::operationRequested);
+    QJsonArray registered{QJsonObject{{"key","existing"},{"name","Existing"},{"matchExecutables",QJsonArray{"fixture.exe"}},{"processControl",true},{"allowed",true}}};
+    const auto response=[&](const QString& revision,bool ok=true){return QJsonObject{{"ok",ok},{"message","fixture result"},{"state",QJsonObject{{"revision",revision},{"enforcementEnabled",false},{"agents",registered}}}};};
+    agents.setResult(response("r1"));
+    const QJsonArray selection{QJsonObject{{"executables",QJsonArray{"fixture.exe","new-fixture.exe"}}},QJsonObject{{"executables",QJsonArray{"FIXTURE.EXE"}}},QJsonObject{{"executables",QJsonArray{"python.exe"}}},QJsonObject{{"domain",true}}};
+    agents.importCatalogEntries(selection,true);
+    auto* preview=agents.findChild<QMessageBox*>("agentBatchPreview");QVERIFY(preview);QCOMPARE(requests.size(),0);
+    QVERIFY(!preview->detailedText().contains("python.exe"));preview->done(QMessageBox::Yes);
+    QCOMPARE(requests.size(),1);auto command=requests.last()[0].toJsonObject();QCOMPARE(command.value("key").toString(),QString("existing"));QCOMPARE(command.value("revision").toString(),QString("r1"));
+    agents.setResult(response("r2"));QTRY_COMPARE(requests.size(),2);command=requests.last()[0].toJsonObject();QCOMPARE(command.value("op").toString(),QString("save"));QCOMPARE(command.value("revision").toString(),QString("r2"));
+    registered.append(QJsonObject{{"key","new"},{"name","New"},{"matchExecutables",QJsonArray{"new-fixture.exe"}},{"processControl",true},{"allowed",true}});
+    agents.setResult(response("r3"));QTRY_COMPARE(requests.size(),3);command=requests.last()[0].toJsonObject();QCOMPARE(command.value("key").toString(),QString("new"));QCOMPARE(command.value("allowed").toBool(true),false);QCOMPARE(command.value("revision").toString(),QString("r3"));
+    agents.setResult(response("r4"));QCOMPARE(requests.size(),3);QTRY_VERIFY(agents.findChild<QLabel*>("agentManagerStatus")->text().contains("완료"));
+  }
+  void catalogBatchFailureStopsRemainingOperations() {
+    AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});QSignalSpy requests(&agents,&AgentManagerDialog::operationRequested);
+    agents.importCatalogEntries(QJsonArray{QJsonObject{{"executables",QJsonArray{"new-a.exe","new-b.exe"}}}},true);
+    QCOMPARE(requests.size(),1);QVERIFY(requests.first()[0].toJsonObject().isEmpty());
+    const QJsonObject state{{"revision","r1"},{"enforcementEnabled",false},{"agents",QJsonArray()}};
+    agents.setResult({{"ok",true},{"state",state}});auto* preview=agents.findChild<QMessageBox*>("agentBatchPreview");QVERIFY(preview);preview->done(QMessageBox::Yes);QCOMPARE(requests.size(),2);
+    agents.setResult({{"ok",false},{"message","save failed"},{"state",state}});QCOMPARE(requests.size(),2);QVERIFY(agents.findChild<QLabel*>("agentManagerStatus")->text().contains("save failed"));
+  }
   void catalogRetainsSourceRowsAndDoesNotInterpretPathsOrCommands() {
     const auto entries=AgentCatalog::entries();QCOMPARE(entries.size(),255);
     int domains=0;bool foundDesktop=false;
