@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QDialogButtonBox>
 
 class tst_Security : public QObject {
   Q_OBJECT
@@ -209,7 +210,10 @@ void tst_Security::agentManagerWaitsForVerifiedResultsAndLocks() {
       {"key", "custom-test"}, {"name", "Test agent"}, {"executables", "test-only.exe"}, {"allowed", false}, {"custom", true}}}}};
   dialog.setResult({{"ok", true}, {"state", state}});
   table->selectRow(0); QVERIFY(allow->isEnabled());
-  allow->click(); QCOMPARE(requests.count(), 1);
+  allow->click(); QCOMPARE(requests.count(), 0);
+  auto* preview=dialog.findChild<QDialog*>("agentBatchPreview");QVERIFY(preview);
+  preview->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+  QCOMPARE(requests.count(), 1);
   const auto command = requests.takeFirst().at(0).toJsonObject();
   QCOMPARE(command.value("revision").toString(), QString("revision-one"));
   QCOMPARE(command.value("key").toString(), QString("custom-test"));
