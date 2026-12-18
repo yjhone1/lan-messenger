@@ -10,6 +10,7 @@ class QLabel;
 class QTextBrowser;
 class QTabWidget;
 class QSpinBox;
+class QLineEdit;
 class InstalledProgramsView;
 class lmcUserInfoWindow;
 class AgentManagerDialog;
@@ -36,6 +37,9 @@ signals:
   void agentOperationRequested(const QString& target, quint64 generation, const QJsonObject& command);
   void remoteRequested(const QString& target);
   void manualScanNotification(const QString& message, bool found);
+  void cancelInspection(const QString& peer,quint64 generation);
+  void connectionPasswordChanged(const QString& peer,const QString& password);
+  void credentialVerified(const QString& peer,const QString& password);
   void installerTransferRequested(const QString& target, const QString& path);
 
 private:
@@ -58,6 +62,8 @@ private:
   InstalledProgramsView* m_programs;
   QLabel* m_status;
   QLabel* m_authStatus;
+  QLineEdit* m_targetPassword;
+  QLabel* m_credentialStatus;
   QTabWidget* m_tabs;
   QSpinBox* m_delay;
   QMap<QString, User> m_online;

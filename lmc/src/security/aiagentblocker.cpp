@@ -33,6 +33,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QUuid>
 
 #ifdef Q_OS_WIN
@@ -67,7 +68,7 @@ AiAgentBlocker::~AiAgentBlocker() {
 }
 
 const QList<AiAgentSpec>& AiAgentBlocker::builtInSpecs() {
-  static const QList<AiAgentSpec> s_specs = {
+  static const QList<AiAgentSpec> legacy = {
       {
           QStringLiteral("autogpt"),
           QStringLiteral("AutoGPT"),
@@ -179,7 +180,21 @@ const QList<AiAgentSpec>& AiAgentBlocker::builtInSpecs() {
           {QStringLiteral("opencode-cli"), QStringLiteral("opencode-ai"), QStringLiteral("@opencode-ai/opencode")},
       },
   };
-  return s_specs;
+  static const QList<AiAgentSpec> ordered=[] {
+    QList<AiAgentSpec> result;QSet<QString> used;
+    const auto add=[&](const QString& key,const QString& name,const QString& exe,const QString& priority,const QString& note,bool controllable){
+      AiAgentSpec entry{key,name,exe,priority,priority,note,{},{}};entry.processControl=controllable;
+      if(controllable){
+        for(const auto& old:legacy){if(old.matchExecutables.contains(exe,Qt::CaseInsensitive) && !used.contains(old.key)){entry.key=old.key;entry.matchExecutables=old.matchExecutables;entry.matchCmdSignatures=old.matchCmdSignatures;used.insert(old.key);break;}}
+        if(!entry.matchExecutables.contains(exe,Qt::CaseInsensitive))entry.matchExecutables.append(exe.toLower());
+      }
+      result.append(entry);
+    };
+#include "agentcatalog.inc"
+    for(const auto& old:legacy)if(!used.contains(old.key))result.append(old);
+    return result;
+  }();
+  return ordered;
 }
 
 bool AiAgentBlocker::validateCustomAgent(AiAgentSpec& spec, QString* error) {
@@ -198,7 +213,8 @@ bool AiAgentBlocker::validateCustomAgent(AiAgentSpec& spec, QString* error) {
     value = value.trimmed().toLower();
     QString stem = value;
     if(stem.endsWith(".exe")) stem.chop(4);
-    if(!executable.match(value).hasMatch() || reserved.contains(stem) || stem.startsWith("python")) {
+    bool shared=false;for(const auto& entry:builtInSpecs())if(!entry.processControl){auto binary=entry.processBinary.toLower();if(binary.endsWith(".exe"))binary.chop(4);if(stem==binary)shared=true;}
+    if(!executable.match(value).hasMatch() || reserved.contains(stem) || stem.startsWith("python") || shared) {
       if(error) *error = tr("Use exact agent executable names, such as myagent.exe. Paths, wildcards, browsers, system processes and shared runtimes are not allowed.");
       return false;
     }
@@ -352,7 +368,7 @@ QString AiAgentBlocker::matchBlockedAgentKey(const QString& processName,
 
   for(const AiAgentSpec& spec : specs()) {
     const bool allowed = policyMap.value(spec.key, true);
-    if(allowed) {
+    if(allowed || !spec.processControl) {
       continue;
     }
 
@@ -383,6 +399,7 @@ bool AiAgentBlocker::isAllowed(const QString& key) const {
 }
 
 void AiAgentBlocker::setAgentAllowed(const QString& key, bool allowed) {
+  if(!allowed){for(const auto& spec:specs())if(spec.key==key && !spec.processControl)return;}
   if(!m_policy.contains(key))
     return;
   if(m_policy.value(key) == allowed)
@@ -442,7 +459,7 @@ void AiAgentBlocker::start(int intervalMs) {
 QJsonObject AiAgentBlocker::managementSnapshot() const {
   QJsonArray agents;
   for(const auto& spec : specs()) agents.append(QJsonObject{
-      {"key", spec.key}, {"name", spec.name}, {"executables", spec.matchExecutables.join(", ")},
+      {"key", spec.key}, {"name", spec.name}, {"executables", spec.processBinary}, {"processControl",spec.processControl},{"priority",spec.category},{"note",spec.description},
       {"custom", isCustomAgent(spec.key)}, {"allowed", isAllowed(spec.key)}});
   const QJsonObject policy{{"agents",agents},{"enforcementEnabled",m_enforcementEnabled}};
   const auto revision=QCryptographicHash::hash(QJsonDocument(policy).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
@@ -463,6 +480,7 @@ QJsonObject AiAgentBlocker::applyManagementCommand(const QJsonObject& command) {
   for(const auto& spec : specs()) if(spec.key == key) known = true;
   QString error;
   if(op == "policy" && known && command.value("allowed").isBool()) {
+    for(const auto& spec:specs())if(spec.key==key && !spec.processControl && !command.value("allowed").toBool())return result(false,tr("이 항목은 공용 프로세스이므로 이름만으로 차단할 수 없습니다. 비고의 조건별 통제가 필요합니다."));
     setAgentAllowed(key, command.value("allowed").toBool());
     if(!command.value("allowed").toBool())setEnforcementEnabled(true);
   } else if(op == "enforcement" && command.value("enabled").isBool()) {
@@ -653,7 +671,7 @@ void AiAgentBlocker::setEnforcementEnabled(bool enabled) {
 
 int AiAgentBlocker::blockedCount(const QJsonObject& state) {
   int count=0;
-  for(const auto& value:state.value("agents").toArray())if(value.toObject().value("allowed").isBool() && !value.toObject().value("allowed").toBool())++count;
+  for(const auto& value:state.value("agents").toArray())if(value.toObject().value("allowed").isBool() && !value.toObject().value("allowed").toBool() && value.toObject().value("processControl").toBool(true))++count;
   return count;
 }
 QString AiAgentBlocker::enforcementStatus(const QJsonObject& state) {

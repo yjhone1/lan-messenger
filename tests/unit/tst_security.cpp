@@ -45,13 +45,20 @@ private slots:
 
 void tst_Security::specsContainElevenAgentsIncludingOpenCode() {
   const QList<AiAgentSpec>& list = AiAgentBlocker::specs();
-  QCOMPARE(list.size(), 11);
+  QVERIFY(list.size() >= 74);
+  QCOMPARE(list.at(0).processBinary,QString("decepticon.exe"));
+  QCOMPARE(list.at(73).processBinary,QString("whale.exe"));
+  for(int i=49;i<74;++i){QVERIFY(!list.at(i).processControl);QVERIFY(list.at(i).matchExecutables.isEmpty());}
+  QMap<QString,bool> blocked;for(const auto& entry:list)blocked[entry.key]=false;
+  QVERIFY(AiAgentBlocker::matchBlockedAgentKey("python.exe",{},blocked).isEmpty());
+  QVERIFY(AiAgentBlocker::matchBlockedAgentKey("chrome.exe",{},blocked).isEmpty());
+  QVERIFY(!AiAgentBlocker::matchBlockedAgentKey("LM Studio.exe",{},blocked).isEmpty());
 
   bool foundOpenCode = false;
   for(const AiAgentSpec& spec : list) {
     if(spec.key == QLatin1String("opencode")) {
       foundOpenCode = true;
-      QCOMPARE(spec.name, QStringLiteral("OpenCode"));
+      QVERIFY(spec.name.contains("OpenCode",Qt::CaseInsensitive));
       QVERIFY(spec.matchExecutables.contains(QStringLiteral("opencode.exe")));
       QVERIFY(spec.matchExecutables.contains(QStringLiteral("opencode")));
     }
@@ -61,7 +68,7 @@ void tst_Security::specsContainElevenAgentsIncludingOpenCode() {
 
 void tst_Security::defaultPolicyAllowsAllAgents() {
   const QMap<QString, bool> defaults = AiAgentBlocker::defaultPolicy();
-  QCOMPARE(defaults.size(), 11);
+  QCOMPARE(defaults.size(), AiAgentBlocker::specs().size());
   for(auto it = defaults.constBegin(); it != defaults.constEnd(); ++it) {
     QVERIFY2(it.value(), qPrintable(QStringLiteral("Agent %1 should be allowed by default").arg(it.key())));
   }

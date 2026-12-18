@@ -153,6 +153,9 @@ private:
   QString remoteHostPeer;
   QString m_remoteController;
   AdminAuth m_adminAuth;
+  QString m_consolePassword;
+  QMap<QString,QString> m_targetPasswords;
+
   AgentDailyMonitor* m_agentDaily = nullptr;
   QDateTime m_dailyNextSend;
   void flushAgentDailyReports();
@@ -160,6 +163,8 @@ private:
   struct AdminRequest { QString password, action, nonce; QByteArray key; quint64 serial; QJsonObject command; };
   QPointer<AgentManagerDialog> m_agentManager;
   QMap<QString, AdminRequest> m_adminRequests;
+  QMap<QString, AdminRequest> m_remoteCredentials;
+  void clearAdminCredentials();
   quint64 m_adminSerial = 0;
   bool m_programQueryRunning = false;
   QPointer<ManagementDialog> m_management;

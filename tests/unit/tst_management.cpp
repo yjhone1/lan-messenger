@@ -93,6 +93,17 @@ private slots:
     QVERIFY(dialog.agentsView()->findChild<QPlainTextEdit*>("agentScanDetails")->toPlainText().isEmpty());
     settings.remove("Management/AgentDailyReports");settings.sync();
   }
+  void scanCancellationRestoresControlsAndDiscardsLateReply() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    User peer;peer.id="cancel-peer";peer.name="Cancel";peer.address="192.168.10.25";
+    dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    QSignalSpy queries(&dialog,&ManagementDialog::operationRequested),cancelled(&dialog,&ManagementDialog::cancelInspection),notifications(&dialog,&ManagementDialog::manualScanNotification);
+    auto* scan=dialog.agentsView()->findChild<QPushButton*>("agentScanNow");auto* cancel=dialog.agentsView()->findChild<QPushButton*>("agentScanCancel");
+    QVERIFY(scan->isEnabled());QVERIFY(!cancel->isEnabled());scan->click();QCOMPARE(queries.size(),1);QVERIFY(cancel->isEnabled());
+    const auto generation=queries.first()[1].toULongLong();cancel->click();QCOMPARE(cancelled.size(),1);QVERIFY(scan->isEnabled());QVERIFY(!cancel->isEnabled());
+    auto result=AgentDailyMonitor::inspectNow({},[](const QList<AiAgentSpec>&){return QJsonObject{{"ok",true},{"matches",QJsonArray()}};});
+    dialog.result(peer.id,generation,result);QCOMPARE(notifications.size(),0);QVERIFY(dialog.agentsView()->findChild<QPlainTextEdit*>("agentScanDetails")->toPlainText().contains("취소"));
+  }
   void automaticRosterNeedsNoRegistrationAndDropsDepartedPeers() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     QVERIFY(dialog.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));

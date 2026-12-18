@@ -101,6 +101,7 @@ QJsonObject AgentDailyMonitor::collect(const QList<AiAgentSpec>& specs) {
   bool truncated = false;
   const auto add = [&](const QString& executable) {
     for(const auto& spec : specs) {
+      if(!spec.processControl)continue;
       bool found = false;
       for(const auto& expected : spec.matchExecutables)
         if(executable.compare(expected, Qt::CaseInsensitive) == 0) { found = true; break; }

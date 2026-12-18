@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.14'
+  LMC_VERSION: '1.4.0.15'
 
 jobs:
   build-win64:
@@ -607,23 +607,14 @@ jobs:
           target_commitish: "${{ github.sha }}"
           name: "LAN Messenger v${{ env.LMC_VERSION }} Windows Release (32/64-bit Universal)"
           body: |
-            LAN Messenger v${{ env.LMC_VERSION }} — 관리자 지금 검사·차단 대상 없음 표시 (PR #14).
-            - 212 관리자 PC의 AI 에이전트 설정에 지금 검사 · 결과/알림 확인 버튼을 추가했습니다.
-            - 대상 비밀번호로 인증한 뒤 현재 실행 중인 에이전트를 즉시 검사합니다. 발견 항목이 없어도 검사 시각과 발견 없음 결과·알림을 표시합니다.
-            - 일일 검사를 완료한 날에도 즉시 검사를 반복할 수 있으며 오전 9시 일정·일일 결과·전송 대기·차단 정책을 변경하지 않습니다.
-            - AI 검사 알림 탭에서 일일 검사와 지금 검사 결과를 구분합니다. 즉시 검사 실패·시간 초과·검증 실패는 발견 없음과 구분합니다.
-            - 모든 항목이 허용이면 3초 차단 켜짐 대신 차단 대상 없음을 표시합니다. 차단 항목이 있으면 켜짐/꺼짐과 개수를 표시합니다.
-            - 양쪽 실제 192.168.x.x 연결 및 실제 212 요청 출발지 제한과 비밀번호 인증을 유지합니다. 대상 PC에는 검사 팝업을 표시하지 않습니다.
-            - 즉시 검사는 관리자와 대상 PC 모두 v1.4.0.14로 업데이트해야 합니다. 미지원 대상은 업데이트 안내를 표시합니다.
-            - 앱·설치 파일·Windows 파일 버전은 모두 1.4.0.14입니다.
+            LAN Messenger v${{ env.LMC_VERSION }}
 
-            Windows 32-bit & 64-bit Universal Support.
-            - **Universal Installer (Recommended / Win7~Win11, 32/64-bit Auto)**: `lmc-${{ env.LMC_VERSION }}-win-setup.exe`
-              - Automatically selects **64-bit (Qt ${{ env.QT6_VERSION }})** on 64-bit Windows 10/11 and **32-bit Compat (Qt ${{ env.QT5_VERSION }})** on Windows 7 SP1 / 8 / 8.1 or 32-bit systems.
-              - Automatically checks and installs missing **Visual C++ 2015-2022 Redistributable** & **Windows 7 Universal CRT (KB2999226)** prerequisites (with app-local fallback DLLs bundled).
-            - **Standalone Windows x64 Installer (Win10/11)**: `lmc-${{ env.LMC_VERSION }}-win64.exe`
-            - **Standalone Windows x86 Installer (Win7 SP1+ Compat)**: `lmc-${{ env.LMC_VERSION }}-win32.exe`
-            - **Portable ZIPs**: `lan-messenger-windows-x64.zip`, `lan-messenger-windows-x86.zip`
+            - 관리 화면과 에이전트 목록을 정리했습니다.
+            - 연결 안정성과 검사 처리를 개선했습니다.
+            - Windows 32비트·64비트 설치 파일을 제공합니다.
+
+            권장 설치 파일: `lmc-${{ env.LMC_VERSION }}-win-setup.exe`
+            양쪽 PC를 같은 버전으로 업데이트하십시오.
           files: |
             lmc-${{ env.LMC_VERSION }}-win-setup.exe
             lmc-${{ env.LMC_VERSION }}-win64.exe

@@ -162,12 +162,12 @@ bool ManagementAccess::setRole(const QString& controller, const QString& value) 
   return settings.status() == QSettings::NoError;
 }
 bool ManagementAccess::readOperation(const QString& op) {
-  return QStringList{"health", "processes", "services", "audit", "updates", "agent-scan"}.contains(op);
+  return QStringList{"health", "processes", "services", "audit", "updates", "agent-scan", "credential-read"}.contains(op);
 }
 bool ManagementAccess::permitted(const QString& value, const QString& op) {
   if(readOperation(op))
     return value == "read" || value == "write";
-  return value == "write" && QStringList{"kill", "service-start", "service-stop", "service-restart", "lock", "restart", "shutdown", "cancel-power", "update"}.contains(op);
+  return value == "write" && QStringList{"kill", "service-start", "service-stop", "service-restart", "lock", "restart", "shutdown", "cancel-power", "update", "credential-write"}.contains(op);
 }
 bool ManagementAccess::permittedAction(const QString& value, const QString& action) {
   if(!QStringList{"remote", "diagnostics", "installed-programs", "agents-read", "agents-write"}.contains(action))

@@ -39,6 +39,7 @@ struct AiAgentSpec {
   QString description;
   QStringList matchExecutables;
   QStringList matchCmdSignatures;
+  bool processControl = true;
 };
 
 class AiAgentBlocker : public QObject {

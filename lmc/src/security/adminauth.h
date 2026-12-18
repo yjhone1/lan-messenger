@@ -13,6 +13,10 @@ public:
   static bool configured();
   static bool verifyLocalPassword(const QString& password);
   static bool setPassword(const QString& password, const QString& currentPassword = {});
+  static QString defaultManagedPassword();
+  static bool initializeManagedPassword(bool replaceExisting = false);
+  static bool replaceManagedPassword(const QString& password);
+  static QString managedPassword();
   static QByteArray derive(const QString& password, const QByteArray& salt);
   static QByteArray context(const QString& requester, const QString& target,
                             const QString& action, const QString& nonce);

@@ -21,6 +21,7 @@ public:
   void setScanStatus(const QString& text);
 signals:
   void scanRequested();
+  void scanCancelled();
   void operationRequested(const QJsonObject& command);
 private:
   void submit(QJsonObject command);
@@ -33,6 +34,8 @@ private:
   QLabel* m_status;
   QLabel* m_modeStatus;
   QPushButton* m_scan;
+  QPushButton* m_cancelScan;
+  bool m_scanPending=false;
   QPlainTextEdit* m_scanDetails;
   AdminViewSession* m_scanSession;
   QJsonObject m_lastScan;

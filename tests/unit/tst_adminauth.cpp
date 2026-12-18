@@ -3,6 +3,7 @@
 #include <QTemporaryDir>
 #include <QJsonDocument>
 #include "security/adminauth.h"
+#include "security/admincredentials.h"
 #include "core/trace.h"
 #include <QFile>
 #include "security/adminaudit.h"
@@ -16,6 +17,25 @@ class TstAdminAuth : public QObject {
   const QString password = "admin-test-passphrase-2026";
   QTemporaryDir settings;
 private slots:
+  void targetCredentialsNeverFallBackToPlaintext() {
+    const QString secret="fixture-managed-secret-2026";
+    const auto protectedValue=AdminCredentials::protect(secret.toUtf8());
+#ifdef Q_OS_WIN
+    QVERIFY(!protectedValue.isEmpty());
+    QVERIFY(!protectedValue.contains(secret.toUtf8()));
+    QCOMPARE(AdminCredentials::unprotect(protectedValue),secret.toUtf8());
+    auto corrupt=protectedValue;corrupt[0]=char(corrupt[0]^1);
+    QVERIFY(AdminCredentials::unprotect(corrupt).isEmpty());
+    QVERIFY(AdminCredentials::remember("fixture-one",secret));
+    QCOMPARE(AdminCredentials::recall("fixture-one"),secret);
+    QVERIFY(AdminCredentials::recall("fixture-two").isEmpty());
+    AdminCredentials::forget("fixture-one");
+    QVERIFY(AdminCredentials::recall("fixture-one").isEmpty());
+#else
+    QVERIFY(protectedValue.isEmpty());
+    QVERIFY(!AdminCredentials::remember("fixture-one",secret));
+#endif
+  }
   void initTestCase() {
     QVERIFY(settings.isValid());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
@@ -23,7 +43,25 @@ private slots:
   }
   void init() {
     lmcSettings local;
-    local.remove("Security/AdminSalt"); local.remove("Security/AdminVerifier"); local.sync();
+    local.remove("Security/ManagedCredentialVersion");local.remove("Security/ManagedPassword");local.remove("Security/AdminSalt"); local.remove("Security/AdminVerifier"); local.sync();
+  }
+  void managedDefaultPreservesExistingAndRotates() {
+    QVERIFY(AdminAuth::setPassword(password));
+    QVERIFY(AdminAuth::initializeManagedPassword(false));
+    QVERIFY(AdminAuth::verifyLocalPassword(password));
+    QVERIFY(!AdminAuth::verifyLocalPassword(AdminAuth::defaultManagedPassword()));
+    QVERIFY(AdminAuth::initializeManagedPassword(true));
+    QVERIFY(AdminAuth::verifyLocalPassword(AdminAuth::defaultManagedPassword()));
+    QVERIFY(AdminAuth::replaceManagedPassword("changed-managed-password"));
+    QVERIFY(AdminAuth::initializeManagedPassword(true));
+    QVERIFY(AdminAuth::verifyLocalPassword("changed-managed-password"));
+    QVERIFY(AdminAuth::replaceManagedPassword(AdminAuth::defaultManagedPassword()));
+    QVERIFY(AdminAuth::verifyLocalPassword(AdminAuth::defaultManagedPassword()));
+#ifdef Q_OS_WIN
+    QCOMPARE(AdminAuth::managedPassword(),AdminAuth::defaultManagedPassword());
+#else
+    QVERIFY(AdminAuth::managedPassword().isEmpty());
+#endif
   }
   void unconfiguredFailsClosed() {
     AdminAuth auth;
@@ -38,8 +76,8 @@ private slots:
     const auto valid=auth.challenge("peer","target","diagnostics");
     QVERIFY(!valid.value("nonce").toString().isEmpty());
     const auto wait=auth.challenge("peer","target","diagnostics");
-    QCOMPARE(wait.value("error").toString(),QString("retry-wait"));
-    QCOMPARE(wait.value("retryAfterMs").toInt(),1000);
+    QVERIFY(!wait.value("nonce").toString().isEmpty());
+    QVERIFY(wait.value("nonce")!=valid.value("nonce"));
     now+=1000;
     QVERIFY(!auth.challenge("peer","target","diagnostics").value("nonce").toString().isEmpty());
   }
