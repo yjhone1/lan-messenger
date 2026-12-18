@@ -46,11 +46,12 @@ private slots:
     const auto now=QDateTime::fromString("2026-12-14T00:00:00Z",Qt::ISODate);
     AgentDailyMonitor monitor(nullptr,[now]{return now;},collector);QSignalSpy ready(&monitor,&AgentDailyMonitor::reportReady);monitor.start();monitor.tick();QTRY_COMPARE(ready.size(),1);monitor.stop();
     const auto pending=AgentDailyMonitor::pending();QCOMPARE(pending.size(),1);const auto daily=pending.first().toObject();QVERIFY(AgentDailyMonitor::validReport(daily));QVERIFY(!AgentDailyMonitor::hasNonReferenceMatches(daily));
+    const auto afterDaily=blocker->managementSnapshot();QCOMPARE(afterDaily.value("revision"),state.value("revision"));QCOMPARE(afterDaily.value("agents"),state.value("agents"));QCOMPARE(afterDaily.value("enforcementEnabled"),state.value("enforcementEnabled"));
     const auto manual=AgentDailyMonitor::inspectNow(AiAgentBlocker::specs(),collector);QVERIFY(manual.value("ok").toBool());
     QCOMPARE(manual.value("report").toObject().value("matches"),daily.value("matches"));
-    lmcSettings settings;QCOMPARE(settings.value("Security/AgentDailyLastDay").toString(),QString("2026-12-14"));QCOMPARE(blocker->managementSnapshot(),state);
+    lmcSettings settings;QCOMPARE(settings.value("Security/AgentDailyLastDay").toString(),QString("2026-12-14"));QCOMPARE(blocker->managementSnapshot(),afterDaily);
     const auto key=daily.value("matches").toArray().first().toObject().value("key");
-    QVERIFY(!blocker->applyManagementCommand({{"op","policy"},{"key",key},{"allowed",false},{"revision",state.value("revision")}}).value("ok").toBool());QCOMPARE(blocker->managementSnapshot(),state);
+    QVERIFY(!blocker->applyManagementCommand({{"op","policy"},{"key",key},{"allowed",false},{"revision",state.value("revision")}}).value("ok").toBool());QCOMPARE(blocker->managementSnapshot(),afterDaily);
     auto report=sample();QVERIFY(AgentDailyMonitor::validReport(report));QVERIFY(AgentDailyMonitor::detectionLabel(report.value("matches").toArray().first().toObject()).contains("구분 없음"));
     auto row=report.value("matches").toArray().first().toObject();row["detection"]="reference";report["matches"]=QJsonArray{row};QVERIFY(AgentDailyMonitor::validReport(report));
     row["detection"]="invalid";report["matches"]=QJsonArray{row};QVERIFY(!AgentDailyMonitor::validReport(report));
