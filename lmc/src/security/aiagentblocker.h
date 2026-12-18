@@ -70,6 +70,9 @@ public:
   bool removeCustomAgent(const QString& key);
   static bool isCustomAgent(const QString& key);
   static bool validateCustomAgent(AiAgentSpec& spec, QString* error);
+  static int controlGroup(const AiAgentSpec& spec);
+  static QString controlGroupLabel(int group);
+  static QString controlLabel(const QJsonObject& entry);
 
   QString serializedPolicy() const;
   void applySerializedPolicy(const QString& serialized);

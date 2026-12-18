@@ -151,7 +151,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   new QVBoxLayout(m_agentPage);
   m_tabs->addTab(m_agentPage, tr("AI 에이전트 설정"));
   auto* discoveries=page(tr("AI 검사 알림"));
-  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)의 일일 발견 보고와 지금 검사 결과입니다. 설치된 전체 프로그램 목록이나 현재 실행 상태를 증명하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
+  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)는 1·2·3번만, 지금 검사는 1~4번 모두 검사합니다. 3·4번은 참고용 감지입니다. 참고용 감지는 공용 실행 파일의 실행 여부이며 AI 사용을 확정하지 않고 자동 차단하지 않습니다. 설치된 전체 프로그램 목록을 뜻하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
   dailyNotice->setObjectName("agentDailyNotice");discoveries->addWidget(dailyNotice);
   m_dailyReports=table(discoveries,{tr("검사 시각 (한국시간)"),tr("대상 PC"),tr("IP"),tr("발견 에이전트·실행 파일"),tr("검사 구분")});
   m_dailyReports->setObjectName("agentDailyReports");
@@ -173,7 +173,16 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   auto* catalogNotice=new QLabel(tr("Ctrl 또는 Shift로 여러 행을 선택할 수 있습니다. 선택 항목 추가 및 차단은 확인 후 차단합니다. 기존 실행 파일은 해당 설정으로 이동하고, 없는 전용 실행 파일은 허용 상태로 추가할 수 있습니다. 공용 프로세스·도메인 권고는 별도 통제가 필요한 참고 항목입니다."),this);catalogNotice->setTextFormat(Qt::PlainText);reference->addWidget(catalogNotice);
   auto* catalogSearch=new QLineEdit(this);catalogSearch->setObjectName("agentReferenceSearch");catalogSearch->setPlaceholderText(tr("기준표 이름·실행 파일·도메인 검색"));reference->addWidget(catalogSearch);
   m_catalogTable=new QTableWidget(0,3,this);m_catalogTable->setObjectName("agentCatalogReference");m_catalogTable->setHorizontalHeaderLabels({tr("이름 / 연관 도구"),tr("실행 파일 / 참고 항목"),tr("출처")});
-  m_catalogTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);m_catalogTable->setSelectionBehavior(QAbstractItemView::SelectRows);m_catalogTable->setSelectionMode(QAbstractItemView::ExtendedSelection);m_catalogTable->setEditTriggers(QAbstractItemView::NoEditTriggers);reference->addWidget(m_catalogTable);
+  m_catalogTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);m_catalogTable->setSelectionBehavior(QAbstractItemView::SelectRows);m_catalogTable->setSelectionMode(QAbstractItemView::ExtendedSelection);m_catalogTable->setEditTriggers(QAbstractItemView::NoEditTriggers);auto* selectionButtons=new QHBoxLayout;
+  auto* selectAll=new QPushButton(tr("전체 선택"),this);selectAll->setObjectName("agentReferenceSelectAll");
+  auto* clearSelection=new QPushButton(tr("선택 해제"),this);clearSelection->setObjectName("agentReferenceClearSelection");
+  selectAll->setToolTip(tr("검색 결과에 표시된 항목만 선택합니다."));
+  selectionButtons->addWidget(selectAll);selectionButtons->addWidget(clearSelection);selectionButtons->addStretch();reference->addLayout(selectionButtons);reference->addWidget(m_catalogTable);
+  connect(selectAll,&QPushButton::clicked,this,[this]{
+    QItemSelection rows;for(int row=0;row<m_catalogTable->rowCount();++row)if(!m_catalogTable->isRowHidden(row))rows.select(m_catalogTable->model()->index(row,0),m_catalogTable->model()->index(row,m_catalogTable->columnCount()-1));
+    m_catalogTable->selectionModel()->select(rows,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+  });
+  connect(clearSelection,&QPushButton::clicked,m_catalogTable,&QTableWidget::clearSelection);
   m_catalogDetails=new QPlainTextEdit(this);m_catalogDetails->setObjectName("agentCatalogDetails");m_catalogDetails->setReadOnly(true);m_catalogDetails->setMaximumHeight(190);reference->addWidget(m_catalogDetails);
   m_catalogImport=new QPushButton(tr("설정에서 열기 / 항목 추가…"),this);m_catalogImport->setObjectName("agentCatalogImport");reference->addWidget(m_catalogImport);
   auto* batchBlock=new QPushButton(tr("선택 항목 추가 및 차단…"),this);batchBlock->setObjectName("agentCatalogBatchBlock");reference->addWidget(batchBlock);
@@ -188,7 +197,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
     for(int col=0;col<3;++col){auto* item=new QTableWidgetItem(fields[col]);item->setData(Qt::UserRole,entry);item->setToolTip(entry.value("details").toString());m_catalogTable->setItem(row,col,item);}
   }
   connect(m_catalogTable,&QTableWidget::itemSelectionChanged,this,&ManagementDialog::updateCatalogControls);
-  connect(catalogSearch,&QLineEdit::textChanged,this,[this](const QString& query){for(int row=0;row<m_catalogTable->rowCount();++row){bool match=false;for(int col=0;col<3;++col)match=match||m_catalogTable->item(row,col)->text().contains(query,Qt::CaseInsensitive);m_catalogTable->setRowHidden(row,!match);}if(m_catalogTable->currentRow()>=0 && m_catalogTable->isRowHidden(m_catalogTable->currentRow()))m_catalogTable->clearSelection();});
+  connect(catalogSearch,&QLineEdit::textChanged,this,[this](const QString& query){for(int row=0;row<m_catalogTable->rowCount();++row){bool match=false;for(int col=0;col<3;++col)match=match||m_catalogTable->item(row,col)->text().contains(query,Qt::CaseInsensitive);m_catalogTable->setRowHidden(row,!match);}if(m_catalogTable->currentRow()>=0 && m_catalogTable->isRowHidden(m_catalogTable->currentRow()))m_catalogTable->clearSelection();updateCatalogControls();});
   connect(m_catalogImport,&QPushButton::clicked,this,[this]{if(m_expired || m_target.isEmpty() || !m_agents || m_catalogTable->selectedItems().isEmpty())return;QJsonArray entries;for(const auto& index:m_catalogTable->selectionModel()->selectedRows())if(!m_catalogTable->isRowHidden(index.row()))entries.append(m_catalogTable->item(index.row(),0)->data(Qt::UserRole).toJsonObject());m_tabs->setCurrentWidget(m_agentPage);if(entries.size()==1)m_agents->importCatalogEntry(entries.first().toObject());else m_agents->importCatalogEntries(entries,false);});
   updateCatalogControls();
   auto* authentication = page(tr("인증 안내"));
@@ -347,7 +356,7 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
       const int count=report.value("matches").toArray().size();
       m_status->setText(data.value("message").toString()+(saved<0?tr(" 알림 기록 저장에는 실패했습니다."):QString()));
       m_resultSession->begin();refreshDailyReports();
-      if(saved!=0)emit manualScanNotification(tr("%1 (%2) 지금 검사 완료: %3").arg(user.name,user.address,count?tr("발견 항목 %1개").arg(count):tr("발견 없음")),count>0);
+      if(saved!=0)emit manualScanNotification(tr("%1 (%2) 지금 검사 완료: %3").arg(user.name,user.address,AgentDailyMonitor::reportSummary(report)),AgentDailyMonitor::hasNonReferenceMatches(report));
       AdminAudit::record("agent-manual","read",QString("Immediate scan reply received; matching entries=%1").arg(count));
     } else m_status->setText(data.value("ok").toBool()?tr("지금 검사 결과 검증 실패"):data.value("message").toString(tr("지금 검사 실패")));
     return;
@@ -469,7 +478,7 @@ void ManagementDialog::refreshDailyReports() {
     const auto report=reports[i].toObject();
     auto payload=report;payload.remove("peer");payload.remove("peerName");payload.remove("address");
     if(!AgentDailyMonitor::validReport(payload))continue;
-    QStringList matches;for(const auto& v:report.value("matches").toArray()){const auto m=v.toObject();matches<<m.value("name").toString()+" / "+m.value("executable").toString()+QString(" (%1)").arg(m.value("count").toInt());}
+    QStringList matches;for(const auto& v:report.value("matches").toArray()){const auto m=v.toObject();matches<<AgentDailyMonitor::detectionLabel(m)+" / "+m.value("name").toString()+" / "+m.value("executable").toString()+QString(" (%1)").arg(m.value("count").toInt());}
     if(matches.isEmpty())matches<<tr("발견 없음");
     if(report.value("truncated").toBool())matches<<tr("일부 항목 생략");
     const auto time=QDateTime::fromString(report.value("time").toString(),Qt::ISODateWithMs).toOffsetFromUtc(9*3600).toString("yyyy-MM-dd HH:mm:ss");
@@ -481,6 +490,9 @@ void ManagementDialog::refreshDailyReports() {
 }
 
 void ManagementDialog::updateCatalogControls() {
+  bool visible=false;for(int row=0;row<m_catalogTable->rowCount();++row)visible=visible||!m_catalogTable->isRowHidden(row);
+  findChild<QPushButton*>("agentReferenceSelectAll")->setEnabled(visible);
+  findChild<QPushButton*>("agentReferenceClearSelection")->setEnabled(!m_catalogTable->selectedItems().isEmpty());
   const int row=m_catalogTable->currentRow();const bool selected=row>=0 && !m_catalogTable->selectedItems().isEmpty();
   const auto entry=selected?m_catalogTable->item(row,0)->data(Qt::UserRole).toJsonObject():QJsonObject();
   bool applicable=false;for(const auto& index:m_catalogTable->selectionModel()->selectedRows())if(!m_catalogTable->isRowHidden(index.row()) && !m_catalogTable->item(index.row(),0)->data(Qt::UserRole).toJsonObject().value("domain").toBool())applicable=true;

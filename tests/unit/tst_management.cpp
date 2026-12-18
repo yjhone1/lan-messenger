@@ -36,6 +36,30 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void controlColumnUnifiesLegacyTypesWithoutChangingPolicies() {
+    AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});QSignalSpy operations(&agents,&AgentManagerDialog::operationRequested);
+    QJsonArray entries;for(const auto& category:QStringList{"autonomous","coding","system-control","custom"})entries.append(QJsonObject{{"key",category},{"name",category},{"priority",category},{"custom",category=="custom"},{"processControl",true},{"allowed",true}});
+    agents.setResult({{"ok",true},{"state",QJsonObject{{"revision","fixture"},{"agents",entries},{"enforcementEnabled",false}}}});auto* table=agents.findChild<QTableWidget*>("agentManagerTable");
+    const QStringList labels{"2. 단독 차단 (자율 작업)","2. 단독 차단 (코딩)","2. 단독 차단 (시스템 조작)","2. 단독 차단 (사용자 추가)"};
+    for(int row=0;row<labels.size();++row){QCOMPARE(table->item(row,3)->text(),labels[row]);QCOMPARE(table->item(row,2)->text(),QString("허용"));}QCOMPARE(operations.size(),0);
+  }
+  void referenceScanIsSeparatedInDetailsReportsAndNotifications_data() {
+    QTest::addColumn<bool>("mixed");QTest::newRow("reference-only") << false;QTest::newRow("mixed") << true;
+  }
+  void referenceScanIsSeparatedInDetailsReportsAndNotifications() {
+    QFETCH(bool,mixed);lmcSettings settings;settings.remove("Management/AgentDailyReports");settings.sync();
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});User peer;peer.id="reference-fixture";peer.name="Fixture";peer.address="192.168.1.2";dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    QSignalSpy queries(&dialog,&ManagementDialog::operationRequested),notifications(&dialog,&ManagementDialog::manualScanNotification);
+    dialog.agentsView()->findChild<QPushButton*>("agentScanNow")->click();QCOMPARE(queries.size(),1);
+    QJsonArray matches{QJsonObject{{"key","reference"},{"name","Shared runtime"},{"executable","python.exe"},{"count",2},{"detection","reference"}}};
+    if(mixed)matches.append(QJsonObject{{"key","dedicated"},{"name","Dedicated"},{"executable","fixture.exe"},{"count",1},{"detection","dedicated"}});
+    const auto result=AgentDailyMonitor::inspectNow({},[matches](const QList<AiAgentSpec>&){return QJsonObject{{"ok",true},{"matches",matches}};});
+    dialog.result(peer.id,queries.first()[1].toULongLong(),result);QCOMPARE(notifications.size(),1);QCOMPARE(notifications.first()[1].toBool(),mixed);
+    const auto text=dialog.agentsView()->findChild<QPlainTextEdit*>("agentScanDetails")->toPlainText();QVERIFY(text.contains("참고용 감지 · 자동 차단 제외"));QVERIFY(text.contains("AI 사용 확정"));
+    auto* table=dialog.findChild<QTableWidget*>("agentDailyReports");QCOMPARE(table->rowCount(),1);QVERIFY(table->item(0,3)->text().contains("참고용 감지"));
+    if(mixed){QVERIFY(text.contains("전용 실행 파일 감지"));QVERIFY(table->item(0,3)->text().contains("전용 실행 파일 감지"));}
+    settings.remove("Management/AgentDailyReports");settings.sync();
+  }
   void settingsPolicyBatchUsesVisibleRowsAndStableKeys_data() {
     QTest::addColumn<bool>("allowed");
     QTest::newRow("allow") << true;
@@ -50,7 +74,8 @@ private slots:
     const auto response=[&](const QString& revision){return QJsonObject{{"ok",true},{"state",QJsonObject{{"revision",revision},{"enforcementEnabled",true},{"agents",registered}}}};};
     agents.setResult(response("r1"));auto* table=agents.findChild<QTableWidget*>("agentManagerTable");
     QCOMPARE(table->selectionMode(),QAbstractItemView::ExtendedSelection);
-    table->selectAll();table->setRowHidden(3,true);
+    table->setRowHidden(3,true);agents.findChild<QPushButton*>("agentManagerSelectAll")->click();
+    QCOMPARE(table->selectionModel()->selectedRows().size(),3);
     QVERIFY(!agents.findChild<QPushButton*>("agentManagerEdit")->isEnabled());
     QVERIFY(!agents.findChild<QPushButton*>("agentManagerRemove")->isEnabled());
     auto* action=agents.findChild<QPushButton*>(allowed?"agentManagerAllow":"agentManagerBlock");QVERIFY(action->isEnabled());action->click();
@@ -63,7 +88,7 @@ private slots:
     agents.setResult(response("r2"));QTRY_COMPARE(requests.size(),2);command=requests.last()[0].toJsonObject();
     QCOMPARE(command.value("key").toString(),QString("two"));QCOMPARE(command.value("allowed").toBool(),allowed);QCOMPARE(command.value("revision").toString(),QString("r2"));
     agents.setResult(response("r3"));QTRY_VERIFY(agents.findChild<QLabel*>("agentManagerStatus")->text().contains("완료"));QCOMPARE(requests.size(),2);
-    table->clearSelection();QVERIFY(!action->isEnabled());
+    agents.findChild<QPushButton*>("agentManagerClearSelection")->click();QVERIFY(table->selectedItems().isEmpty());QVERIFY(!action->isEnabled());
     table->selectRow(2);QVERIFY(!agents.findChild<QPushButton*>("agentManagerBlock")->isEnabled());QVERIFY(!agents.findChild<QPushButton*>("agentManagerAllow")->isEnabled());
   }
   void settingsPolicyBatchHonoursSearchAndOnlyEditsOneSelectedCustomItem() {
@@ -85,7 +110,10 @@ private slots:
     table->item(1,0)->setData(Qt::UserRole,QJsonObject{{"executables",QJsonArray{"new-b.exe"}}});
     table->selectionModel()->select(table->model()->index(0,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
     table->selectionModel()->select(table->model()->index(1,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
-    QCOMPARE(table->selectionModel()->selectedRows().size(),2);table->setRowHidden(1,true);
+    QCOMPARE(table->selectionModel()->selectedRows().size(),2);
+    dialog.findChild<QPushButton*>("agentReferenceClearSelection")->click();QVERIFY(table->selectedItems().isEmpty());
+    for(int row=1;row<table->rowCount();++row)table->setRowHidden(row,true);
+    dialog.findChild<QPushButton*>("agentReferenceSelectAll")->click();QCOMPARE(table->selectionModel()->selectedRows().size(),1);
     dialog.findChild<QPushButton*>("agentCatalogBatchBlock")->click();
     dialog.agentsView()->setResult({{"ok",true},{"state",QJsonObject{{"revision","r1"},{"enforcementEnabled",false},{"agents",QJsonArray()}}}});
     auto* preview=dialog.agentsView()->findChild<QDialog*>("agentBatchPreview");QVERIFY(preview);QVERIFY(preview->findChild<QPlainTextEdit*>("agentBatchPreviewDetails")->toPlainText().contains("new-a.exe"));QVERIFY(!preview->findChild<QPlainTextEdit*>("agentBatchPreviewDetails")->toPlainText().contains("new-b.exe"));

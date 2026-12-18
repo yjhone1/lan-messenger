@@ -29,7 +29,7 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   setWindowTitle(tr("AI 에이전트 관리 — %1").arg(name));
   resize(800, 540);
   auto* layout = new QVBoxLayout(this);
-  auto* notice = new QLabel(tr("대상: %1\n212 관리자 창에서 로그인한 인증을 사용합니다. 기본은 매일 오전 9시(한국시간) 실행 중인 에이전트를 검사해 212번에 알립니다. 선택 항목 차단 또는 3초 차단 시작을 인증하면 주기적으로 종료를 시도합니다. 추가·수정한 항목은 허용으로 저장됩니다.").arg(name), this);
+  auto* notice = new QLabel(tr("대상: %1\n212 관리자 창에서 로그인한 인증을 사용합니다. 매일 오전 9시(한국시간)는 1·2·3번을, 지금 검사는 1~4번 모두 검사합니다. 3·4번은 참고용으로 감지하며 자동 차단하지 않습니다. 선택 항목 차단 또는 3초 차단 시작을 인증하면 주기적으로 종료를 시도합니다. 추가·수정한 항목은 허용으로 저장됩니다.").arg(name), this);
   notice->setWordWrap(true);
   notice->setTextFormat(Qt::PlainText);
   layout->addWidget(notice);
@@ -64,6 +64,16 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
   m_table->setToolTip(tr("Ctrl·Shift로 여러 행을 선택한 뒤 선택 항목 허용 또는 차단을 누르십시오."));
   m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  auto* selectionButtons=new QHBoxLayout;
+  auto* selectAll=new QPushButton(tr("전체 선택"),this);selectAll->setObjectName("agentManagerSelectAll");
+  auto* clearSelection=new QPushButton(tr("선택 해제"),this);clearSelection->setObjectName("agentManagerClearSelection");
+  selectAll->setToolTip(tr("검색 결과에 표시된 항목만 선택합니다."));
+  selectionButtons->addWidget(selectAll);selectionButtons->addWidget(clearSelection);selectionButtons->addStretch();layout->addLayout(selectionButtons);
+  connect(selectAll,&QPushButton::clicked,this,[this]{
+    QItemSelection rows;for(int row=0;row<m_table->rowCount();++row)if(!m_table->isRowHidden(row))rows.select(m_table->model()->index(row,0),m_table->model()->index(row,m_table->columnCount()-1));
+    m_table->selectionModel()->select(rows,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+  });
+  connect(clearSelection,&QPushButton::clicked,m_table,&QTableWidget::clearSelection);
   layout->addWidget(m_table);
   auto* buttons = new QHBoxLayout;
   m_add = new QPushButton(tr("항목 추가…"), this);
@@ -158,7 +168,7 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
     const auto entry = value.toObject();
     const int row = m_table->rowCount(); m_table->insertRow(row);
     const QStringList fields{entry.value("name").toString(), entry.value("executables").toString(),
-        !entry.value("processControl").toBool(true) ? tr("참고 · 조건별 통제 필요") : entry.value("allowed").toBool() ? tr("허용") : (m_state.contains("enforcementEnabled") && !m_state.value("enforcementEnabled").toBool() ? tr("차단 지정 · 중지됨") : tr("차단")), entry.value("custom").toBool() ? tr("사용자 추가") : entry.value("priority").toString(tr("기본 제공"))};
+        !entry.value("processControl").toBool(true) ? tr("참고 · 조건별 통제 필요") : entry.value("allowed").toBool() ? tr("허용") : (m_state.contains("enforcementEnabled") && !m_state.value("enforcementEnabled").toBool() ? tr("차단 지정 · 중지됨") : tr("차단")), AiAgentBlocker::controlLabel(entry)};
     for(int column = 0; column < 4; ++column){auto* item=new QTableWidgetItem(fields.at(column));item->setToolTip(entry.value("note").toString());m_table->setItem(row,column,item);}
     const auto query=findChild<QLineEdit*>("agentCatalogSearch")->text();bool match=false;
     for(const auto& field:fields)match=match||field.contains(query,Qt::CaseInsensitive);
@@ -187,6 +197,9 @@ void AgentManagerDialog::updateControls() {
   const auto selected=selectedAgents();
   const bool custom=selected.size()==1 && selected.first().toObject().value("custom").toBool();
   bool controllable=false;for(const auto& value:selected)controllable=controllable||value.toObject().value("processControl").toBool(true);
+  bool visible=false;for(int row=0;row<m_table->rowCount();++row)visible=visible||!m_table->isRowHidden(row);
+  findChild<QPushButton*>("agentManagerSelectAll")->setEnabled(!m_busy && visible);
+  findChild<QPushButton*>("agentManagerClearSelection")->setEnabled(!m_busy && !m_table->selectedItems().isEmpty());
   m_refresh->setEnabled(!m_busy);
   m_scan->setEnabled(!m_busy);
   m_cancelScan->setEnabled(m_scanPending);
@@ -365,8 +378,8 @@ void AgentManagerDialog::setScanResult(const QJsonObject& result) {
   m_lastScan=report;
   const auto matches=report.value("matches").toArray();
   const auto time=QDateTime::fromString(report.value("time").toString(),Qt::ISODateWithMs).toOffsetFromUtc(9*3600).toString("yyyy-MM-dd HH:mm:ss 'KST'");
-  QStringList lines{tr("지금 검사 완료 · %1").arg(time),matches.isEmpty()?tr("실행 중인 일치 에이전트 발견 없음"):tr("발견 항목 %1개").arg(matches.size())};
-  for(const auto& value:matches){const auto row=value.toObject();lines<<row.value("name").toString()+" | "+row.value("executable").toString()+tr(" | %1개").arg(row.value("count").toInt());}
+  QStringList lines{tr("지금 검사 완료 · %1").arg(time),AgentDailyMonitor::reportSummary(report),tr("참고용은 공용 실행 파일의 실행 감지이며 AI 사용 확정이나 자동 차단을 뜻하지 않습니다.")};
+  for(const auto& value:matches){const auto row=value.toObject();lines<<AgentDailyMonitor::detectionLabel(row)+" | "+row.value("name").toString()+" | "+row.value("executable").toString()+tr(" | %1개").arg(row.value("count").toInt());}
   if(report.value("truncated").toBool())lines<<tr("일부 항목은 표시 한도로 생략되었습니다.");
   m_scanDetails->setPlainText(lines.join("\n"));m_scanPending=false;m_busy=false;m_scanSession->begin();updateControls();
 }

@@ -20,6 +20,62 @@ class TstAgentDaily : public QObject {
       {"matches",QJsonArray{QJsonObject{{"key","fixture"},{"name","Test Agent"},{"executable","test-agent.exe"},{"count",1}}}}};
   }
 private slots:
+  void scanGroupsKeepWorkbookAndLegacyClassification() {
+    AiAgentSpec one;one.key="one";one.name="One";one.category="1. 즉시 차단";one.matchExecutables=QStringList{"one.exe"};
+    AiAgentSpec two=one;two.key="two";two.category="coding";two.matchExecutables=QStringList{"two.exe"};
+    AiAgentSpec three=one;three.key="three";three.category="3. 조건부 차단";three.processControl=false;three.processBinary="python.exe";three.matchExecutables.clear();
+    AiAgentSpec four=three;four.key="four";four.category="4. 프로세스 차단 금지";four.processBinary="chrome.exe";
+    const QList<AiAgentSpec> specs{one,two,three,four};const QStringList processes{"one.exe","two.exe","python.exe","chrome.exe"};
+    QCOMPARE(AiAgentBlocker::controlGroup(one),1);QCOMPARE(AiAgentBlocker::controlGroup(two),2);QCOMPARE(AiAgentBlocker::controlGroup(three),3);QCOMPARE(AiAgentBlocker::controlGroup(four),4);
+    const auto dailySpecs=AgentDailyMonitor::specsForScan(specs,false);QCOMPARE(dailySpecs.size(),3);
+    const auto daily=AgentDailyMonitor::matchProcesses(dailySpecs,processes);QCOMPARE(daily.value("matches").toArray().size(),3);
+    for(const auto& value:daily.value("matches").toArray())QVERIFY(value.toObject().value("controlGroup").toInt()<=3);
+    int inspected=0;const auto manual=AgentDailyMonitor::inspectNow(specs,[&](const QList<AiAgentSpec>& selected){inspected=selected.size();return AgentDailyMonitor::matchProcesses(selected,processes);});
+    QCOMPARE(inspected,4);QVERIFY(manual.value("ok").toBool());QCOMPARE(manual.value("report").toObject().value("matches").toArray().size(),4);
+    auto report=manual.value("report").toObject();auto rows=report.value("matches").toArray();auto row=rows.last().toObject();row["controlGroup"]=5;rows[rows.size()-1]=row;report["matches"]=rows;QVERIFY(!AgentDailyMonitor::validReport(report));
+  }
+  void dailyCollectorReceivesOnlyGroupsOneTwoThree() {
+    std::atomic<int> fourth{0},third{0};const auto now=QDateTime::fromString("2026-12-14T00:00:00Z",Qt::ISODate);
+    AgentDailyMonitor monitor(nullptr,[now]{return now;},[&](const QList<AiAgentSpec>& specs){for(const auto& spec:specs){if(AiAgentBlocker::controlGroup(spec)==4)++fourth;if(AiAgentBlocker::controlGroup(spec)==3)++third;}return QJsonObject{{"ok",true},{"matches",QJsonArray()}};});
+    monitor.start();monitor.tick();QTRY_VERIFY([&]{lmcSettings settings;return !settings.value("Security/AgentDailyLastResult").toByteArray().isEmpty();}());monitor.stop();
+    QCOMPARE(fourth.load(),0);QVERIFY(third.load()>0);
+  }
+  void referenceMatchingIsExactReadOnlyAndClassified() {
+    AiAgentSpec reference;reference.key="reference";reference.name="Shared runtime";reference.processControl=false;reference.processBinary="python.exe";
+    AiAgentSpec wsl=reference;wsl.key="wsl";wsl.processBinary="vmmemWSL";
+    AiAgentSpec dedicated;dedicated.key="dedicated";dedicated.name="Dedicated fixture";dedicated.matchExecutables=QStringList{"fixture.exe"};
+    const auto result=AgentDailyMonitor::matchProcesses({reference,wsl,dedicated},{"PYTHON.EXE","python.exe","python.exe.bak","fixture.exe","vmmemwsl","unrelated.exe"});
+    const auto matches=result.value("matches").toArray();QCOMPARE(matches.size(),3);
+    QCOMPARE(matches[0].toObject().value("detection").toString(),QString("dedicated"));
+    QCOMPARE(matches[1].toObject().value("detection").toString(),QString("reference"));QCOMPARE(matches[1].toObject().value("count").toInt(),2);
+    QVERIFY(AgentDailyMonitor::detectionLabel(matches[1].toObject()).contains("자동 차단 제외"));
+    QVERIFY(AgentDailyMonitor::reportSummary(result).contains("참고용 2개"));
+    QVERIFY(AgentDailyMonitor::hasNonReferenceMatches(result));
+    QVERIFY(!AgentDailyMonitor::hasNonReferenceMatches(AgentDailyMonitor::matchProcesses({reference},{"python.exe"})));
+  }
+  void boundedReportsPrioritizeDedicatedMatches() {
+    QList<AiAgentSpec> specs;QStringList processes;
+    for(int i=0;i<34;++i){AiAgentSpec spec;spec.key=QString("ref-%1").arg(i);spec.name=spec.key;spec.processControl=false;spec.processBinary=spec.key+".exe";specs.append(spec);processes.append(spec.processBinary);}
+    AiAgentSpec dedicated;dedicated.key="dedicated";dedicated.name="Fixture";dedicated.matchExecutables=QStringList{"dedicated.exe"};specs.append(dedicated);processes.append("dedicated.exe");
+    const auto result=AgentDailyMonitor::matchProcesses(specs,processes);QVERIFY(result.value("truncated").toBool());QCOMPARE(result.value("matches").toArray().size(),32);
+    QCOMPARE(result.value("matches").toArray().first().toObject().value("key").toString(),QString("dedicated"));
+  }
+  void referenceReportsPreserveDailySchedulePolicyAndLegacyReports() {
+    auto* blocker=AiAgentBlocker::instance();const auto state=blocker->managementSnapshot();
+    const auto collector=[](const QList<AiAgentSpec>& specs){return AgentDailyMonitor::matchProcesses(specs,{"python.exe"});};
+    const auto now=QDateTime::fromString("2026-12-14T00:00:00Z",Qt::ISODate);
+    AgentDailyMonitor monitor(nullptr,[now]{return now;},collector);QSignalSpy ready(&monitor,&AgentDailyMonitor::reportReady);monitor.start();monitor.tick();QTRY_COMPARE(ready.size(),1);monitor.stop();
+    const auto pending=AgentDailyMonitor::pending();QCOMPARE(pending.size(),1);const auto daily=pending.first().toObject();QVERIFY(AgentDailyMonitor::validReport(daily));QVERIFY(!AgentDailyMonitor::hasNonReferenceMatches(daily));
+    const auto afterDaily=blocker->managementSnapshot();QCOMPARE(afterDaily.value("revision"),state.value("revision"));QCOMPARE(afterDaily.value("agents"),state.value("agents"));QCOMPARE(afterDaily.value("enforcementEnabled"),state.value("enforcementEnabled"));
+    const auto manual=AgentDailyMonitor::inspectNow(AiAgentBlocker::specs(),collector);QVERIFY(manual.value("ok").toBool());
+    QCOMPARE(manual.value("report").toObject().value("matches"),daily.value("matches"));
+    lmcSettings settings;QCOMPARE(settings.value("Security/AgentDailyLastDay").toString(),QString("2026-12-14"));QCOMPARE(blocker->managementSnapshot(),afterDaily);
+    const auto key=daily.value("matches").toArray().first().toObject().value("key");
+    QVERIFY(!blocker->applyManagementCommand({{"op","policy"},{"key",key},{"allowed",false},{"revision",state.value("revision")}}).value("ok").toBool());QCOMPARE(blocker->managementSnapshot(),afterDaily);
+    auto report=sample();QVERIFY(AgentDailyMonitor::validReport(report));QVERIFY(AgentDailyMonitor::detectionLabel(report.value("matches").toArray().first().toObject()).contains("구분 없음"));
+    auto row=report.value("matches").toArray().first().toObject();row["detection"]="reference";report["matches"]=QJsonArray{row};QVERIFY(AgentDailyMonitor::validReport(report));
+    row["detection"]="invalid";report["matches"]=QJsonArray{row};QVERIFY(!AgentDailyMonitor::validReport(report));
+  }
   void initTestCase() {
     QVERIFY(root.isValid()); QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,root.path());
     QStandardPaths::setTestModeEnabled(true);
@@ -128,6 +184,9 @@ private slots:
     const auto result=AgentDailyMonitor::collect({own});
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     QVERIFY(result.value("ok").toBool());QVERIFY(!result.value("matches").toArray().isEmpty());
+    own.processControl=false;own.processBinary=own.matchExecutables.first();own.matchExecutables.clear();
+    const auto reference=AgentDailyMonitor::collect({own});QVERIFY(reference.value("ok").toBool());QVERIFY(!reference.value("matches").toArray().isEmpty());
+    QCOMPARE(reference.value("matches").toArray().first().toObject().value("detection").toString(),QString("reference"));
 #else
     QVERIFY(!result.value("ok").toBool());
 #endif

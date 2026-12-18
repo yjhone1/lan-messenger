@@ -18,7 +18,12 @@ public:
   bool running() const { return m_running; }
   void tick();
   static QString dueDay(const QDateTime& now, const QString& lastDay);
+  static QList<AiAgentSpec> specsForScan(const QList<AiAgentSpec>& specs, bool manual);
   static QJsonObject collect(const QList<AiAgentSpec>& specs);
+  static QJsonObject matchProcesses(const QList<AiAgentSpec>& specs, const QStringList& executables);
+  static QString detectionLabel(const QJsonObject& match);
+  static QString reportSummary(const QJsonObject& report);
+  static bool hasNonReferenceMatches(const QJsonObject& report);
   static QJsonObject inspectNow(const QList<AiAgentSpec>& specs, Collector collector = {});
   static bool validReport(const QJsonObject& report);
   static bool allowedRoute(const QHostAddress& local, const QHostAddress& peer, bool receivingAtAdmin);
