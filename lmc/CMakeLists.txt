@@ -5,7 +5,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" _lmc_sub_ver LIMIT_COUNT 1)
     string(STRIP "${_lmc_sub_ver}" _lmc_sub_ver)
 else()
-    set(_lmc_sub_ver "1.4.0.16")
+    set(_lmc_sub_ver "1.4.0.17")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LmcVersion.cmake")
@@ -122,6 +122,8 @@ add_library(lmc_core STATIC
     src/security/adminviewsession.h
     src/security/agentmanagerdialog.cpp
     src/security/agentmanagerdialog.h
+    src/security/agentcatalog.cpp
+    src/security/agentcatalog.h
     src/security/agentadministration.cpp
     src/security/agentadministration.h
     src/security/aiagentblocker.cpp

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "agentmanagerdialog.h"
 #include "agentdailymonitor.h"
+#include "agentcatalog.h"
 #include "aiagentblocker.h"
 #include <QPlainTextEdit>
 #include <QDateTime>
@@ -71,7 +72,9 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   m_allow = new QPushButton(tr("선택 항목 허용"), this);
   m_allow->setObjectName("agentManagerAllow");
   m_block = new QPushButton(tr("선택 항목 차단"), this);
-  for(auto* button : {m_add, m_edit, m_remove, m_allow, m_block}) buttons->addWidget(button);
+  auto* catalog=new QPushButton(tr("기준표 v6에서 추가…"),this);catalog->setObjectName("agentCatalogOpen");
+  connect(catalog,&QPushButton::clicked,this,&AgentManagerDialog::catalogRequested);
+  for(auto* button : {m_add, catalog, m_edit, m_remove, m_allow, m_block}) buttons->addWidget(button);
   layout->addLayout(buttons);
   m_status = new QLabel(tr("목록 검색으로 대상 PC의 에이전트 설정을 조회합니다."), this);
   m_status->setObjectName("agentManagerStatus");
@@ -128,7 +131,7 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
 
 void AgentManagerDialog::submit(QJsonObject command) {
   if(m_busy) return;
-  if(!command.isEmpty()) command["revision"] = m_state.value("revision");
+  if(!command.isEmpty() && !command.contains("revision")) command["revision"] = m_state.value("revision");
   m_busy = true;
   // Keep the existing viewing deadline while the password dialog/request is pending.
   // Opening an authentication prompt must not extend the life of the previous result.
@@ -139,9 +142,10 @@ void AgentManagerDialog::submit(QJsonObject command) {
 }
 
 void AgentManagerDialog::setStatus(const QString& text) {
+  if(auto* editor=findChild<QDialog*>("agentEntryEditor"))editor->reject();
   m_receivedUtc.clear();
   m_scanPending=false;m_scanSession->clear();m_scanDetails->clear();m_lastScan={};
-  m_state = {}; m_table->setRowCount(0);
+  m_pendingCatalog={};m_state = {}; m_table->setRowCount(0);
   m_session->clear();
   m_modeStatus->setText(tr("검사·차단 모드: 다시 인증하여 조회하십시오."));
   m_busy = false; m_status->setText(text); updateControls();
@@ -164,6 +168,8 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
   m_session->begin();
   m_status->setText(result.value("message").toString(tr("대상 PC의 현재 설정을 조회했습니다.")));
   updateControls();
+  const auto pending=m_pendingCatalog;m_pendingCatalog={};
+  if(!pending.isEmpty() && result.value("ok").toBool())QTimer::singleShot(0,this,[this,pending]{importCatalogEntry(pending);});
 }
 
 void AgentManagerDialog::updateControls() {
@@ -182,22 +188,56 @@ void AgentManagerDialog::updateControls() {
   m_allow->setEnabled(!m_busy && selected); m_block->setEnabled(!m_busy && selected && entries.at(row).toObject().value("processControl").toBool(true) && m_state.contains("enforcementEnabled"));
 }
 
-void AgentManagerDialog::edit(bool existing) {
-  const auto entry = existing ? m_state.value("agents").toArray().at(m_table->currentRow()).toObject() : QJsonObject();
-  QDialog editor(this);
-  editor.setWindowTitle(existing ? tr("AI 에이전트 항목 수정") : tr("AI 에이전트 항목 추가"));
-  auto* layout = new QFormLayout(&editor);
-  auto* name = new QLineEdit(entry.value("name").toString(), &editor); name->setMaxLength(100);
-  auto* executables = new QLineEdit(entry.value("executables").toString(), &editor); executables->setMaxLength(2200);
-  layout->addRow(tr("이름"), name); layout->addRow(tr("실행 파일 이름"), executables);
-  auto* help = new QLabel(tr("예: myagent.exe, myagent-cli.exe\n작업 관리자 → 세부 정보의 정확한 이름을 입력하십시오. 경로·명령어·와일드카드는 사용할 수 없습니다. 저장 후 기본 정책은 허용입니다."), &editor);
-  help->setWordWrap(true); layout->addRow(help);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &editor);
-  connect(buttons, &QDialogButtonBox::accepted, &editor, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject); layout->addRow(buttons);
-  if(editor.exec() != QDialog::Accepted) return;
-  submit({{"op", "save"}, {"key", entry.value("key").toString()}, {"name", name->text()},
-      {"executables", QJsonArray::fromStringList(executables->text().split(QRegularExpression("[,;\\n]"), Qt::KeepEmptyParts))}});
+void AgentManagerDialog::importCatalogEntry(const QJsonObject& entry) {
+  if(entry.value("domain").toBool()){m_status->setText(tr("도메인은 실행 파일 항목으로 추가하지 않습니다. 기준표의 참고 안내를 확인하십시오."));return;}
+  if(m_busy){m_status->setText(tr("진행 중인 작업이 끝난 뒤 기준표 항목을 다시 선택하십시오."));return;}
+  if(m_target.isEmpty()){m_status->setText(tr("대상 PC를 먼저 선택하십시오."));return;}
+  if(m_state.isEmpty()){m_pendingCatalog=entry;submit({});return;}
+  QStringList wanted;for(const auto& value:entry.value("executables").toArray())if(!wanted.contains(value.toString(),Qt::CaseInsensitive))wanted.append(value.toString());
+  const auto agents=m_state.value("agents").toArray();QStringList remaining;int selected=-1;
+  for(const auto& executable:wanted){
+    int found=-1;
+    for(int row=0;row<agents.size();++row){const auto agent=agents[row].toObject();QStringList registered;
+      for(const auto& value:agent.value("matchExecutables").toArray())registered.append(value.toString());
+      registered.append(AgentCatalog::executableNames(agent.value("executables").toString()));
+      if(registered.contains(executable,Qt::CaseInsensitive)){found=row;break;}
+    }
+    if(found>=0){if(selected<0 || agents[found].toObject().value("processControl").toBool(true))selected=found;continue;}
+    AiAgentSpec candidate;candidate.name=QStringLiteral("Catalog entry");candidate.matchExecutables=QStringList{executable};
+    if(AiAgentBlocker::validateCustomAgent(candidate,nullptr))remaining.append(executable);
+  }
+  if(selected>=0 && remaining.isEmpty()){
+    if(auto* search=findChild<QLineEdit*>("agentCatalogSearch"))search->clear();
+    m_table->setRowHidden(selected,false);m_table->selectRow(selected);m_table->scrollToItem(m_table->item(selected,0));
+    m_status->setText(agents[selected].toObject().value("processControl").toBool(true)?tr("이미 등록된 실행 파일입니다. 해당 설정 항목을 선택했습니다. 허용·차단 버튼으로 관리하십시오."):tr("공용·조건부 프로세스의 참고 항목을 선택했습니다. 파일 이름만으로 차단하지 않습니다."));return;
+  }
+  QJsonObject initial=entry;initial["executables"]=remaining.join(", ");
+  if(remaining.isEmpty())initial["note"]=entry.value("note").toString()+tr("\n자동으로 추가할 전용 실행 파일이 없습니다. 대상 PC에서 확인한 전용 실행 파일 이름을 직접 입력하십시오.");
+  edit(false,initial);
+}
+
+void AgentManagerDialog::edit(bool existing, const QJsonObject& initial) {
+  if(auto* openEditor=findChild<QDialog*>("agentEntryEditor")){openEditor->raise();openEditor->activateWindow();return;}
+  const int row=m_table->currentRow();
+  if(existing && (row<0 || row>=m_state.value("agents").toArray().size()))return;
+  const auto entry=existing?m_state.value("agents").toArray().at(row).toObject():initial;
+  const auto revision=m_state.value("revision");
+  auto* editor=new QDialog(this);editor->setAttribute(Qt::WA_DeleteOnClose);editor->setObjectName("agentEntryEditor");
+  editor->setWindowTitle(existing?tr("AI 에이전트 항목 수정"):tr("AI 에이전트 항목 추가"));
+  auto* layout=new QFormLayout(editor);
+  auto* name=new QLineEdit(entry.value("name").toString(),editor);name->setObjectName("agentEntryName");name->setMaxLength(100);
+  auto* executables=new QLineEdit(entry.value("executables").toString(),editor);executables->setObjectName("agentEntryExecutables");executables->setMaxLength(2200);
+  layout->addRow(tr("이름"),name);layout->addRow(tr("실행 파일 이름"),executables);
+  auto* help=new QLabel(tr("작업 관리자 → 세부 정보의 전용 실행 파일 이름을 쉼표로 구분하십시오. 경로·명령어·와일드카드·공용 프로세스는 사용할 수 없습니다. 저장 후 기본 정책은 허용입니다.")+"\n"+entry.value("note").toString(),editor);
+  help->setTextFormat(Qt::PlainText);help->setWordWrap(true);layout->addRow(help);
+  auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,editor);
+  connect(buttons,&QDialogButtonBox::accepted,editor,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,editor,&QDialog::reject);layout->addRow(buttons);
+  connect(editor,&QDialog::accepted,this,[this,name,executables,entry,revision,existing]{
+    if(m_busy || m_state.isEmpty()){m_status->setText(tr("조회 상태가 바뀌었습니다. 목록을 다시 조회한 뒤 추가하십시오."));return;}
+    submit({{"op","save"},{"revision",revision},{"key",existing?entry.value("key").toString():QString()},{"name",name->text()},
+      {"executables",QJsonArray::fromStringList(executables->text().split(QRegularExpression("[,;\\n]"),Qt::KeepEmptyParts))}});
+  });
+  editor->open();
 }
 
 void AgentManagerDialog::reject() {

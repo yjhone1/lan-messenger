@@ -28,11 +28,72 @@
 #include "security/managementdialog.h"
 #include "security/agentadministration.h"
 #include "security/aiagentblocker.h"
+#include "security/agentcatalog.h"
+#include <QLineEdit>
+#include <QDialogButtonBox>
 #include "core/settings.h"
 class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void catalogRetainsSourceRowsAndDoesNotInterpretPathsOrCommands() {
+    const auto entries=AgentCatalog::entries();QCOMPARE(entries.size(),255);
+    int domains=0;bool foundDesktop=false;
+    for(const auto& value:entries){const auto row=value.toObject();QVERIFY(!row.value("details").toString().isEmpty());
+      if(row.value("domain").toBool()){++domains;QVERIFY(row.value("executables").toArray().isEmpty());}
+      if(row.value("name").toString().contains("Dots") && row.value("executables").toArray().contains("ChatGPT.exe"))foundDesktop=true;
+    }
+    QCOMPARE(domains,63);QVERIFY(foundDesktop);
+    QCOMPARE(AgentCatalog::executableNames("ChatGPT.exe, LM Studio.exe; chatgpt.EXE"),QStringList({"ChatGPT.exe","LM Studio.exe"}));
+    QVERIFY(AgentCatalog::executableNames("C:\\tools\\agent.exe; agent.exe --run; https://example/agent.exe; *.exe").isEmpty());
+    AiAgentSpec spec;spec.name="Fixture";spec.matchExecutables=QStringList{"Dedicated Agent.exe"};
+    QVERIFY(AiAgentBlocker::validateCustomAgent(spec,nullptr));
+    for(const auto& blocked:QStringList{"python.exe","Code - Insiders.exe","cmd.exe","npx.exe"}){spec.matchExecutables=QStringList{blocked};QVERIFY(!AiAgentBlocker::validateCustomAgent(spec,nullptr));}
+  }
+  void catalogSelectsExistingSettingWithoutDuplicateOrPolicyChange() {
+    AgentManagerDialog agents("fixture-peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});
+    QSignalSpy requests(&agents,&AgentManagerDialog::operationRequested);
+    agents.setResult({{"ok",true},{"state",QJsonObject{{"revision","rev"},{"enforcementEnabled",false},{"agents",QJsonArray{QJsonObject{{"key","existing"},{"name","Existing"},{"executables","fixture.exe"},{"matchExecutables",QJsonArray{"fixture.exe"}},{"allowed",false},{"processControl",true}}}}}}});
+    agents.importCatalogEntry({{"name","Reference service"},{"executables",QJsonArray{"FIXTURE.EXE"}}});
+    QCOMPARE(requests.size(),0);QCOMPARE(agents.findChild<QTableWidget*>("agentManagerTable")->currentRow(),0);
+    QVERIFY(!agents.findChild<QDialog*>("agentEntryEditor"));
+    QCOMPARE(agents.findChild<QTableWidget*>("agentManagerTable")->item(0,2)->text(),QString("차단 지정 · 중지됨"));
+  }
+  void catalogLoadsSettingsFirstAndPreservesEditorRevision() {
+    AgentManagerDialog agents("fixture-peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});
+    QSignalSpy requests(&agents,&AgentManagerDialog::operationRequested);
+    agents.importCatalogEntry({{"name","Fixture service"},{"executables",QJsonArray{"new-fixture.exe"}},{"note","Source note"}});
+    QCOMPARE(requests.size(),1);QVERIFY(requests.first()[0].toJsonObject().isEmpty());
+    agents.setResult({{"ok",true},{"state",QJsonObject{{"revision","revision-before"},{"enforcementEnabled",false},{"agents",QJsonArray()}}}});
+    QTRY_VERIFY(agents.findChild<QDialog*>("agentEntryEditor"));auto* editor=agents.findChild<QDialog*>("agentEntryEditor");
+    QCOMPARE(editor->findChild<QLineEdit*>("agentEntryName")->text(),QString("Fixture service"));
+    QCOMPARE(editor->findChild<QLineEdit*>("agentEntryExecutables")->text(),QString("new-fixture.exe"));
+    agents.setResult({{"ok",true},{"state",QJsonObject{{"revision","revision-after"},{"enforcementEnabled",false},{"agents",QJsonArray()}}}});
+    editor->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+    QCOMPARE(requests.size(),2);const auto command=requests.last()[0].toJsonObject();
+    QCOMPARE(command.value("op").toString(),QString("save"));QCOMPARE(command.value("revision").toString(),QString("revision-before"));
+    QCOMPARE(command.value("executables").toArray(),QJsonArray{"new-fixture.exe"});QVERIFY(!command.contains("allowed"));
+  }
+  void catalogAndSettingsNavigateBothWaysAndDomainCannotBeImported() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    User peer;peer.id="catalog-peer";peer.name="Catalog";peer.address="192.168.10.25";
+    dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    auto* table=dialog.findChild<QTableWidget*>("agentCatalogReference");auto* importButton=dialog.findChild<QPushButton*>("agentCatalogImport");
+    QCOMPARE(table->rowCount(),255);QVERIFY(!importButton->isEnabled());
+    table->selectRow(0);QVERIFY(importButton->isEnabled());
+    QSignalSpy queries(&dialog,&ManagementDialog::agentOperationRequested);importButton->click();QCOMPARE(queries.size(),1);
+    for(int row=0;row<table->rowCount();++row)if(table->item(row,0)->data(Qt::UserRole).toJsonObject().value("domain").toBool()){table->selectRow(row);break;}
+    QVERIFY(!importButton->isEnabled());importButton->click();QCOMPARE(queries.size(),1);
+    dialog.agentsView()->findChild<QPushButton*>("agentCatalogOpen")->click();
+    auto* tabs=dialog.findChild<QTabWidget*>();QCOMPARE(tabs->tabText(tabs->currentIndex()),QString("AI 차단 기준표 v6"));
+  }
+  void closingAgentViewAlsoClosesPendingCatalogEditor() {
+    auto* agents=new AgentManagerDialog("fixture-peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});
+    agents->setResult({{"ok",true},{"state",QJsonObject{{"revision","rev"},{"enforcementEnabled",false},{"agents",QJsonArray()}}}});
+    agents->importCatalogEntry({{"name","Fixture"},{"executables",QJsonArray{"new-fixture.exe"}}});
+    QPointer<QDialog> editor=agents->findChild<QDialog*>("agentEntryEditor");QVERIFY(editor);
+    delete agents;QVERIFY(editor.isNull());
+  }
   void initTestCase() {
 #ifdef Q_OS_WIN
     SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* fault) -> LONG { HMODULE module=nullptr;char path[MAX_PATH]={};const auto address=fault->ExceptionRecord->ExceptionAddress;GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCSTR>(address),&module);if(module)GetModuleFileNameA(module,path,MAX_PATH);std::fprintf(stderr,"Management test fault 0x%lx module=%s offset=0x%llx\n",fault->ExceptionRecord->ExceptionCode,path,static_cast<unsigned long long>(reinterpret_cast<quintptr>(address)-reinterpret_cast<quintptr>(module)));std::fflush(stderr);return EXCEPTION_EXECUTE_HANDLER; });

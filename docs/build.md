@@ -57,3 +57,7 @@ your environment with the steps in that file.
   debugging, and deb/rpm packaging.
 - [Building on macOS](build-macos.md): app bundle, `macdeployqt`
   staging, and DMG packaging.
+
+## 배포 기록 정리
+
+새 버전의 Release 게시와 설치 파일 확인이 성공하면 현재 배포의 Actions 실행 기록을 보존하고 이전 기록을 정리합니다. PR 검증이나 실패한 배포에서는 정리하지 않으며, Release·태그·배포 파일은 삭제하지 않습니다. 정리 중 오류가 나면 기록을 남기고 배포 결과를 보존합니다.

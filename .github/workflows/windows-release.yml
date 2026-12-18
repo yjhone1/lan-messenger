@@ -14,9 +14,21 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.16'
+  LMC_VERSION: '1.4.0.17'
 
 jobs:
+  test-release-cleanup:
+    name: Test Actions cleanup policy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test cleanup without external requests
+        run: node --test tools/ci/cleanup-old-runs.test.cjs
+
   build-win64:
     name: Build Windows 64-bit (Win10/11, Qt 6.6.3)
     runs-on: windows-latest
@@ -518,7 +530,7 @@ jobs:
 
   package-universal:
     name: Package Universal 32/64-bit & Win7 Installers
-    needs: [build-win64, build-win32]
+    needs: [build-win64, build-win32, test-release-cleanup]
     runs-on: windows-latest
 
     steps:
@@ -609,7 +621,8 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            - 불필요한 빈 메뉴 표시를 정리했습니다.
+            - 설정 항목 연결과 안내 문구를 개선했습니다.
+            - 배포 기록 정리를 개선했습니다.
             - Windows 32비트·64비트 설치 파일을 제공합니다.
 
             권장 설치 파일: `lmc-${{ env.LMC_VERSION }}-win-setup.exe`
@@ -623,3 +636,33 @@ jobs:
           draft: false
           prerelease: false
           make_latest: true
+
+  cleanup-old-runs:
+    name: Clean earlier Actions runs after release
+    needs: [build-win64, build-win32, package-universal]
+    if: >-
+      needs.package-universal.result == 'success' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: write
+    env:
+      LMC_CLEANUP_VERSION: ${{ needs.build-win64.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify release and remove earlier runs
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 3
+          script: |
+            const cleanup = require('./tools/ci/cleanup-old-runs.cjs');
+            const result = await cleanup({github, context, core, version: process.env.LMC_CLEANUP_VERSION});
+            await core.summary.addHeading('Actions cleanup')
+              .addRaw(`Deleted: ${result.deleted.length}; retained: ${result.retained.length}.`)
+              .addBreak().addRaw(result.skipped || 'Release and latest were not modified.').write();
