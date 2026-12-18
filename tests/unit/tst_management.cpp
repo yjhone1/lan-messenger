@@ -36,6 +36,46 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void settingsPolicyBatchUsesVisibleRowsAndStableKeys_data() {
+    QTest::addColumn<bool>("allowed");
+    QTest::newRow("allow") << true;
+    QTest::newRow("block") << false;
+  }
+  void settingsPolicyBatchUsesVisibleRowsAndStableKeys() {
+    QFETCH(bool,allowed);
+    AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});
+    QSignalSpy requests(&agents,&AgentManagerDialog::operationRequested);
+    const auto agent=[](const QString& key,bool control){return QJsonObject{{"key",key},{"name",key},{"executables",key+".exe"},{"processControl",control},{"custom",true},{"allowed",true}};};
+    QJsonArray registered{agent("one",true),agent("two",true),agent("reference",false),agent("hidden",true)};
+    const auto response=[&](const QString& revision){return QJsonObject{{"ok",true},{"state",QJsonObject{{"revision",revision},{"enforcementEnabled",true},{"agents",registered}}}};};
+    agents.setResult(response("r1"));auto* table=agents.findChild<QTableWidget*>("agentManagerTable");
+    QCOMPARE(table->selectionMode(),QAbstractItemView::ExtendedSelection);
+    table->selectAll();table->setRowHidden(3,true);
+    QVERIFY(!agents.findChild<QPushButton*>("agentManagerEdit")->isEnabled());
+    QVERIFY(!agents.findChild<QPushButton*>("agentManagerRemove")->isEnabled());
+    auto* action=agents.findChild<QPushButton*>(allowed?"agentManagerAllow":"agentManagerBlock");QVERIFY(action->isEnabled());action->click();
+    auto* preview=agents.findChild<QDialog*>("agentBatchPreview");QVERIFY(preview);QCOMPARE(requests.size(),0);
+    const auto details=preview->findChild<QPlainTextEdit*>("agentBatchPreviewDetails")->toPlainText();
+    QVERIFY(details.contains("one.exe"));QVERIFY(details.contains("two.exe"));QVERIFY(!details.contains("reference.exe"));QVERIFY(!details.contains("hidden.exe"));
+    preview->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    QCOMPARE(requests.size(),1);auto command=requests.last()[0].toJsonObject();QCOMPARE(command.value("key").toString(),QString("one"));QCOMPARE(command.value("allowed").toBool(),allowed);QCOMPARE(command.value("revision").toString(),QString("r1"));
+    registered=QJsonArray{agent("two",true),agent("one",true),agent("reference",false),agent("hidden",true)};
+    agents.setResult(response("r2"));QTRY_COMPARE(requests.size(),2);command=requests.last()[0].toJsonObject();
+    QCOMPARE(command.value("key").toString(),QString("two"));QCOMPARE(command.value("allowed").toBool(),allowed);QCOMPARE(command.value("revision").toString(),QString("r2"));
+    agents.setResult(response("r3"));QTRY_VERIFY(agents.findChild<QLabel*>("agentManagerStatus")->text().contains("완료"));QCOMPARE(requests.size(),2);
+    table->clearSelection();QVERIFY(!action->isEnabled());
+    table->selectRow(2);QVERIFY(!agents.findChild<QPushButton*>("agentManagerBlock")->isEnabled());QVERIFY(!agents.findChild<QPushButton*>("agentManagerAllow")->isEnabled());
+  }
+  void settingsPolicyBatchHonoursSearchAndOnlyEditsOneSelectedCustomItem() {
+    AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});
+    const QJsonArray registered{QJsonObject{{"key","a"},{"name","Visible"},{"custom",true},{"processControl",true}},QJsonObject{{"key","b"},{"name","Other"},{"custom",true},{"processControl",true}}};
+    const auto response=[&](const QString& revision){return QJsonObject{{"ok",true},{"state",QJsonObject{{"revision",revision},{"enforcementEnabled",false},{"agents",registered}}}};};
+    agents.setResult(response("r1"));auto* table=agents.findChild<QTableWidget*>("agentManagerTable");table->selectAll();
+    agents.findChild<QLineEdit*>("agentCatalogSearch")->setText("Visible");
+    QVERIFY(agents.findChild<QPushButton*>("agentManagerEdit")->isEnabled());
+    agents.findChild<QPushButton*>("agentManagerEdit")->click();auto* editor=agents.findChild<QDialog*>("agentEntryEditor");QVERIFY(editor);QCOMPARE(editor->findChild<QLineEdit*>("agentEntryName")->text(),QString("Visible"));editor->reject();
+    agents.setResult(response("r2"));QVERIFY(table->isRowHidden(1));QVERIFY(table->selectionModel()->isRowSelected(0,QModelIndex()));QVERIFY(!table->selectionModel()->isRowSelected(1,QModelIndex()));
+  }
   void init() { std::fprintf(stderr,"Management test: %s\n",QTest::currentTestFunction());std::fflush(stderr); }
   void catalogTableUsesMultipleRowsAndExcludesHiddenSelections() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});

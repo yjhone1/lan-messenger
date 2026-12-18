@@ -55,23 +55,24 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   connect(m_enableEnforcement,&QPushButton::clicked,this,[this]{if(QMessageBox::question(this,tr("3초 차단 시작"),tr("대상 PC에서 차단으로 지정한 항목을 3초마다 확인하고 종료를 시도합니다. 대상 PC의 비밀번호로 적용하시겠습니까?"))==QMessageBox::Yes)submit({{"op","enforcement"},{"enabled",true}});});
   connect(m_disableEnforcement,&QPushButton::clicked,this,[this]{submit({{"op","enforcement"},{"enabled",false}});});
   auto* search=new QLineEdit(this);search->setObjectName("agentCatalogSearch");search->setPlaceholderText(tr("목록에서 이름·실행 파일 검색"));layout->addWidget(search);
-  connect(search,&QLineEdit::textChanged,this,[this](const QString& query){for(int row=0;row<m_table->rowCount();++row){bool match=false;for(int col=0;col<4;++col)if(m_table->item(row,col) && m_table->item(row,col)->text().contains(query,Qt::CaseInsensitive))match=true;m_table->setRowHidden(row,!match);}});
+  connect(search,&QLineEdit::textChanged,this,[this](const QString& query){for(int row=0;row<m_table->rowCount();++row){bool match=false;for(int col=0;col<4;++col)if(m_table->item(row,col) && m_table->item(row,col)->text().contains(query,Qt::CaseInsensitive))match=true;m_table->setRowHidden(row,!match);}updateControls();});
   m_table = new QTableWidget(0, 4, this);
   m_table->setObjectName("agentManagerTable");
   m_table->setHorizontalHeaderLabels({tr("이름"), tr("실행 파일"), tr("설정한 정책"), tr("구분")});
   m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
   m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-  m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+  m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  m_table->setToolTip(tr("Ctrl·Shift로 여러 행을 선택한 뒤 선택 항목 허용 또는 차단을 누르십시오."));
   m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   layout->addWidget(m_table);
   auto* buttons = new QHBoxLayout;
   m_add = new QPushButton(tr("항목 추가…"), this);
   m_add->setObjectName("agentManagerAdd");
-  m_edit = new QPushButton(tr("항목 수정…"), this);
-  m_remove = new QPushButton(tr("항목 삭제"), this);
+  m_edit = new QPushButton(tr("항목 수정…"), this);m_edit->setObjectName("agentManagerEdit");
+  m_remove = new QPushButton(tr("항목 삭제"), this);m_remove->setObjectName("agentManagerRemove");
   m_allow = new QPushButton(tr("선택 항목 허용"), this);
   m_allow->setObjectName("agentManagerAllow");
-  m_block = new QPushButton(tr("선택 항목 차단"), this);
+  m_block = new QPushButton(tr("선택 항목 차단"), this);m_block->setObjectName("agentManagerBlock");
   auto* catalog=new QPushButton(tr("기준표 v6에서 추가…"),this);catalog->setObjectName("agentCatalogOpen");
   connect(catalog,&QPushButton::clicked,this,&AgentManagerDialog::catalogRequested);
   for(auto* button : {m_add, catalog, m_edit, m_remove, m_allow, m_block}) buttons->addWidget(button);
@@ -88,19 +89,11 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   connect(m_add, &QPushButton::clicked, this, [this] { edit(false); });
   connect(m_edit, &QPushButton::clicked, this, [this] { edit(true); });
   connect(m_table, &QTableWidget::itemSelectionChanged, this, &AgentManagerDialog::updateControls);
-  const auto policy = [this](bool allowed) {
-    const auto entries = m_state.value("agents").toArray();
-    const int row = m_table->currentRow();
-    if(row < 0 || row >= entries.size()) return;
-    const auto entry = entries.at(row).toObject();
-    submit({{"op", "policy"}, {"key", entry.value("key")}, {"allowed", allowed}});
-  };
-  connect(m_allow, &QPushButton::clicked, this, [policy] { policy(true); });
-  connect(m_block, &QPushButton::clicked, this, [this, policy] {
-    if(QMessageBox::question(this, tr("AI 에이전트 차단"), tr("대상 PC에서 3초 차단을 켜고 선택한 에이전트의 종료를 시도합니다. 차단하시겠습니까?")) == QMessageBox::Yes) policy(false);
-  });
+  connect(m_allow, &QPushButton::clicked, this, [this] { setSelectedPolicy(true); });
+  connect(m_block, &QPushButton::clicked, this, [this] { setSelectedPolicy(false); });
   connect(m_remove, &QPushButton::clicked, this, [this] {
-    const auto entry = m_state.value("agents").toArray().at(m_table->currentRow()).toObject();
+    const auto selected=selectedAgents();if(m_busy || selected.size()!=1 || !selected.first().toObject().value("custom").toBool())return;
+    const auto entry=selected.first().toObject();
     if(QMessageBox::question(this, tr("항목 삭제"), tr("%1 항목을 삭제하고 이 항목의 차단을 해제하시겠습니까?").arg(entry.value("name").toString())) == QMessageBox::Yes)
       submit({{"op", "remove"}, {"key", entry.value("key")}});
   });
@@ -137,7 +130,7 @@ void AgentManagerDialog::submit(QJsonObject command) {
   // Opening an authentication prompt must not extend the life of the previous result.
   if(auto* save = findChild<QPushButton*>("agentManagerSave")) save->setEnabled(false);
   updateControls();
-  m_status->setText(tr("대상 PC의 관리자 인증 및 응답 대기 중…"));
+  m_status->setText(m_batchActive?tr("일괄 적용 진행 중: %1개 요청 완료 / %2개 응답·적용 대기").arg(m_batchCompleted).arg(m_batchCommands.size()+1):tr("대상 PC의 관리자 인증 및 응답 대기 중…"));
   emit operationRequested(command);
 }
 
@@ -155,6 +148,7 @@ void AgentManagerDialog::setStatus(const QString& text) {
 }
 
 void AgentManagerDialog::setResult(const QJsonObject& result) {
+  QStringList selectedKeys;for(const auto& value:selectedAgents())selectedKeys.append(value.toObject().value("key").toString());
   m_receivedUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
   m_state = result.value("state").toObject();
   const auto entries = m_state.value("agents").toArray();
@@ -166,6 +160,10 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
     const QStringList fields{entry.value("name").toString(), entry.value("executables").toString(),
         !entry.value("processControl").toBool(true) ? tr("참고 · 조건별 통제 필요") : entry.value("allowed").toBool() ? tr("허용") : (m_state.contains("enforcementEnabled") && !m_state.value("enforcementEnabled").toBool() ? tr("차단 지정 · 중지됨") : tr("차단")), entry.value("custom").toBool() ? tr("사용자 추가") : entry.value("priority").toString(tr("기본 제공"))};
     for(int column = 0; column < 4; ++column){auto* item=new QTableWidgetItem(fields.at(column));item->setToolTip(entry.value("note").toString());m_table->setItem(row,column,item);}
+    const auto query=findChild<QLineEdit*>("agentCatalogSearch")->text();bool match=false;
+    for(const auto& field:fields)match=match||field.contains(query,Qt::CaseInsensitive);
+    m_table->setRowHidden(row,!match);
+    if(match && selectedKeys.contains(entry.value("key").toString()))m_table->selectionModel()->select(m_table->model()->index(row,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
   }
   m_busy = false;
   m_session->begin();
@@ -175,7 +173,7 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
   if(m_batchActive){
     if(!result.value("ok").toBool()){m_batchCommands={};m_batchActive=false;m_status->setText(tr("일괄 작업 중단: %1개 요청 적용 완료. %2").arg(m_batchCompleted).arg(result.value("message").toString()));return;}
     ++m_batchCompleted;m_busy=true;updateControls();
-    QTimer::singleShot(0,this,[this]{if(m_batchActive){m_busy=false;advanceCatalogBatch();}});return;
+    QTimer::singleShot(0,this,[this]{if(m_batchActive){m_busy=false;advanceBatch();}});return;
   }
   if(!m_pendingBatch.isEmpty()){
     const auto batch=m_pendingBatch;const bool block=m_pendingBatchBlock;m_pendingBatch={};
@@ -186,10 +184,9 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
 }
 
 void AgentManagerDialog::updateControls() {
-  const int row = m_table->currentRow();
-  const auto entries = m_state.value("agents").toArray();
-  const bool selected = row >= 0 && row < entries.size();
-  const bool custom = selected && entries.at(row).toObject().value("custom").toBool();
+  const auto selected=selectedAgents();
+  const bool custom=selected.size()==1 && selected.first().toObject().value("custom").toBool();
+  bool controllable=false;for(const auto& value:selected)controllable=controllable||value.toObject().value("processControl").toBool(true);
   m_refresh->setEnabled(!m_busy);
   m_scan->setEnabled(!m_busy);
   m_cancelScan->setEnabled(m_scanPending);
@@ -198,7 +195,7 @@ void AgentManagerDialog::updateControls() {
   m_disableEnforcement->setEnabled(modes && m_state.value("enforcementEnabled").toBool());
   m_add->setEnabled(!m_busy && !m_state.isEmpty());
   m_edit->setEnabled(!m_busy && custom); m_remove->setEnabled(!m_busy && custom);
-  m_allow->setEnabled(!m_busy && selected); m_block->setEnabled(!m_busy && selected && entries.at(row).toObject().value("processControl").toBool(true) && m_state.contains("enforcementEnabled"));
+  m_allow->setEnabled(!m_busy && controllable); m_block->setEnabled(!m_busy && controllable && m_state.contains("enforcementEnabled"));
 }
 
 void AgentManagerDialog::importCatalogEntry(const QJsonObject& entry) {
@@ -262,11 +259,41 @@ void AgentManagerDialog::importCatalogEntries(const QJsonArray& entries, bool bl
   }
   if(commands.isEmpty()){m_status->setText(tr("추가할 새 실행 파일이 없습니다. 기존 %1개, 참고·제외 %2개입니다.").arg(existing).arg(skipped));return;}
   if(block && !m_state.contains("enforcementEnabled")){m_status->setText(tr("대상 PC를 최신 버전으로 업데이트한 뒤 다시 조회하십시오."));return;}
-  auto* preview=new QDialog(this);preview->setWindowTitle(tr("기준표 선택 항목 일괄 적용"));
+  confirmBatch(commands,summary,tr("기준표 선택 항목 일괄 적용"),
+    tr("대상: %1\n새 실행 파일 %2개 / 기존 설정 %3개 / 참고·제외 행 %4개\n%5\n오류 발생 시 중단하며 이미 적용한 항목은 유지됩니다.")
+      .arg(m_target).arg(added).arg(existing).arg(skipped).arg(block?tr("추가 후 차단하고 3초 차단을 켭니다."):tr("새 항목은 허용으로 추가하며 기존 정책은 유지합니다.")));
+}
+
+QJsonArray AgentManagerDialog::selectedAgents() const {
+  const auto entries=m_state.value("agents").toArray();QJsonArray selected;
+  for(int row=0;row<m_table->rowCount() && row<entries.size();++row)
+    if(!m_table->isRowHidden(row) && m_table->selectionModel()->isRowSelected(row,QModelIndex()))selected.append(entries.at(row));
+  return selected;
+}
+
+void AgentManagerDialog::setSelectedPolicy(bool allowed) {
+  if(m_busy || m_state.isEmpty() || m_target.isEmpty())return;
+  const auto selected=selectedAgents();QJsonArray commands;QStringList summary,keys;int skipped=0;
+  for(const auto& value:selected){const auto entry=value.toObject();const auto key=entry.value("key").toString();
+    if(!entry.value("processControl").toBool(true) || key.isEmpty()){++skipped;continue;}
+    if(keys.contains(key))continue;keys.append(key);
+    commands.append(QJsonObject{{"op","policy"},{"key",key},{"allowed",allowed}});
+    summary.append(tr("%1: %2 — %3").arg(allowed?tr("허용"):tr("차단"),entry.value("name").toString(),entry.value("executables").toString()));
+  }
+  if(commands.isEmpty())return;
+  if(!allowed && !m_state.contains("enforcementEnabled"))return;
+  confirmBatch(commands,summary,allowed?tr("선택 항목 일괄 허용"):tr("선택 항목 일괄 차단"),
+    tr("대상: %1\n적용 %2개 / 참고·제외 %3개\n%4\n오류 발생 시 중단하며 이미 적용한 항목은 유지됩니다.")
+      .arg(m_target).arg(commands.size()).arg(skipped).arg(allowed?tr("선택한 항목을 허용합니다. 다른 항목의 정책은 유지합니다."):tr("선택한 항목을 차단하고 3초 차단을 켭니다.")));
+}
+
+void AgentManagerDialog::confirmBatch(const QJsonArray& commands,const QStringList& summary,const QString& title,const QString& text) {
+  if(m_busy || commands.isEmpty())return;
+  if(auto* preview=findChild<QDialog*>("agentBatchPreview")){preview->raise();return;}
+  auto* preview=new QDialog(this);preview->setWindowTitle(title);
   preview->setObjectName("agentBatchPreview");preview->setAttribute(Qt::WA_DeleteOnClose);preview->resize(600,420);
   auto* layout=new QVBoxLayout(preview);
-  auto* notice=new QLabel(tr("대상: %1\n새 실행 파일 %2개 / 기존 설정 %3개 / 참고·제외 행 %4개\n%5\n오류 발생 시 중단하며 이미 적용한 항목은 유지됩니다.")
-      .arg(m_target).arg(added).arg(existing).arg(skipped).arg(block?tr("추가 후 차단하고 3초 차단을 켭니다."):tr("새 항목은 허용으로 추가하며 기존 정책은 유지합니다.")),preview);
+  auto* notice=new QLabel(text,preview);
   notice->setTextFormat(Qt::PlainText);notice->setWordWrap(true);layout->addWidget(notice);
   auto* details=new QPlainTextEdit(summary.join("\n"),preview);details->setObjectName("agentBatchPreviewDetails");details->setReadOnly(true);layout->addWidget(details);
   auto* buttons=new QDialogButtonBox(QDialogButtonBox::Apply|QDialogButtonBox::Cancel,preview);layout->addWidget(buttons);
@@ -277,11 +304,11 @@ void AgentManagerDialog::importCatalogEntries(const QJsonArray& entries, bool bl
   connect(preview,&QDialog::finished,this,[this,commands,revision](int answer){
     if(answer!=QDialog::Accepted)return;
     if(m_busy || m_state.isEmpty() || m_state.value("revision")!=revision){m_status->setText(tr("설정이 변경되었습니다. 다시 선택하여 적용하십시오."));return;}
-    m_batchCompleted=0;m_batchCommands=commands;m_batchActive=true;advanceCatalogBatch();
+    m_batchCompleted=0;m_batchCommands=commands;m_batchActive=true;advanceBatch();
   });preview->open();
 }
 
-void AgentManagerDialog::advanceCatalogBatch() {
+void AgentManagerDialog::advanceBatch() {
   if(m_batchCommands.isEmpty()){m_batchActive=false;updateControls();m_status->setText(tr("일괄 적용 완료: %1개 요청을 저장했습니다. 실제 종료 성공 여부는 운영 기록을 확인하십시오.").arg(m_batchCompleted));return;}
   auto command=m_batchCommands.first().toObject();m_batchCommands.removeAt(0);
   if(command.value("op")=="catalog-policy"){
@@ -300,9 +327,9 @@ void AgentManagerDialog::advanceCatalogBatch() {
 
 void AgentManagerDialog::edit(bool existing, const QJsonObject& initial) {
   if(auto* openEditor=findChild<QDialog*>("agentEntryEditor")){openEditor->raise();openEditor->activateWindow();return;}
-  const int row=m_table->currentRow();
-  if(existing && (row<0 || row>=m_state.value("agents").toArray().size()))return;
-  const auto entry=existing?m_state.value("agents").toArray().at(row).toObject():initial;
+  const auto selected=selectedAgents();
+  if(existing && (selected.size()!=1 || !selected.first().toObject().value("custom").toBool()))return;
+  const auto entry=existing?selected.first().toObject():initial;
   const auto revision=m_state.value("revision");
   auto* editor=new QDialog(this);editor->setAttribute(Qt::WA_DeleteOnClose);editor->setObjectName("agentEntryEditor");
   editor->setWindowTitle(existing?tr("AI 에이전트 항목 수정"):tr("AI 에이전트 항목 추가"));
