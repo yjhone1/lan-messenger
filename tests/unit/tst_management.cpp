@@ -50,7 +50,8 @@ private slots:
     const auto response=[&](const QString& revision){return QJsonObject{{"ok",true},{"state",QJsonObject{{"revision",revision},{"enforcementEnabled",true},{"agents",registered}}}};};
     agents.setResult(response("r1"));auto* table=agents.findChild<QTableWidget*>("agentManagerTable");
     QCOMPARE(table->selectionMode(),QAbstractItemView::ExtendedSelection);
-    table->selectAll();table->setRowHidden(3,true);
+    table->setRowHidden(3,true);agents.findChild<QPushButton*>("agentManagerSelectAll")->click();
+    QCOMPARE(table->selectionModel()->selectedRows().size(),3);
     QVERIFY(!agents.findChild<QPushButton*>("agentManagerEdit")->isEnabled());
     QVERIFY(!agents.findChild<QPushButton*>("agentManagerRemove")->isEnabled());
     auto* action=agents.findChild<QPushButton*>(allowed?"agentManagerAllow":"agentManagerBlock");QVERIFY(action->isEnabled());action->click();
@@ -63,7 +64,7 @@ private slots:
     agents.setResult(response("r2"));QTRY_COMPARE(requests.size(),2);command=requests.last()[0].toJsonObject();
     QCOMPARE(command.value("key").toString(),QString("two"));QCOMPARE(command.value("allowed").toBool(),allowed);QCOMPARE(command.value("revision").toString(),QString("r2"));
     agents.setResult(response("r3"));QTRY_VERIFY(agents.findChild<QLabel*>("agentManagerStatus")->text().contains("완료"));QCOMPARE(requests.size(),2);
-    table->clearSelection();QVERIFY(!action->isEnabled());
+    agents.findChild<QPushButton*>("agentManagerClearSelection")->click();QVERIFY(table->selectedItems().isEmpty());QVERIFY(!action->isEnabled());
     table->selectRow(2);QVERIFY(!agents.findChild<QPushButton*>("agentManagerBlock")->isEnabled());QVERIFY(!agents.findChild<QPushButton*>("agentManagerAllow")->isEnabled());
   }
   void settingsPolicyBatchHonoursSearchAndOnlyEditsOneSelectedCustomItem() {
@@ -85,7 +86,10 @@ private slots:
     table->item(1,0)->setData(Qt::UserRole,QJsonObject{{"executables",QJsonArray{"new-b.exe"}}});
     table->selectionModel()->select(table->model()->index(0,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
     table->selectionModel()->select(table->model()->index(1,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
-    QCOMPARE(table->selectionModel()->selectedRows().size(),2);table->setRowHidden(1,true);
+    QCOMPARE(table->selectionModel()->selectedRows().size(),2);
+    dialog.findChild<QPushButton*>("agentReferenceClearSelection")->click();QVERIFY(table->selectedItems().isEmpty());
+    for(int row=1;row<table->rowCount();++row)table->setRowHidden(row,true);
+    dialog.findChild<QPushButton*>("agentReferenceSelectAll")->click();QCOMPARE(table->selectionModel()->selectedRows().size(),1);
     dialog.findChild<QPushButton*>("agentCatalogBatchBlock")->click();
     dialog.agentsView()->setResult({{"ok",true},{"state",QJsonObject{{"revision","r1"},{"enforcementEnabled",false},{"agents",QJsonArray()}}}});
     auto* preview=dialog.agentsView()->findChild<QDialog*>("agentBatchPreview");QVERIFY(preview);QVERIFY(preview->findChild<QPlainTextEdit*>("agentBatchPreviewDetails")->toPlainText().contains("new-a.exe"));QVERIFY(!preview->findChild<QPlainTextEdit*>("agentBatchPreviewDetails")->toPlainText().contains("new-b.exe"));

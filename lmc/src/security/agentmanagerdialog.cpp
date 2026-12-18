@@ -64,6 +64,16 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
   m_table->setToolTip(tr("Ctrl·Shift로 여러 행을 선택한 뒤 선택 항목 허용 또는 차단을 누르십시오."));
   m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  auto* selectionButtons=new QHBoxLayout;
+  auto* selectAll=new QPushButton(tr("전체 선택"),this);selectAll->setObjectName("agentManagerSelectAll");
+  auto* clearSelection=new QPushButton(tr("선택 해제"),this);clearSelection->setObjectName("agentManagerClearSelection");
+  selectAll->setToolTip(tr("검색 결과에 표시된 항목만 선택합니다."));
+  selectionButtons->addWidget(selectAll);selectionButtons->addWidget(clearSelection);selectionButtons->addStretch();layout->addLayout(selectionButtons);
+  connect(selectAll,&QPushButton::clicked,this,[this]{
+    QItemSelection rows;for(int row=0;row<m_table->rowCount();++row)if(!m_table->isRowHidden(row))rows.select(m_table->model()->index(row,0),m_table->model()->index(row,m_table->columnCount()-1));
+    m_table->selectionModel()->select(rows,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+  });
+  connect(clearSelection,&QPushButton::clicked,m_table,&QTableWidget::clearSelection);
   layout->addWidget(m_table);
   auto* buttons = new QHBoxLayout;
   m_add = new QPushButton(tr("항목 추가…"), this);
@@ -187,6 +197,9 @@ void AgentManagerDialog::updateControls() {
   const auto selected=selectedAgents();
   const bool custom=selected.size()==1 && selected.first().toObject().value("custom").toBool();
   bool controllable=false;for(const auto& value:selected)controllable=controllable||value.toObject().value("processControl").toBool(true);
+  bool visible=false;for(int row=0;row<m_table->rowCount();++row)visible=visible||!m_table->isRowHidden(row);
+  findChild<QPushButton*>("agentManagerSelectAll")->setEnabled(!m_busy && visible);
+  findChild<QPushButton*>("agentManagerClearSelection")->setEnabled(!m_busy && !m_table->selectedItems().isEmpty());
   m_refresh->setEnabled(!m_busy);
   m_scan->setEnabled(!m_busy);
   m_cancelScan->setEnabled(m_scanPending);
