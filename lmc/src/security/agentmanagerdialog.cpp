@@ -142,6 +142,7 @@ void AgentManagerDialog::submit(QJsonObject command) {
 }
 
 void AgentManagerDialog::setStatus(const QString& text) {
+  const auto status=m_batchActive?tr("일괄 작업 중단: %1개 요청 완료. 마지막 요청의 적용 여부는 다시 조회하십시오. %2").arg(m_batchCompleted).arg(text):text;
   m_pendingBatch={};m_batchCommands={};m_batchActive=false;
   if(auto* preview=findChild<QMessageBox*>("agentBatchPreview"))preview->reject();
   if(auto* editor=findChild<QDialog*>("agentEntryEditor"))editor->reject();
@@ -150,7 +151,7 @@ void AgentManagerDialog::setStatus(const QString& text) {
   m_pendingCatalog={};m_state = {}; m_table->setRowCount(0);
   m_session->clear();
   m_modeStatus->setText(tr("검사·차단 모드: 다시 인증하여 조회하십시오."));
-  m_busy = false; m_status->setText(text); updateControls();
+  m_busy = false; m_status->setText(status); updateControls();
 }
 
 void AgentManagerDialog::setResult(const QJsonObject& result) {

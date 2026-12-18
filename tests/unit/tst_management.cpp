@@ -36,6 +36,20 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void catalogTableUsesMultipleRowsAndExcludesHiddenSelections() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    User peer;peer.id="peer";peer.name="Fixture";peer.address="192.168.10.25";dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    auto* table=dialog.findChild<QTableWidget*>("agentCatalogReference");QCOMPARE(table->selectionMode(),QAbstractItemView::ExtendedSelection);
+    table->item(0,0)->setData(Qt::UserRole,QJsonObject{{"executables",QJsonArray{"new-a.exe"}}});
+    table->item(1,0)->setData(Qt::UserRole,QJsonObject{{"executables",QJsonArray{"new-b.exe"}}});
+    table->selectionModel()->select(table->model()->index(0,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
+    table->selectionModel()->select(table->model()->index(1,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
+    QCOMPARE(table->selectionModel()->selectedRows().size(),2);table->setRowHidden(1,true);
+    dialog.findChild<QPushButton*>("agentCatalogBatchBlock")->click();
+    dialog.agentsView()->setResult({{"ok",true},{"state",QJsonObject{{"revision","r1"},{"enforcementEnabled",false},{"agents",QJsonArray()}}}});
+    auto* preview=dialog.agentsView()->findChild<QMessageBox*>("agentBatchPreview");QVERIFY(preview);QVERIFY(preview->detailedText().contains("new-a.exe"));QVERIFY(!preview->detailedText().contains("new-b.exe"));
+    preview->done(QMessageBox::Cancel);
+  }
   void catalogBatchCancelAndChangedRevisionDoNotApply() {
     AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});QSignalSpy requests(&agents,&AgentManagerDialog::operationRequested);
     const auto response=[](const QString& revision){return QJsonObject{{"ok",true},{"state",QJsonObject{{"revision",revision},{"enforcementEnabled",false},{"agents",QJsonArray()}}}};};
