@@ -203,7 +203,7 @@ void AgentManagerDialog::importCatalogEntry(const QJsonObject& entry) {
       if(registered.contains(executable,Qt::CaseInsensitive)){found=row;break;}
     }
     if(found>=0){if(selected<0 || agents[found].toObject().value("processControl").toBool(true))selected=found;continue;}
-    AiAgentSpec candidate;candidate.name=QStringLiteral("Catalog entry");candidate.matchExecutables={executable};
+    AiAgentSpec candidate;candidate.name=QStringLiteral("Catalog entry");candidate.matchExecutables=QStringList{executable};
     if(AiAgentBlocker::validateCustomAgent(candidate,nullptr))remaining.append(executable);
   }
   if(selected>=0 && remaining.isEmpty()){

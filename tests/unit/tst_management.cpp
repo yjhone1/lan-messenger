@@ -46,9 +46,9 @@ private slots:
     QCOMPARE(domains,63);QVERIFY(foundDesktop);
     QCOMPARE(AgentCatalog::executableNames("ChatGPT.exe, LM Studio.exe; chatgpt.EXE"),QStringList({"ChatGPT.exe","LM Studio.exe"}));
     QVERIFY(AgentCatalog::executableNames("C:\\tools\\agent.exe; agent.exe --run; https://example/agent.exe; *.exe").isEmpty());
-    AiAgentSpec spec;spec.name="Fixture";spec.matchExecutables={"Dedicated Agent.exe"};
+    AiAgentSpec spec;spec.name="Fixture";spec.matchExecutables=QStringList{"Dedicated Agent.exe"};
     QVERIFY(AiAgentBlocker::validateCustomAgent(spec,nullptr));
-    for(const auto& blocked:QStringList{"python.exe","Code - Insiders.exe","cmd.exe","npx.exe"}){spec.matchExecutables={blocked};QVERIFY(!AiAgentBlocker::validateCustomAgent(spec,nullptr));}
+    for(const auto& blocked:QStringList{"python.exe","Code - Insiders.exe","cmd.exe","npx.exe"}){spec.matchExecutables=QStringList{blocked};QVERIFY(!AiAgentBlocker::validateCustomAgent(spec,nullptr));}
   }
   void catalogSelectsExistingSettingWithoutDuplicateOrPolicyChange() {
     AgentManagerDialog agents("fixture-peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});
