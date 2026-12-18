@@ -29,7 +29,10 @@ signals:
   void operationRequested(const QJsonObject& command);
 private:
   void submit(QJsonObject command);
-  void advanceCatalogBatch();
+  void advanceBatch();
+  QJsonArray selectedAgents() const;
+  void setSelectedPolicy(bool allowed);
+  void confirmBatch(const QJsonArray& commands, const QStringList& summary, const QString& title, const QString& notice);
   void edit(bool existing, const QJsonObject& initial = {});
   void updateControls();
   QString m_target;
