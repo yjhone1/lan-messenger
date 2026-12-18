@@ -4,6 +4,8 @@
 #include <QSslSocket>
 #include "remote/remoteserver.h"
 #include "remote/remoteclient.h"
+#include "remote/remoteviewerwindow.h"
+#include <QApplication>
 #include "network/tcpnetwork.h"
 #include "security/remoteaccess.h"
 
@@ -26,6 +28,7 @@ private slots:
   void subnetPolicyFailsClosed();
   void productionClientAndListenerRejectLoopback();
   void authenticatedTlsConnection();
+  void repeatedFailureAndCloseHaveNoModalDialog();
   void incorrectTokenCannotAccessDesktop();
   void incorrectCertificatePinFailsClosed();
   void plaintextConnectionCannotAccessDesktop();
@@ -68,6 +71,15 @@ void TstRemote::productionClientAndListenerRejectLoopback() {
   QTcpSocket socket; socket.connectToHost(QHostAddress::LocalHost,server.serverPort());
   QVERIFY(socket.waitForConnected()); QTRY_COMPARE(socket.state(),QAbstractSocket::UnconnectedState);
   QCOMPARE(accepted.count(),0); QVERIFY(!server.isClientConnected());
+}
+
+void TstRemote::repeatedFailureAndCloseHaveNoModalDialog() {
+  RemoteViewerWindow viewer("fixture","Fixture");
+  QSignalSpy closed(&viewer,&RemoteViewerWindow::viewerClosed);
+  for(int i=0;i<2;++i){QVERIFY(QMetaObject::invokeMethod(&viewer,"onDisconnected",Qt::DirectConnection));QVERIFY(QMetaObject::invokeMethod(&viewer,"onConnectionError",Qt::DirectConnection,Q_ARG(QString,QString("test rejection"))));QVERIFY(!QApplication::activeModalWidget());}
+  viewer.close();viewer.close();QVERIFY(closed.size()<=1);
+  RemoteServer server(new LoopbackTlsListener,nullptr);
+  for(int i=0;i<2;++i){QVERIFY(server.startServer());QCOMPARE(server.sessionToken().size(),32);server.stopServer();server.stopServer();QVERIFY(!server.isClientConnected());}
 }
 
 void TstRemote::authenticatedTlsConnection() {

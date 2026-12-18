@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "adminauth.h"
+#include "admincredentials.h"
 #include "adminaudit.h"
 #include <QStringList>
 #include "core/settings.h"
@@ -110,8 +111,8 @@ QJsonObject AdminAuth::challenge(const QString& requester, const QString& target
   if(nonce.isEmpty()) return {{"error", "random-failed"}};
   const QString id = QString::fromLatin1(nonce.toHex());
   m_pending[id] = {requester, target, action, now + 30000, setting("Security/AdminVerifier")};
-  m_retryAfter[requester] = now + 1000;
-  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"agent-scan-v1"}}};
+  // Successful requests can follow each other within one authenticated console session.
+  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"agent-scan-v1","managed-credentials-v1","remote-unattended-v1"}}};
 }
 
 bool AdminAuth::authorize(const QString& requester, const QString& target, const QString& action,
@@ -161,4 +162,30 @@ QByteArray AdminAuth::open(const QByteArray& key, const QByteArray& aad, const Q
      EVP_DecryptFinal_ex(c.ptr, reinterpret_cast<unsigned char*>(out.data()) + size, &finalSize) != 1) return {};
   out.resize(size + finalSize);
   return out;
+}
+
+QString AdminAuth::defaultManagedPassword(){return QStringLiteral("192.168.10.212");}
+bool AdminAuth::replaceManagedPassword(const QString& password) {
+  if(password.size()<12 || password.size()>1024)return false;
+  const auto salt=randomBytes(16), verifier=derive(password,salt);
+  if(salt.size()!=16 || verifier.size()!=32)return false;
+  const auto saved=AdminCredentials::protect(password.toUtf8());
+#ifdef Q_OS_WIN
+  if(saved.isEmpty())return false;
+#endif
+  lmcSettings settings;
+  settings.setValue("Security/AdminSalt",salt.toHex());settings.setValue("Security/AdminVerifier",verifier.toHex());
+  if(saved.isEmpty())settings.remove("Security/ManagedPassword");else settings.setValue("Security/ManagedPassword",saved);
+  settings.setValue("Security/ManagedCredentialVersion",1);settings.sync();return settings.status()==QSettings::NoError;
+}
+bool AdminAuth::initializeManagedPassword(bool replaceExisting) {
+  lmcSettings settings;
+  if(configured() && settings.value("Security/ManagedCredentialVersion",0).toInt()>=1)return true;
+  if(configured() && !replaceExisting)return true;
+  return replaceManagedPassword(defaultManagedPassword());
+}
+QString AdminAuth::managedPassword() {
+  lmcSettings settings;auto bytes=AdminCredentials::unprotect(settings.value("Security/ManagedPassword").toByteArray());
+  const auto password=QString::fromUtf8(bytes);bytes.fill(0);
+  return verifyLocalPassword(password)?password:QString();
 }

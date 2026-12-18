@@ -4,6 +4,7 @@
 #include "security/managedpc.h"
 #include "security/installedprograms.h"
 #include "security/agentdailymonitor.h"
+#include "security/admincredentials.h"
 #include "security/adminaudit.h"
 #include "security/remoteaccess.h"
 #include <QInputDialog>
@@ -57,6 +58,7 @@ void lmcCore::showManagement() {
   if(!ok)
     return;
   const bool authorized = AdminAuth::verifyLocalPassword(password);
+  if(authorized)m_consolePassword=password;
   password.fill(QChar(0));
   if(!authorized) {
     failed.start();
@@ -66,6 +68,10 @@ void lmcCore::showManagement() {
   failed.invalidate();
   auto* dialog = new ManagementDialog(pMainWindow);
   m_management = dialog;
+  connect(dialog,&QObject::destroyed,this,&lmcCore::clearAdminCredentials);
+  connect(dialog,&ManagementDialog::connectionPasswordChanged,this,[this](const QString& peer,const QString& secret){m_targetPasswords[peer]=secret;});
+  connect(dialog,&ManagementDialog::credentialVerified,this,[this](const QString& peer,const QString& secret){if(pMessaging->localUser && peer==pMessaging->localUser->id)m_consolePassword=secret;else{m_targetPasswords[peer]=secret;AdminCredentials::remember(peer,secret);}});
+  connect(dialog,&ManagementDialog::cancelInspection,this,[this](const QString& peer,quint64 generation){if(m_adminRequests.contains(peer) && m_adminRequests[peer].command.value("op")=="agent-scan" && m_adminRequests[peer].command.value("viewGeneration").toString().toULongLong()==generation)m_adminRequests.remove(peer);});
   auto refresh = [this, dialog] {auto peers=pMessaging->userList;if(pMessaging->localUser)peers.append(*pMessaging->localUser);dialog->setPeers(peers); };
   refresh();
   auto* roster = new QTimer(dialog);
@@ -124,6 +130,8 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     reply(key, {{"ok", false}, {"message", tr("설치 실행 또는 설치 프로세스가 진행 중입니다.")}});
     return;
   }
+  if(op=="credential-read"){const auto secret=AdminAuth::managedPassword();reply(key,{{"ok",!secret.isEmpty()},{"op",op},{"password",secret},{"message",secret.isEmpty()?tr("기존 비밀번호는 검증값만 있어 원문 조회가 불가능합니다. 새 비밀번호로 변경하십시오."):tr("대상 PC 비밀번호를 조회했습니다.")}});return;}
+  if(op=="credential-write"){const auto secret=command.value("newPassword").toString();const bool saved=AdminAuth::replaceManagedPassword(secret);AdminAudit::record("admin-credential",saved?"changed":"failure","Administrator credential rotation requested by actual 212 endpoint");reply(key,{{"ok",saved},{"op",op},{"password",saved?secret:QString()},{"message",saved?tr("대상 PC 비밀번호를 변경했습니다."):tr("비밀번호 변경 실패: 12자 이상 및 설정 저장 권한을 확인하십시오.")}});return;}
   QJsonObject workerContext;
   if(op == "audit")
     workerContext["audit"] = AdminAudit::recent();
@@ -286,4 +294,12 @@ bool lmcCore::adminViewCurrent(const QString& target, const QString& action, qui
   if(action == "installed-programs")
     return m_management && m_management->programsView()->pending(target, generation);
   return true;
+}
+
+void lmcCore::clearAdminCredentials() {
+  m_consolePassword.fill(QChar(0));m_consolePassword.clear();
+  for(auto it=m_targetPasswords.begin();it!=m_targetPasswords.end();++it)it.value().fill(QChar(0));m_targetPasswords.clear();
+  for(auto it=m_adminRequests.begin();it!=m_adminRequests.end();++it){it->password.fill(QChar(0));it->key.fill(0);}m_adminRequests.clear();
+  m_remoteCredentials.clear();pendingRemoteRequests.clear();
+  const auto viewers=remoteViewerWindows.values();for(const auto& viewer:viewers)if(viewer)viewer->close();
 }

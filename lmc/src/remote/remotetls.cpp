@@ -67,5 +67,5 @@ void RemoteTlsListener::incomingConnection(qintptr descriptor) {
 }
 
 bool RemoteTlsListener::allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const {
-  return RemoteAccess::allowedConnection(local, peer);
+  return RemoteAccess::allowedAdministratorConnection(local, peer);
 }

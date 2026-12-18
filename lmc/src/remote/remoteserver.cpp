@@ -119,7 +119,7 @@ void RemoteServer::cleanupInputSimulator() {
 
 bool RemoteServer::startServer(quint16 port) {
   stopServer();
-  QByteArray secret(8, 0);
+  QByteArray secret(32, 0);
   if(RAND_bytes(reinterpret_cast<unsigned char*>(secret.data()), secret.size()) != 1 ||
      !m_server->createIdentity()) return false;
   m_accessCode = secret.toHex();

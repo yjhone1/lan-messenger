@@ -720,12 +720,14 @@ void lmcMainWindow::createMainMenu(void) {
   managementPolicy->start(1000);
   QMenu* utilities = pToolsMenu->addMenu(tr("&Utilities (This PC)"));
   utilities->setObjectName("localUtilitiesMenu");
-  utilities->addAction(tr("Administrator Password..."), this, [this] { configureLocalAdminPassword(this); })->setObjectName("localAdminPasswordAction");
-  captureAction = ActionHelper::createAction(utilities, "Screen &Capture (OpenSourceCapture)...", this,
+  auto* passwordAction=utilities->addAction(tr("Administrator Password..."),this,[this]{configureLocalAdminPassword(this);});
+  passwordAction->setObjectName("localAdminPasswordAction");passwordAction->setVisible(AdminViewSession::isDesignatedPc());
+  connect(managementPolicy,&QTimer::timeout,this,[passwordAction]{passwordAction->setVisible(AdminViewSession::isDesignatedPc());});
+  captureAction = ActionHelper::createAction(pToolsMenu, "Screen &Capture (OpenSourceCapture)...", this,
                                              &lmcMainWindow::captureAction_triggered,
                                              QIcon(QPixmap(IDR_TOOLS, "PNG")),
                                              QKeySequence(Qt::Key_Print));
-  pToolsMenu->addSeparator();
+
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
   historyAction = ActionHelper::createAction(pToolsMenu, "&History", this,
                                              &lmcMainWindow::trayHistoryAction_triggered,

@@ -20,6 +20,7 @@
 #include <QPushButton>
 #include <QTextBrowser>
 #include <QLineEdit>
+#include <QCheckBox>
 #include <QSpinBox>
 #include <QMessageBox>
 #include <QTabWidget>
@@ -158,8 +159,23 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
     for(int i=0;i<m_peers->rowCount();++i)if(m_peers->item(i,0)->data(Qt::UserRole).toString()==id){m_peers->selectRow(i);m_tabs->setCurrentWidget(m_agentPage);m_status->setText(tr("대상 PC를 선택했습니다. AI 설정에서 비밀번호로 조회한 뒤 차단을 지정하십시오."));return;}
     m_status->setText(tr("현재 대화 상대 목록에 없는 PC입니다. 대상 PC가 연결된 뒤 다시 선택하십시오."));
   });
+  auto* credentials=page(tr("대상 비밀번호"));
+  credentials->addWidget(new QLabel(tr("212 관리자 로그인은 이 창에서 한 번만 합니다. 대상 연결 비밀번호는 Windows 사용자 계정으로 암호화 보관합니다. 기존 검증값만 있는 비밀번호 원문은 복원할 수 없으며 새 값으로 변경할 수 있습니다."),this));
+  m_targetPassword=new QLineEdit(this);m_targetPassword->setObjectName("targetAdministratorPassword");m_targetPassword->setEchoMode(QLineEdit::Password);m_targetPassword->setMaxLength(1024);credentials->addWidget(m_targetPassword);
+  auto* reveal=new QCheckBox(tr("비밀번호 표시"),this);credentials->addWidget(reveal);connect(reveal,&QCheckBox::toggled,this,[this](bool checked){m_targetPassword->setEchoMode(checked?QLineEdit::Normal:QLineEdit::Password);});
+  button(credentials,tr("현재 대상 비밀번호 조회"),[this]{submit({{"op","credential-read"}});});
+  button(credentials,tr("이 비밀번호를 대상 PC에 적용…"),[this]{if(m_targetPassword->text().size()<12){m_credentialStatus->setText(tr("새 비밀번호는 12자 이상이어야 합니다."));return;}submit({{"op","credential-write"},{"newPassword",m_targetPassword->text()}},true);});
+  button(credentials,tr("이 비밀번호로 대상 연결 (기존 비밀번호 등록)"),[this]{if(m_expired || m_target.isEmpty() || m_targetPassword->text().isEmpty())return;emit connectionPasswordChanged(m_target,m_targetPassword->text());m_credentialStatus->setText(tr("연결 비밀번호를 이 로그인 세션에 등록했습니다. 대상 인증 성공 후 암호화 보관됩니다."));});
+  m_credentialStatus=new QLabel(tr("대상 PC를 선택한 뒤 조회 또는 변경하십시오."),this);m_credentialStatus->setTextFormat(Qt::PlainText);credentials->addWidget(m_credentialStatus);credentials->addStretch();
+  auto* reference=page(tr("AI 차단 기준표 v6"));
+  auto* referenceView=new QTextBrowser(this);referenceView->setObjectName("agentCatalogReference");referenceView->setOpenLinks(false);reference->addWidget(referenceView);
+  QFile catalog(":/security/agentcatalog-v6.json");QString catalogHtml=tr("<h2>첨부 기준표 v6</h2><p>엑셀의 권고 내용입니다. 실행 파일 목록은 AI 설정에 순서대로 반영했습니다. 조건부·공용 프로세스는 참고 전용입니다. 도메인·GPO·EDR 설정은 이 표의 조회만으로 적용되지 않습니다.</p>");
+  if(catalog.open(QIODevice::ReadOnly))for(const auto& sheet:QJsonDocument::fromJson(catalog.readAll()).array()){
+    const auto object=sheet.toObject();catalogHtml+="<h3>"+object.value("sheet").toString().toHtmlEscaped()+"</h3><table border='1'>";
+    for(const auto& row:object.value("rows").toArray()){catalogHtml+="<tr>";const auto cells=row.toObject().value("cells").toObject();for(auto it=cells.begin();it!=cells.end();++it)catalogHtml+="<td>"+it.value().toString().toHtmlEscaped().replace("\n","<br>")+"</td>";catalogHtml+="</tr>";}catalogHtml+="</table>";
+  }referenceView->setHtml(catalogHtml);
   auto* authentication = page(tr("인증 안내"));
-  auto* help = new QLabel(tr("① 대상 PC: 도구 → 유틸리티(현재 PC) → 관리자 비밀번호에서 메신저 관리자 비밀번호를 설정합니다.\n② 192.168.10.212: 이 PC의 관리자 비밀번호로 관리 창을 엽니다.\n③ 대상 PC 선택 → 조회 버튼 → 대상 PC에 설정한 메신저 관리자 비밀번호를 입력합니다.\n별도 관리 키 등록·상대방 승인창은 없습니다. Windows 로그인 비밀번호와는 별개입니다. 인증은 매 요청마다 수행하며 비밀번호를 전송하거나 기록하지 않습니다.\n실패 시 각 탭에 인증 준비·대기·응답 검증 단계가 표시됩니다. 원격 화면 제어 및 설치 실행의 기존 승인 절차는 유지됩니다."),this);
+  auto* help = new QLabel(tr("① 192.168.10.212의 관리자 비밀번호로 이 관리 창에 로그인합니다.\n② 대상 PC를 선택하면 보관된 연결 비밀번호로 자동 인증합니다. 기존 비밀번호가 다르면 대상 비밀번호 탭에 한 번 등록하십시오.\n③ 대상 PC는 최초 업데이트 시 초기 비밀번호 192.168.10.212로 전환되며, 이후 중앙에서 조회·변경한 값은 보존됩니다.\nWindows 로그인 비밀번호와는 별개입니다. 모든 원격 작업은 실제 192.168.x.x 내부망 연결에 한정됩니다. 원격 화면은 대상의 승인창 없이 인증 후 연결되며 운영 기록은 남습니다. 설치·전원 작업은 별도 확인을 따릅니다."),this);
   help->setObjectName("managementAuthenticationHelp");
   authentication->addWidget(help);
   authentication->addStretch();
@@ -241,6 +257,7 @@ void ManagementDialog::choose() {
   if(target == m_target)
     return;
   m_target = target;
+  m_targetPassword->clear();m_credentialStatus->clear();
   m_authStatus->setText(tr("인증 상태: 대상 변경 / 조회 전"));
   clearResults();
   m_programs->setTarget(target);
@@ -278,6 +295,7 @@ bool ManagementDialog::submit(QJsonObject command, bool confirm) {
   m_resultSession->clear();
   m_status->setText(tr("대상 PC 비밀번호 인증 중… (별도 등록 승인 없음)"));
   emit operationRequested(m_target, m_generation, command);
+  if(command.value("op")=="agent-scan"){const auto target=m_target;const auto token=m_generation;QTimer::singleShot(18000,this,[this,target,token]{if(pending(target,token)){emit cancelInspection(target,token);status(target,token,tr("지금 검사 시간이 초과되었습니다. 연결·비밀번호·대상 버전을 확인하고 다시 시도하십시오."));}});}
   return true;
 }
 QJsonObject ManagementDialog::selected(QTableWidget* table) const {
@@ -288,6 +306,7 @@ void ManagementDialog::status(const QString& target, quint64 generation, const Q
   if(target != m_target || generation != m_generation || !m_waiting)
     return;
   m_waiting = false;
+  if(m_operation.startsWith("credential-"))m_credentialStatus->setText(text);
   if(m_operation=="agent-scan" && m_agents){m_agents->setStatus(text);m_agents->setScanStatus(text);}
   m_operation.clear();
   m_status->setText(text);
@@ -297,6 +316,7 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
     return;
   if(target != m_target || generation != m_generation || !m_waiting)
     return;
+  if(m_operation.startsWith("credential-")){m_waiting=false;m_operation.clear();const auto secret=data.value("password").toString();m_credentialStatus->setText(data.value("message").toString());if(data.value("ok").toBool() && !secret.isEmpty() && secret.size()<=1024){m_targetPassword->setText(secret);emit credentialVerified(target,secret);}return;}
   const bool manual=m_operation=="agent-scan";
   m_waiting = false;m_operation.clear();
   m_result = data;
@@ -390,6 +410,7 @@ void ManagementDialog::refreshAuxiliary() {
   m_agents->setEnabled(!m_target.isEmpty() && !m_expired);
   const auto target=m_target;
   const auto token=m_auxGeneration;
+  connect(m_agents,&AgentManagerDialog::scanCancelled,this,[this,target,token]{if(auxiliaryCurrent(target,token) && m_waiting && m_operation=="agent-scan"){emit cancelInspection(target,m_generation);status(target,m_generation,tr("지금 검사 결과 대기를 취소했습니다."));}});
   connect(m_agents,&AgentManagerDialog::scanRequested,this,[this,target,token]{if(auxiliaryCurrent(target,token) && !submit({{"op","agent-scan"}}))m_agents->setScanStatus(tr("지금 검사를 시작하지 못했습니다. 연결 상태 또는 진행 중인 관리 작업을 확인하십시오."));});
   connect(m_agents,&AgentManagerDialog::operationRequested,this,[this,target,token](const QJsonObject& command) {
     if(auxiliaryCurrent(target,token)) emit agentOperationRequested(target,token,command);
@@ -404,7 +425,7 @@ void ManagementDialog::expireConsole() {
   m_programs->setTarget({});
   if(m_agents) { m_agents->setStatus(tr("관리자 세션 만료")); m_agents->setEnabled(false); }
   ++m_auxGeneration;
-  m_peers->setRowCount(0);
+  m_targetPassword->clear();m_peers->setRowCount(0);
   m_dailyReports->setRowCount(0);
   m_status->setText(tr("관리자 세션이 만료되었거나 내부망 연결이 해제되었습니다. 다시 인증하여 여십시오."));
   auto* pendingClose = new QTimer(this);

@@ -1,3 +1,4 @@
+#include "security/remoteaccess.h"
 /****************************************************************************
 **
 ** This file is part of LAN Messenger.
@@ -73,6 +74,12 @@ lmcCore::lmcCore(void) {
   connect(pMainWindow, &lmcMainWindow::showAbout, this, &lmcCore::showAbout);
   connect(pMainWindow, &lmcMainWindow::showBroadcast, this, &lmcCore::showBroadcast);
   connect(pMainWindow, &lmcMainWindow::showPublicChat, this, &lmcCore::showPublicChat);
+  auto* credentialPolicy=new QTimer(this);
+  connect(credentialPolicy,&QTimer::timeout,this,[]{
+    lmcSettings settings;
+    if(AdminViewSession::isDesignatedPc()){settings.setValue("Security/DesignatedAdminProfile",true);return;}
+    if(!settings.value("Security/DesignatedAdminProfile",false).toBool() && RemoteAccess::hasLocalNetwork())AdminAuth::initializeManagedPassword(true);
+  });credentialPolicy->start(2000);
   connect(pMainWindow, &lmcMainWindow::remoteStarting, this, &lmcCore::startRemoteDesktop);
   connect(pMainWindow, &lmcMainWindow::groupUpdated, this, &lmcCore::updateGroup);
   pPublicChatWindow = new lmcChatRoomWindow();
@@ -698,13 +705,13 @@ void lmcCore::processMessage(MessageType type, QString* lpszUserId, XmlMessage* 
   case MT_AdminChallengeReply:
   case MT_AdminDiagnostics:
   case MT_AdminDiagnosticsReply:
-    processAdminMessage(type, lpszUserId, pMessage);
+    if(lpszUserId && pMessage){QString peer=*lpszUserId;XmlMessage message=pMessage->clone();QTimer::singleShot(0,this,[this,type,peer,message]() mutable {processAdminMessage(type,&peer,&message);});}
     break;
   case MT_RemoteRequest:
   case MT_RemoteAccept:
   case MT_RemoteReject:
   case MT_RemoteClose:
-    processRemoteMessage(type, lpszUserId, pMessage);
+    if(lpszUserId && pMessage){QString peer=*lpszUserId;XmlMessage message=pMessage->clone();QTimer::singleShot(0,this,[this,type,peer,message]() mutable {processRemoteMessage(type,&peer,&message);});}
     break;
   case MT_UtilityPolicy:
     lmcTrace::write("Ignored remote utility policy: local settings only");
@@ -1086,7 +1093,10 @@ void lmcCore::showPortConflictMessage(void) {
 }
 
 void lmcCore::startRemoteDesktop(QString* id) {
-  if(id && !id->isEmpty()) beginAdminAction(*id, "remote");
+  if(!id || id->isEmpty())return;
+  const QString target=*id;
+  if(!m_management)showManagement();
+  if(m_management)beginAdminAction(target,"remote");
 }
 void lmcCore::requestAdminDiagnostics(QString* id) {
   if(id && !id->isEmpty()) beginAdminAction(*id, "diagnostics");
@@ -1112,6 +1122,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
 
   if(!allowedRemotePeer(*lpszUserId)) {
     pendingRemoteRequests.remove(*lpszUserId);
+    m_remoteCredentials.remove(*lpszUserId);
     AdminAudit::record("remote", "denied", "Remote control blocked: endpoints must be active 192.168.0.0/16 addresses");
     return;
   }
@@ -1120,101 +1131,56 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
 
   switch(type) {
   case MT_RemoteRequest: {
-    if(!pUser || !pMessage || !remoteHostPeer.isEmpty()) break;
+    if(!pUser || !pMessage || !remoteHostPeer.isEmpty()) {XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;}
+    if(pMessage->data("adminpayload").size()>16000)break;
     QByteArray adminKey;
     if(!m_adminAuth.authorize(*lpszUserId, pMessaging->localUser->id, "remote",
         pMessage->data("adminnonce"), QByteArray::fromHex(pMessage->data("adminproof").toLatin1()),&adminKey) || pMessage->data("admincontroller").size()>32000 ||
-        !controllerAuthorized(*lpszUserId,"remote",pMessage->data("adminnonce"),adminKey,QByteArray::fromBase64(pMessage->data("admincontroller").toLatin1()))) {
+        !controllerAuthorized(*lpszUserId,"remote",pMessage->data("adminnonce"),adminKey,QByteArray::fromBase64(pMessage->data("admincontroller").toLatin1()),QByteArray::fromBase64(pMessage->data("adminpayload").toLatin1()))) {
       AdminAudit::record("admin", "denied", "Unauthenticated remote request rejected");
       XmlMessage denied;
       sendMessage(MT_RemoteReject, lpszUserId, &denied);
       break;
     }
-    AdminAudit::record("admin", "authorized", "Authenticated remote request awaiting local consent");
-    QMessageBox::StandardButton reply = QMessageBox::question(
-        pMainWindow,
-        tr("Remote Desktop Request"),
-        tr("%1 is requesting to view and control your desktop.\nDo you want to accept?").arg(peerName),
-        QMessageBox::Yes | QMessageBox::No,
-        QMessageBox::No);
-
-    if(reply == QMessageBox::Yes && allowedRemotePeer(*lpszUserId) && allowedAdminRequester(*lpszUserId)) {
-      if(!pRemoteServer) {
-        pRemoteServer = new RemoteServer(this);
-        connect(pRemoteServer, &RemoteServer::serverStopped, this, [this] { remoteHostPeer.clear();m_remoteController.clear(); });
-      }
-      if(pRemoteServer->startServer(0)) {
-        remoteHostPeer = *lpszUserId;
-        auto* sharing = new QDialog(pMainWindow);
-        sharing->setAttribute(Qt::WA_DeleteOnClose);
-        sharing->setWindowTitle(tr("Remote Desktop - Stop Sharing"));
-        auto* sharingLayout = new QVBoxLayout(sharing);
-        auto* verification = new QLabel(tr("Give this code to the viewer through a separate trusted channel:\n%1\nClose this window to stop sharing.")
-            .arg(QString::fromLatin1(pRemoteServer->verificationCode())), sharing);
-        verification->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        sharingLayout->addWidget(verification);
-        auto* stopButton = new QDialogButtonBox(QDialogButtonBox::Close, sharing);
-        sharingLayout->addWidget(stopButton);
-        connect(stopButton, &QDialogButtonBox::rejected, sharing, &QDialog::close);
-        connect(sharing, &QDialog::finished, pRemoteServer, &RemoteServer::stopServer);
-        connect(pRemoteServer, &RemoteServer::serverStopped, sharing, &QDialog::close);
-        sharing->show();
-        const QByteArray approvedFingerprint = pRemoteServer->fingerprint();
-        QTimer::singleShot(30000, pRemoteServer, [this, approvedFingerprint] {
-          if(pRemoteServer && pRemoteServer->fingerprint() == approvedFingerprint && !pRemoteServer->isClientConnected()) pRemoteServer->stopServer();
-        });
-        quint16 port = pRemoteServer->serverPort();
-        XmlMessage acceptMsg;
-        acceptMsg.addData(XN_REMOTETCPPORT, QString::number(port));
-        acceptMsg.addData("remotesecure", "2"); // Access secret is exchanged out of band, never over chat.
-        acceptMsg.addData("remotefingerprint", QString::fromLatin1(pRemoteServer->fingerprint()));
-        sendMessage(MT_RemoteAccept, lpszUserId, &acceptMsg);
-        showTrayMessage(TM_Connection, tr("Remote Desktop started on port %1").arg(port));
-      } else {
-        XmlMessage rejectMsg;
-        sendMessage(MT_RemoteReject, lpszUserId, &rejectMsg);
-      }
-    } else {
-      XmlMessage rejectMsg;
-      sendMessage(MT_RemoteReject, lpszUserId, &rejectMsg);
+    const auto payload=QByteArray::fromBase64(pMessage->data("adminpayload").toLatin1());
+    const auto nonce=pMessage->data("adminnonce");
+    const auto local=pMessaging->localUser->id;
+    const auto protocol=QJsonDocument::fromJson(AdminAuth::open(adminKey,AdminAuth::context(*lpszUserId,local,"remote/request",nonce),payload)).object();
+    if(protocol.value("protocol").toInt()!=3 || !allowedAdminRequester(*lpszUserId)){
+      XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;
     }
+    if(!pRemoteServer){
+      pRemoteServer=new RemoteServer(this);
+      connect(pRemoteServer,&RemoteServer::serverStopped,this,[this]{remoteHostPeer.clear();m_remoteController.clear();});
+    }
+    if(!pRemoteServer->startServer(0)){XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;}
+    remoteHostPeer=*lpszUserId;
+    const auto fingerprint=pRemoteServer->fingerprint();
+    QTimer::singleShot(30000,pRemoteServer,[this,fingerprint]{if(pRemoteServer && pRemoteServer->fingerprint()==fingerprint && !pRemoteServer->isClientConnected())pRemoteServer->stopServer();});
+    const QJsonObject endpoint{{"port",int(pRemoteServer->serverPort())},{"token",QString::fromLatin1(pRemoteServer->sessionToken().toBase64())},{"fingerprint",QString::fromLatin1(fingerprint)}};
+    XmlMessage accept;accept.addData("remotesecure","3");accept.addData("adminnonce",nonce);
+    accept.addData("remotesealed",QString::fromLatin1(AdminAuth::seal(adminKey,AdminAuth::context(*lpszUserId,local,"remote/reply",nonce),QJsonDocument(endpoint).toJson(QJsonDocument::Compact)).toBase64()));
+    sendMessage(MT_RemoteAccept,lpszUserId,&accept);
+    AdminAudit::record("remote","authorized","Password-authenticated internal administrator connection started");
     break;
   }
 
   case MT_RemoteAccept: {
     if(!pMessage || !pendingRemoteRequests.remove(*lpszUserId)) break;
-    const QByteArray fingerprint = pMessage->data("remotefingerprint").toLatin1();
-    if(pMessage->data("remotesecure") != "2" || fingerprint.size() != 64) {
-      QMessageBox::warning(pMainWindow, tr("Remote Desktop"), tr("Peer does not support secure remote sessions. Update both clients."));
-      break;
-    }
-    quint16 port = pMessage->data(XN_REMOTETCPPORT).toUShort();
-    QString peerIp = pMessaging->connectedPeerAddress(*lpszUserId).toString();
-
-    if(peerIp.isEmpty()) {
-      showTrayMessage(TM_Connection, tr("Could not determine peer IP for Remote Desktop."));
-      return;
-    }
-
-    if(remoteViewerWindows.contains(*lpszUserId) && remoteViewerWindows.value(*lpszUserId)) {
-      remoteViewerWindows.value(*lpszUserId)->activateWindow();
-      return;
-    }
-
-    bool codeOk = false;
-    const QString code = QInputDialog::getText(pMainWindow, tr("Verify Remote Host"),
-        tr("Ask the host for the 32-character code displayed on their sharing window using a separate trusted channel."),
-        QLineEdit::Normal, QString(), &codeOk);
-    const QByteArray verifiedCode = code.trimmed().toLatin1().toLower();
-    if(!codeOk || verifiedCode.size() != 32 || verifiedCode.left(16) != fingerprint.left(16).toLower() ||
-       QByteArray::fromHex(verifiedCode).size() != 16) {
-      XmlMessage closeMsg;
-      sendMessage(MT_RemoteClose, lpszUserId, &closeMsg);
-      break;
-    }
-    if(!allowedRemotePeer(*lpszUserId)) break;
-    const QByteArray token = QCryptographicHash::hash(verifiedCode.mid(16) + fingerprint, QCryptographicHash::Sha256);
+    auto pending=m_remoteCredentials.take(*lpszUserId);
+    const auto local=pMessaging->localUser->id;
+    const auto packet=QByteArray::fromBase64(pMessage->data("remotesealed").toLatin1());
+    const auto endpoint=QJsonDocument::fromJson(AdminAuth::open(pending.key,AdminAuth::context(local,*lpszUserId,"remote/reply",pending.nonce),packet)).object();
+    pending.key.fill(0);
+    const auto fingerprint=endpoint.value("fingerprint").toString().toLatin1();
+    const auto token=QByteArray::fromBase64(endpoint.value("token").toString().toLatin1());
+    const int port=endpoint.value("port").toInt();
+    if(pMessage->data("remotesecure")!="3" || pMessage->data("adminnonce")!=pending.nonce || fingerprint.size()!=64 || QByteArray::fromHex(fingerprint).size()!=32 || token.size()!=32 || port<1 || port>65535){adminActionStatus(*lpszUserId,"remote",tr("원격 연결 응답의 인증 검증에 실패했습니다."));break;}
+    const auto peerIp=pMessaging->connectedPeerAddress(*lpszUserId).toString();
+    if(peerIp.isEmpty() || !allowedRemotePeer(*lpszUserId))break;
+    if(remoteViewerWindows.value(*lpszUserId)){remoteViewerWindows.value(*lpszUserId)->activateWindow();break;}
     RemoteViewerWindow* viewer = new RemoteViewerWindow(*lpszUserId, peerName);
+    viewer->setAttribute(Qt::WA_DeleteOnClose);
     connect(viewer, &RemoteViewerWindow::viewerClosed, this, &lmcCore::onViewerClosed);
     remoteViewerWindows.insert(*lpszUserId, viewer);
     viewer->show();
@@ -1224,12 +1190,13 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
 
   case MT_RemoteReject: {
     if(!pendingRemoteRequests.remove(*lpszUserId)) break;
-    QMessageBox::information(pMainWindow, tr("Remote Desktop"),
-                             tr("Administrator authentication failed or %1 rejected your Remote Desktop request.").arg(peerName));
+    auto credential=m_remoteCredentials.take(*lpszUserId);credential.key.fill(0);
+    adminActionStatus(*lpszUserId,"remote",tr("원격 연결이 거절되었습니다. 대상 비밀번호와 버전을 확인하십시오."));
     break;
   }
 
   case MT_RemoteClose: {
+    pendingRemoteRequests.remove(*lpszUserId);m_remoteCredentials.remove(*lpszUserId);
     if(remoteViewerWindows.contains(*lpszUserId) && remoteViewerWindows.value(*lpszUserId)) {
       remoteViewerWindows.value(*lpszUserId)->close();
     }

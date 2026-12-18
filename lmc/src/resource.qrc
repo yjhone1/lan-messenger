@@ -1,4 +1,5 @@
 <RCC>
+    <qresource prefix="/security"><file alias="agentcatalog-v6.json">security/agentcatalog-reference.json</file></qresource>
     <qresource prefix="/icons">
         <file alias="application">resources/icons/lmc.ico</file>
     </qresource>

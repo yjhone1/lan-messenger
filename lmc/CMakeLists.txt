@@ -110,6 +110,8 @@ add_library(lmc_core STATIC
     src/security/installedprograms.h
     src/security/installedprogramsview.cpp
     src/security/installedprogramsview.h
+    src/security/admincredentials.cpp
+    src/security/admincredentials.h
     src/security/adminauth.cpp
     src/security/adminaudit.cpp
     src/security/terminationdiagnostics.cpp

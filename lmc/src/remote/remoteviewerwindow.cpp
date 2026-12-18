@@ -267,6 +267,11 @@ void RemoteViewerWindow::connectToHost(const QString& host, quint16 port, const 
 }
 
 void RemoteViewerWindow::closeEvent(QCloseEvent* event) {
+  if(m_closing) {
+    event->accept();
+    return;
+  }
+  m_closing = true;
   m_client->disconnectFromHost();
   emit viewerClosed(m_targetUserId);
   QMainWindow::closeEvent(event);
@@ -277,13 +282,11 @@ void RemoteViewerWindow::onConnected() {
 }
 
 void RemoteViewerWindow::onDisconnected() {
-  m_lblStatus->setText(tr("Disconnected"));
-  QMessageBox::information(this, tr("Remote Desktop"), tr("The remote connection was closed."));
+  m_lblStatus->setText(tr("원격 연결이 종료되었습니다."));
 }
 
 void RemoteViewerWindow::onConnectionError(const QString& errorMsg) {
-  m_lblStatus->setText(tr("Error: %1").arg(errorMsg));
-  QMessageBox::warning(this, tr("Connection Error"), tr("Failed to connect: %1").arg(errorMsg));
+  m_lblStatus->setText(tr("연결 실패: %1").arg(errorMsg));
 }
 
 void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenHeight) {

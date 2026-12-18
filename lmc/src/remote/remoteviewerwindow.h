@@ -112,6 +112,7 @@ private:
   QLabel* m_lblStatus;
   QPushButton* m_btnDisconnect;
   int m_frameCount;
+  bool m_closing = false;
 };
 
 #endif // REMOTEVIEWERWINDOW_H
