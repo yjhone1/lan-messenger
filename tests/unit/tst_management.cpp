@@ -36,6 +36,7 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void init() { std::fprintf(stderr,"Management test: %s\n",QTest::currentTestFunction());std::fflush(stderr); }
   void catalogTableUsesMultipleRowsAndExcludesHiddenSelections() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     User peer;peer.id="peer";peer.name="Fixture";peer.address="192.168.10.25";dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
