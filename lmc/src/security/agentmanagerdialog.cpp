@@ -144,7 +144,7 @@ void AgentManagerDialog::submit(QJsonObject command) {
 void AgentManagerDialog::setStatus(const QString& text) {
   const auto status=m_batchActive?tr("일괄 작업 중단: %1개 요청 완료. 마지막 요청의 적용 여부는 다시 조회하십시오. %2").arg(m_batchCompleted).arg(text):text;
   m_pendingBatch={};m_batchCommands={};m_batchActive=false;
-  if(auto* preview=findChild<QMessageBox*>("agentBatchPreview"))preview->reject();
+  if(auto* preview=findChild<QDialog*>("agentBatchPreview"))preview->reject();
   if(auto* editor=findChild<QDialog*>("agentEntryEditor"))editor->reject();
   m_receivedUtc.clear();
   m_scanPending=false;m_scanSession->clear();m_scanDetails->clear();m_lastScan={};
@@ -231,7 +231,7 @@ void AgentManagerDialog::importCatalogEntry(const QJsonObject& entry) {
 
 void AgentManagerDialog::importCatalogEntries(const QJsonArray& entries, bool block) {
   if(m_busy || entries.isEmpty() || m_target.isEmpty())return;
-  if(auto* preview=findChild<QMessageBox*>("agentBatchPreview")){preview->raise();return;}
+  if(auto* preview=findChild<QDialog*>("agentBatchPreview")){preview->raise();return;}
   if(m_state.isEmpty()){m_pendingBatch=entries;m_pendingBatchBlock=block;submit({});return;}
   const auto agents=m_state.value("agents").toArray();
   QJsonArray commands;QStringList seen,keys,summary;int skipped=0,added=0,existing=0;
@@ -262,13 +262,20 @@ void AgentManagerDialog::importCatalogEntries(const QJsonArray& entries, bool bl
   }
   if(commands.isEmpty()){m_status->setText(tr("추가할 새 실행 파일이 없습니다. 기존 %1개, 참고·제외 %2개입니다.").arg(existing).arg(skipped));return;}
   if(block && !m_state.contains("enforcementEnabled")){m_status->setText(tr("대상 PC를 최신 버전으로 업데이트한 뒤 다시 조회하십시오."));return;}
-  auto* preview=new QMessageBox(QMessageBox::Question,tr("기준표 선택 항목 일괄 적용"),
-    tr("대상: %1\n새 실행 파일 %2개 / 기존 설정 %3개 / 참고·제외 행 %4개\n%5\n세부 정보에서 적용 목록을 확인하십시오. 오류 발생 시 중단하며 이미 적용한 항목은 유지됩니다.")
-      .arg(m_target).arg(added).arg(existing).arg(skipped).arg(block?tr("추가 후 차단하고 3초 차단을 켭니다."):tr("새 항목은 허용으로 추가하며 기존 정책은 유지합니다.")),QMessageBox::Yes|QMessageBox::Cancel,this);
-  preview->setObjectName("agentBatchPreview");preview->setAttribute(Qt::WA_DeleteOnClose);preview->setDefaultButton(QMessageBox::Cancel);preview->setDetailedText(summary.join("\n"));
+  auto* preview=new QDialog(this);preview->setWindowTitle(tr("기준표 선택 항목 일괄 적용"));
+  preview->setObjectName("agentBatchPreview");preview->setAttribute(Qt::WA_DeleteOnClose);preview->resize(600,420);
+  auto* layout=new QVBoxLayout(preview);
+  auto* notice=new QLabel(tr("대상: %1\n새 실행 파일 %2개 / 기존 설정 %3개 / 참고·제외 행 %4개\n%5\n오류 발생 시 중단하며 이미 적용한 항목은 유지됩니다.")
+      .arg(m_target).arg(added).arg(existing).arg(skipped).arg(block?tr("추가 후 차단하고 3초 차단을 켭니다."):tr("새 항목은 허용으로 추가하며 기존 정책은 유지합니다.")),preview);
+  notice->setTextFormat(Qt::PlainText);notice->setWordWrap(true);layout->addWidget(notice);
+  auto* details=new QPlainTextEdit(summary.join("\n"),preview);details->setObjectName("agentBatchPreviewDetails");details->setReadOnly(true);layout->addWidget(details);
+  auto* buttons=new QDialogButtonBox(QDialogButtonBox::Apply|QDialogButtonBox::Cancel,preview);layout->addWidget(buttons);
+  connect(buttons->button(QDialogButtonBox::Apply),&QPushButton::clicked,preview,&QDialog::accept);
+  connect(buttons,&QDialogButtonBox::rejected,preview,&QDialog::reject);
+  buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
   const auto revision=m_state.value("revision");
   connect(preview,&QDialog::finished,this,[this,commands,revision](int answer){
-    if(answer!=QMessageBox::Yes)return;
+    if(answer!=QDialog::Accepted)return;
     if(m_busy || m_state.isEmpty() || m_state.value("revision")!=revision){m_status->setText(tr("설정이 변경되었습니다. 다시 선택하여 적용하십시오."));return;}
     m_batchCompleted=0;m_batchCommands=commands;m_batchActive=true;advanceCatalogBatch();
   });preview->open();
