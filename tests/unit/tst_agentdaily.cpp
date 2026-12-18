@@ -20,6 +20,26 @@ class TstAgentDaily : public QObject {
       {"matches",QJsonArray{QJsonObject{{"key","fixture"},{"name","Test Agent"},{"executable","test-agent.exe"},{"count",1}}}}};
   }
 private slots:
+  void scanGroupsKeepWorkbookAndLegacyClassification() {
+    AiAgentSpec one;one.key="one";one.name="One";one.category="1. 즉시 차단";one.matchExecutables=QStringList{"one.exe"};
+    AiAgentSpec two=one;two.key="two";two.category="coding";two.matchExecutables=QStringList{"two.exe"};
+    AiAgentSpec three=one;three.key="three";three.category="3. 조건부 차단";three.processControl=false;three.processBinary="python.exe";three.matchExecutables.clear();
+    AiAgentSpec four=three;four.key="four";four.category="4. 프로세스 차단 금지";four.processBinary="chrome.exe";
+    const QList<AiAgentSpec> specs{one,two,three,four};const QStringList processes{"one.exe","two.exe","python.exe","chrome.exe"};
+    QCOMPARE(AiAgentBlocker::controlGroup(one),1);QCOMPARE(AiAgentBlocker::controlGroup(two),2);QCOMPARE(AiAgentBlocker::controlGroup(three),3);QCOMPARE(AiAgentBlocker::controlGroup(four),4);
+    const auto dailySpecs=AgentDailyMonitor::specsForScan(specs,false);QCOMPARE(dailySpecs.size(),3);
+    const auto daily=AgentDailyMonitor::matchProcesses(dailySpecs,processes);QCOMPARE(daily.value("matches").toArray().size(),3);
+    for(const auto& value:daily.value("matches").toArray())QVERIFY(value.toObject().value("controlGroup").toInt()<=3);
+    int inspected=0;const auto manual=AgentDailyMonitor::inspectNow(specs,[&](const QList<AiAgentSpec>& selected){inspected=selected.size();return AgentDailyMonitor::matchProcesses(selected,processes);});
+    QCOMPARE(inspected,4);QVERIFY(manual.value("ok").toBool());QCOMPARE(manual.value("report").toObject().value("matches").toArray().size(),4);
+    auto report=manual.value("report").toObject();auto rows=report.value("matches").toArray();auto row=rows.last().toObject();row["controlGroup"]=5;rows[rows.size()-1]=row;report["matches"]=rows;QVERIFY(!AgentDailyMonitor::validReport(report));
+  }
+  void dailyCollectorReceivesOnlyGroupsOneTwoThree() {
+    std::atomic<int> fourth{0},third{0};const auto now=QDateTime::fromString("2026-12-14T00:00:00Z",Qt::ISODate);
+    AgentDailyMonitor monitor(nullptr,[now]{return now;},[&](const QList<AiAgentSpec>& specs){for(const auto& spec:specs){if(AiAgentBlocker::controlGroup(spec)==4)++fourth;if(AiAgentBlocker::controlGroup(spec)==3)++third;}return QJsonObject{{"ok",true},{"matches",QJsonArray()}};});
+    monitor.start();monitor.tick();QTRY_VERIFY([&]{lmcSettings settings;return !settings.value("Security/AgentDailyLastResult").toByteArray().isEmpty();}());monitor.stop();
+    QCOMPARE(fourth.load(),0);QVERIFY(third.load()>0);
+  }
   void referenceMatchingIsExactReadOnlyAndClassified() {
     AiAgentSpec reference;reference.key="reference";reference.name="Shared runtime";reference.processControl=false;reference.processBinary="python.exe";
     AiAgentSpec wsl=reference;wsl.key="wsl";wsl.processBinary="vmmemWSL";

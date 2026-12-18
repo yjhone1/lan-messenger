@@ -151,7 +151,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   new QVBoxLayout(m_agentPage);
   m_tabs->addTab(m_agentPage, tr("AI 에이전트 설정"));
   auto* discoveries=page(tr("AI 검사 알림"));
-  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)의 일일 발견 보고와 지금 검사 결과입니다. 참고용 감지는 공용 실행 파일의 실행 여부이며 AI 사용을 확정하지 않고 자동 차단하지 않습니다. 설치된 전체 프로그램 목록을 뜻하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
+  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)는 1·2·3번만, 지금 검사는 1~4번 모두 검사합니다. 3·4번은 참고용 감지입니다. 참고용 감지는 공용 실행 파일의 실행 여부이며 AI 사용을 확정하지 않고 자동 차단하지 않습니다. 설치된 전체 프로그램 목록을 뜻하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
   dailyNotice->setObjectName("agentDailyNotice");discoveries->addWidget(dailyNotice);
   m_dailyReports=table(discoveries,{tr("검사 시각 (한국시간)"),tr("대상 PC"),tr("IP"),tr("발견 에이전트·실행 파일"),tr("검사 구분")});
   m_dailyReports->setObjectName("agentDailyReports");

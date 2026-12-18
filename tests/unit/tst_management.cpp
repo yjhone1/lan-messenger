@@ -36,6 +36,13 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void controlColumnUnifiesLegacyTypesWithoutChangingPolicies() {
+    AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});QSignalSpy operations(&agents,&AgentManagerDialog::operationRequested);
+    QJsonArray entries;for(const auto& category:QStringList{"autonomous","coding","system-control","custom"})entries.append(QJsonObject{{"key",category},{"name",category},{"priority",category},{"custom",category=="custom"},{"processControl",true},{"allowed",true}});
+    agents.setResult({{"ok",true},{"state",QJsonObject{{"revision","fixture"},{"agents",entries},{"enforcementEnabled",false}}}});auto* table=agents.findChild<QTableWidget*>("agentManagerTable");
+    const QStringList labels{"2. 단독 차단 (자율 작업)","2. 단독 차단 (코딩)","2. 단독 차단 (시스템 조작)","2. 단독 차단 (사용자 추가)"};
+    for(int row=0;row<labels.size();++row){QCOMPARE(table->item(row,3)->text(),labels[row]);QCOMPARE(table->item(row,2)->text(),QString("허용"));}QCOMPARE(operations.size(),0);
+  }
   void referenceScanIsSeparatedInDetailsReportsAndNotifications_data() {
     QTest::addColumn<bool>("mixed");QTest::newRow("reference-only") << false;QTest::newRow("mixed") << true;
   }

@@ -67,7 +67,7 @@ void AgentDailyMonitor::tick() {
     return;
   }
   m_busy = true;
-  const auto specs = AiAgentBlocker::specs(); // Copy on the GUI thread before the worker reads it.
+  const auto specs = specsForScan(AiAgentBlocker::specs(),false); // Daily scans exclude group 4.
   const auto collector = m_collector;
   auto* watcher = new QFutureWatcher<QJsonObject>(this);
   connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, day, startedAt] {
@@ -97,6 +97,10 @@ void AgentDailyMonitor::tick() {
     else AdminAudit::record("agent-daily", "failure", "Daily report outbox could not be saved");
   });
   watcher->setFuture(QtConcurrent::run([collector, specs] { return collector(specs); }));
+}
+QList<AiAgentSpec> AgentDailyMonitor::specsForScan(const QList<AiAgentSpec>& specs,bool manual) {
+  QList<AiAgentSpec> selected;for(const auto& spec:specs)if(manual || AiAgentBlocker::controlGroup(spec)<=3)selected.append(spec);
+  return selected;
 }
 QJsonObject AgentDailyMonitor::collect(const QList<AiAgentSpec>& specs) {
   QStringList executables;
@@ -133,16 +137,16 @@ QJsonObject AgentDailyMonitor::matchProcesses(const QList<AiAgentSpec>& specs,co
       if(!counts.contains(name) || seen.contains(name))continue;seen.insert(name);
       if(matches.size()>=32){truncated=true;continue;}
       matches.append(QJsonObject{{"key",spec.key.left(64)},{"name",spec.name.left(100)},{"executable",name.left(128)},{"count",counts.value(name)},
-        {"detection",dedicated?"dedicated":"reference"}});
+        {"detection",dedicated?"dedicated":"reference"},{"controlGroup",AiAgentBlocker::controlGroup(spec)}});
     }
   }
   return {{"ok",true},{"matches",matches},{"truncated",truncated},{"scope","Running process executable names only; reference matches do not confirm AI use; not installed-software inventory"}};
 }
 QString AgentDailyMonitor::detectionLabel(const QJsonObject& match) {
   const auto kind=match.value("detection").toString();
-  if(kind=="reference")return tr("참고용 감지 · 자동 차단 제외");
-  if(kind=="dedicated")return tr("전용 실행 파일 감지");
-  return tr("기존 보고 · 구분 없음");
+  auto label=kind=="reference"?tr("참고용 감지 · 자동 차단 제외"):kind=="dedicated"?tr("전용 실행 파일 감지"):tr("기존 보고 · 구분 없음");
+  if(match.contains("controlGroup"))label=AiAgentBlocker::controlGroupLabel(match.value("controlGroup").toInt())+" · "+label;
+  return label;
 }
 QString AgentDailyMonitor::reportSummary(const QJsonObject& report) {
   const auto matches=report.value("matches").toArray();if(matches.isEmpty())return tr("발견 없음");
@@ -178,6 +182,11 @@ bool AgentDailyMonitor::validReport(const QJsonObject& report) {
       if(text.isEmpty() || text.size() > (field == "key" ? 64 : field == "name" ? 100 : 128)) return false;
       for(const auto c : text) if(c.category() == QChar::Other_Control) return false;
     }
+    if(row.contains("controlGroup")){
+      const auto group=row.value("controlGroup");
+      if(!group.isDouble() || group.toDouble()!=group.toInt() || group.toInt()<1 || group.toInt()>4)return false;
+      if(row.contains("detection") && row.value("detection").toString()!=(group.toInt()<=2?"dedicated":"reference"))return false;
+    }
     if(row.contains("detection") && (!row.value("detection").isString() || (row.value("detection").toString()!="dedicated" && row.value("detection").toString()!="reference")))return false;
     if(row.value("count").toInt() < 1 || row.value("count").toInt() > 100000) return false;
   }
@@ -210,7 +219,8 @@ int AgentDailyMonitor::receive(const QString& peer, const QString& name, const Q
 
 QJsonObject AgentDailyMonitor::inspectNow(const QList<AiAgentSpec>& specs, Collector collector) {
   const auto now=QDateTime::currentDateTimeUtc();
-  auto report=collector?collector(specs):collect(specs);
+  const auto selected=specsForScan(specs,true);
+  auto report=collector?collector(selected):collect(selected);
   if(!report.value("ok").toBool())return {{"ok",false},{"op","agent-scan"},{"message",QObject::tr("지금 검사 실패: %1").arg(report.value("error").toString())}};
   report["kind"]="manual";report["protocol"]=1;
   report["id"]=QUuid::createUuid().toString(QUuid::WithoutBraces);

@@ -29,7 +29,7 @@ AgentManagerDialog::AgentManagerDialog(const QString& target, const QString& nam
   setWindowTitle(tr("AI 에이전트 관리 — %1").arg(name));
   resize(800, 540);
   auto* layout = new QVBoxLayout(this);
-  auto* notice = new QLabel(tr("대상: %1\n212 관리자 창에서 로그인한 인증을 사용합니다. 기본은 매일 오전 9시(한국시간) 실행 중인 에이전트를 검사해 212번에 알립니다. 선택 항목 차단 또는 3초 차단 시작을 인증하면 주기적으로 종료를 시도합니다. 추가·수정한 항목은 허용으로 저장됩니다.").arg(name), this);
+  auto* notice = new QLabel(tr("대상: %1\n212 관리자 창에서 로그인한 인증을 사용합니다. 매일 오전 9시(한국시간)는 1·2·3번을, 지금 검사는 1~4번 모두 검사합니다. 3·4번은 참고용으로 감지하며 자동 차단하지 않습니다. 선택 항목 차단 또는 3초 차단 시작을 인증하면 주기적으로 종료를 시도합니다. 추가·수정한 항목은 허용으로 저장됩니다.").arg(name), this);
   notice->setWordWrap(true);
   notice->setTextFormat(Qt::PlainText);
   layout->addWidget(notice);
@@ -168,7 +168,7 @@ void AgentManagerDialog::setResult(const QJsonObject& result) {
     const auto entry = value.toObject();
     const int row = m_table->rowCount(); m_table->insertRow(row);
     const QStringList fields{entry.value("name").toString(), entry.value("executables").toString(),
-        !entry.value("processControl").toBool(true) ? tr("참고 · 조건별 통제 필요") : entry.value("allowed").toBool() ? tr("허용") : (m_state.contains("enforcementEnabled") && !m_state.value("enforcementEnabled").toBool() ? tr("차단 지정 · 중지됨") : tr("차단")), entry.value("custom").toBool() ? tr("사용자 추가") : entry.value("priority").toString(tr("기본 제공"))};
+        !entry.value("processControl").toBool(true) ? tr("참고 · 조건별 통제 필요") : entry.value("allowed").toBool() ? tr("허용") : (m_state.contains("enforcementEnabled") && !m_state.value("enforcementEnabled").toBool() ? tr("차단 지정 · 중지됨") : tr("차단")), AiAgentBlocker::controlLabel(entry)};
     for(int column = 0; column < 4; ++column){auto* item=new QTableWidgetItem(fields.at(column));item->setToolTip(entry.value("note").toString());m_table->setItem(row,column,item);}
     const auto query=findChild<QLineEdit*>("agentCatalogSearch")->text();bool match=false;
     for(const auto& field:fields)match=match||field.contains(query,Qt::CaseInsensitive);

@@ -197,6 +197,30 @@ const QList<AiAgentSpec>& AiAgentBlocker::builtInSpecs() {
   return ordered;
 }
 
+int AiAgentBlocker::controlGroup(const AiAgentSpec& spec) {
+  if(!spec.processControl)return spec.category.startsWith("4.")?4:3;
+  return spec.category.startsWith("1.")?1:2;
+}
+QString AiAgentBlocker::controlGroupLabel(int group) {
+  switch(group){
+    case 1:return tr("1. 즉시 차단");
+    case 2:return tr("2. 단독 차단");
+    case 3:return tr("3. 조건별 통제");
+    case 4:return tr("4. 차단 제외");
+    default:return tr("구분 없음");
+  }
+}
+QString AiAgentBlocker::controlLabel(const QJsonObject& entry) {
+  AiAgentSpec spec;spec.category=entry.value("priority").toString();spec.processControl=entry.value("processControl").toBool(true);
+  QString type;
+  if(entry.value("custom").toBool())type=tr("사용자 추가");
+  else if(spec.category=="autonomous")type=tr("자율 작업");
+  else if(spec.category=="coding")type=tr("코딩");
+  else if(spec.category=="system-control")type=tr("시스템 조작");
+  auto label=controlGroupLabel(controlGroup(spec));if(!type.isEmpty())label+=" ("+type+")";
+  return label;
+}
+
 bool AiAgentBlocker::validateCustomAgent(AiAgentSpec& spec, QString* error) {
   spec.name = spec.name.trimmed();
   QStringList normalized;
