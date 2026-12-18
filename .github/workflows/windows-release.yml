@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.15'
+  LMC_VERSION: '1.4.0.16'
 
 jobs:
   build-win64:
@@ -609,8 +609,7 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            - 관리 화면과 에이전트 목록을 정리했습니다.
-            - 연결 안정성과 검사 처리를 개선했습니다.
+            - 불필요한 빈 메뉴 표시를 정리했습니다.
             - Windows 32비트·64비트 설치 파일을 제공합니다.
 
             권장 설치 파일: `lmc-${{ env.LMC_VERSION }}-win-setup.exe`
