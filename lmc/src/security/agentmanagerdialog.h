@@ -19,16 +19,19 @@ public:
   void setStatus(const QString& text);
   void setScanResult(const QJsonObject& result);
   void setScanStatus(const QString& text);
+  void importCatalogEntry(const QJsonObject& entry);
 signals:
+  void catalogRequested();
   void scanRequested();
   void scanCancelled();
   void operationRequested(const QJsonObject& command);
 private:
   void submit(QJsonObject command);
-  void edit(bool existing);
+  void edit(bool existing, const QJsonObject& initial = {});
   void updateControls();
   QString m_target;
   QJsonObject m_state;
+  QJsonObject m_pendingCatalog;
   QString m_receivedUtc;
   QTableWidget* m_table;
   QLabel* m_status;

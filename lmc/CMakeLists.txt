@@ -122,6 +122,8 @@ add_library(lmc_core STATIC
     src/security/adminviewsession.h
     src/security/agentmanagerdialog.cpp
     src/security/agentmanagerdialog.h
+    src/security/agentcatalog.cpp
+    src/security/agentcatalog.h
     src/security/agentadministration.cpp
     src/security/agentadministration.h
     src/security/aiagentblocker.cpp

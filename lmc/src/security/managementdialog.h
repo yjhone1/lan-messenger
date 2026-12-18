@@ -11,6 +11,8 @@ class QTextBrowser;
 class QTabWidget;
 class QSpinBox;
 class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
 class InstalledProgramsView;
 class lmcUserInfoWindow;
 class AgentManagerDialog;
@@ -49,6 +51,7 @@ private:
   void refreshAuxiliary();
   void clearResults();
   void expireConsole();
+  void updateCatalogControls();
   QJsonObject selected(QTableWidget* table) const;
   AdminViewSession* m_consoleSession;
   AdminViewSession* m_resultSession;
@@ -57,6 +60,10 @@ private:
   lmcUserInfoWindow* m_diagnostics;
   AgentManagerDialog* m_agents = nullptr;
   QWidget* m_agentPage;
+  QWidget* m_catalogPage;
+  QTableWidget* m_catalogTable;
+  QPlainTextEdit* m_catalogDetails;
+  QPushButton* m_catalogImport;
   AdminViewSession::AddressProvider m_addresses;
   quint64 m_auxGeneration = 0;
   InstalledProgramsView* m_programs;

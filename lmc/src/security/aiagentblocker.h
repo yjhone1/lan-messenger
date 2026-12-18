@@ -69,6 +69,7 @@ public:
   bool saveCustomAgent(const QString& key, const QString& name, const QStringList& executables, QString* error = nullptr);
   bool removeCustomAgent(const QString& key);
   static bool isCustomAgent(const QString& key);
+  static bool validateCustomAgent(AiAgentSpec& spec, QString* error);
 
   QString serializedPolicy() const;
   void applySerializedPolicy(const QString& serialized);
@@ -104,7 +105,6 @@ private:
   void saveToSettings() const;
   static const QList<AiAgentSpec>& builtInSpecs();
   static QList<AiAgentSpec>& registry();
-  static bool validateCustomAgent(AiAgentSpec& spec, QString* error);
   static void saveCustomSpecs();
 
   void updateEnforcementTimer();

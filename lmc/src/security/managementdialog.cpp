@@ -3,6 +3,8 @@
 #include "gui/contacts/userinfowindow.h"
 #include "agentmanagerdialog.h"
 #include "agentdailymonitor.h"
+#include "agentcatalog.h"
+#include <QPlainTextEdit>
 #include <QDialogButtonBox>
 #include "installedprogramsview.h"
 #include "managementaccess.h"
@@ -167,13 +169,22 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   button(credentials,tr("이 비밀번호를 대상 PC에 적용…"),[this]{if(m_targetPassword->text().size()<12){m_credentialStatus->setText(tr("새 비밀번호는 12자 이상이어야 합니다."));return;}submit({{"op","credential-write"},{"newPassword",m_targetPassword->text()}},true);});
   button(credentials,tr("이 비밀번호로 대상 연결 (기존 비밀번호 등록)"),[this]{if(m_expired || m_target.isEmpty() || m_targetPassword->text().isEmpty())return;emit connectionPasswordChanged(m_target,m_targetPassword->text());m_credentialStatus->setText(tr("연결 비밀번호를 이 로그인 세션에 등록했습니다. 대상 인증 성공 후 암호화 보관됩니다."));});
   m_credentialStatus=new QLabel(tr("대상 PC를 선택한 뒤 조회 또는 변경하십시오."),this);m_credentialStatus->setTextFormat(Qt::PlainText);credentials->addWidget(m_credentialStatus);credentials->addStretch();
-  auto* reference=page(tr("AI 차단 기준표 v6"));
-  auto* referenceView=new QTextBrowser(this);referenceView->setObjectName("agentCatalogReference");referenceView->setOpenLinks(false);reference->addWidget(referenceView);
-  QFile catalog(":/security/agentcatalog-v6.json");QString catalogHtml=tr("<h2>첨부 기준표 v6</h2><p>엑셀의 권고 내용입니다. 실행 파일 목록은 AI 설정에 순서대로 반영했습니다. 조건부·공용 프로세스는 참고 전용입니다. 도메인·GPO·EDR 설정은 이 표의 조회만으로 적용되지 않습니다.</p>");
-  if(catalog.open(QIODevice::ReadOnly))for(const auto& sheet:QJsonDocument::fromJson(catalog.readAll()).array()){
-    const auto object=sheet.toObject();catalogHtml+="<h3>"+object.value("sheet").toString().toHtmlEscaped()+"</h3><table border='1'>";
-    for(const auto& row:object.value("rows").toArray()){catalogHtml+="<tr>";const auto cells=row.toObject().value("cells").toObject();for(auto it=cells.begin();it!=cells.end();++it)catalogHtml+="<td>"+it.value().toString().toHtmlEscaped().replace("\n","<br>")+"</td>";catalogHtml+="</tr>";}catalogHtml+="</table>";
-  }referenceView->setHtml(catalogHtml);
+  auto* reference=page(tr("AI 차단 기준표 v6"));m_catalogPage=reference->parentWidget();
+  auto* catalogNotice=new QLabel(tr("항목을 선택한 뒤 설정에서 열기 / 추가를 누르십시오. 기존 실행 파일은 해당 설정으로 이동하고, 없는 전용 실행 파일은 허용 상태로 추가할 수 있습니다. 공용 프로세스·도메인 권고는 별도 통제가 필요한 참고 항목입니다."),this);catalogNotice->setTextFormat(Qt::PlainText);reference->addWidget(catalogNotice);
+  auto* catalogSearch=new QLineEdit(this);catalogSearch->setObjectName("agentReferenceSearch");catalogSearch->setPlaceholderText(tr("기준표 이름·실행 파일·도메인 검색"));reference->addWidget(catalogSearch);
+  m_catalogTable=new QTableWidget(0,3,this);m_catalogTable->setObjectName("agentCatalogReference");m_catalogTable->setHorizontalHeaderLabels({tr("이름 / 연관 도구"),tr("실행 파일 / 참고 항목"),tr("출처")});
+  m_catalogTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);m_catalogTable->setSelectionBehavior(QAbstractItemView::SelectRows);m_catalogTable->setSelectionMode(QAbstractItemView::SingleSelection);m_catalogTable->setEditTriggers(QAbstractItemView::NoEditTriggers);reference->addWidget(m_catalogTable);
+  m_catalogDetails=new QPlainTextEdit(this);m_catalogDetails->setObjectName("agentCatalogDetails");m_catalogDetails->setReadOnly(true);m_catalogDetails->setMaximumHeight(190);reference->addWidget(m_catalogDetails);
+  m_catalogImport=new QPushButton(tr("설정에서 열기 / 항목 추가…"),this);m_catalogImport->setObjectName("agentCatalogImport");reference->addWidget(m_catalogImport);
+  for(const auto& value:AgentCatalog::entries()){
+    const auto entry=value.toObject();const int row=m_catalogTable->rowCount();m_catalogTable->insertRow(row);
+    const QStringList fields{entry.value("name").toString(),entry.value("processText").toString(),entry.value("source").toString()};
+    for(int col=0;col<3;++col){auto* item=new QTableWidgetItem(fields[col]);item->setData(Qt::UserRole,entry);item->setToolTip(entry.value("details").toString());m_catalogTable->setItem(row,col,item);}
+  }
+  connect(m_catalogTable,&QTableWidget::itemSelectionChanged,this,&ManagementDialog::updateCatalogControls);
+  connect(catalogSearch,&QLineEdit::textChanged,this,[this](const QString& query){for(int row=0;row<m_catalogTable->rowCount();++row){bool match=false;for(int col=0;col<3;++col)match=match||m_catalogTable->item(row,col)->text().contains(query,Qt::CaseInsensitive);m_catalogTable->setRowHidden(row,!match);}if(m_catalogTable->currentRow()>=0 && m_catalogTable->isRowHidden(m_catalogTable->currentRow()))m_catalogTable->clearSelection();});
+  connect(m_catalogImport,&QPushButton::clicked,this,[this]{if(m_expired || m_target.isEmpty() || !m_agents || m_catalogTable->selectedItems().isEmpty())return;const auto entry=m_catalogTable->item(m_catalogTable->currentRow(),0)->data(Qt::UserRole).toJsonObject();if(entry.value("domain").toBool())return;m_tabs->setCurrentWidget(m_agentPage);m_agents->importCatalogEntry(entry);});
+  updateCatalogControls();
   auto* authentication = page(tr("인증 안내"));
   auto* help = new QLabel(tr("① 192.168.10.212의 관리자 비밀번호로 이 관리 창에 로그인합니다.\n② 대상 PC를 선택하면 보관된 연결 비밀번호로 자동 인증합니다. 기존 비밀번호가 다르면 대상 비밀번호 탭에 한 번 등록하십시오.\n③ 대상 PC는 최초 업데이트 시 초기 비밀번호 192.168.10.212로 전환되며, 이후 중앙에서 조회·변경한 값은 보존됩니다.\nWindows 로그인 비밀번호와는 별개입니다. 모든 원격 작업은 실제 192.168.x.x 내부망 연결에 한정됩니다. 원격 화면은 대상의 승인창 없이 인증 후 연결되며 운영 기록은 남습니다. 설치·전원 작업은 별도 확인을 따릅니다."),this);
   help->setObjectName("managementAuthenticationHelp");
@@ -262,6 +273,7 @@ void ManagementDialog::choose() {
   clearResults();
   m_programs->setTarget(target);
   refreshAuxiliary();
+  updateCatalogControls();
   m_approvedHash.clear();
   m_approvedName.clear();
 }
@@ -408,6 +420,7 @@ void ManagementDialog::refreshAuxiliary() {
   if(auto* close=m_agents->findChild<QDialogButtonBox*>()) close->hide();
   m_agentPage->layout()->addWidget(m_agents);
   m_agents->setEnabled(!m_target.isEmpty() && !m_expired);
+  connect(m_agents,&AgentManagerDialog::catalogRequested,this,[this]{m_tabs->setCurrentWidget(m_catalogPage);});
   const auto target=m_target;
   const auto token=m_auxGeneration;
   connect(m_agents,&AgentManagerDialog::scanCancelled,this,[this,target,token]{if(auxiliaryCurrent(target,token) && m_waiting && m_operation=="agent-scan"){emit cancelInspection(target,m_generation);status(target,m_generation,tr("지금 검사 결과 대기를 취소했습니다."));}});
@@ -421,6 +434,7 @@ void ManagementDialog::expireConsole() {
   if(m_expired)
     return;
   m_expired = true;
+  updateCatalogControls();
   clearResults();
   m_programs->setTarget({});
   if(m_agents) { m_agents->setStatus(tr("관리자 세션 만료")); m_agents->setEnabled(false); }
@@ -458,4 +472,11 @@ void ManagementDialog::refreshDailyReports() {
     for(int c=0;c<cells.size();++c){auto* item=new QTableWidgetItem(cells[c]);item->setData(Qt::UserRole,report.value("peer").toString());m_dailyReports->setItem(row,c,item);}
     if(report.value("peer").toString()==selectedPeer)m_dailyReports->selectRow(row);
   }
+}
+
+void ManagementDialog::updateCatalogControls() {
+  const int row=m_catalogTable->currentRow();const bool selected=row>=0 && !m_catalogTable->selectedItems().isEmpty();
+  const auto entry=selected?m_catalogTable->item(row,0)->data(Qt::UserRole).toJsonObject():QJsonObject();
+  m_catalogImport->setEnabled(selected && !entry.value("domain").toBool() && !m_target.isEmpty() && !m_expired);
+  m_catalogDetails->setPlainText(selected?entry.value("details").toString()+(entry.value("domain").toBool()?tr("\n이 항목은 도메인 참고 자료이며 실행 파일 설정으로 가져오지 않습니다."):QString()):tr("기준표에서 항목을 선택하십시오."));
 }

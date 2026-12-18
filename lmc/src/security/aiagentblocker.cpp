@@ -200,7 +200,7 @@ const QList<AiAgentSpec>& AiAgentBlocker::builtInSpecs() {
 bool AiAgentBlocker::validateCustomAgent(AiAgentSpec& spec, QString* error) {
   spec.name = spec.name.trimmed();
   QStringList normalized;
-  const QRegularExpression executable(QStringLiteral("^[a-z0-9][a-z0-9_.-]{0,127}$"));
+  const QRegularExpression executable(QStringLiteral("^[a-z0-9][a-z0-9_. -]{0,127}$"));
   const QStringList reserved = {"python", "python3", "pythonw", "node", "nodejs", "java", "javaw",
       "cmd", "powershell", "pwsh", "bash", "sh", "wscript", "cscript", "rundll32", "dllhost",
       "svchost", "system", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass",
@@ -214,7 +214,8 @@ bool AiAgentBlocker::validateCustomAgent(AiAgentSpec& spec, QString* error) {
     QString stem = value;
     if(stem.endsWith(".exe")) stem.chop(4);
     bool shared=false;for(const auto& entry:builtInSpecs())if(!entry.processControl){auto binary=entry.processBinary.toLower();if(binary.endsWith(".exe"))binary.chop(4);if(stem==binary)shared=true;}
-    if(!executable.match(value).hasMatch() || reserved.contains(stem) || stem.startsWith("python") || shared) {
+    if(!executable.match(value).hasMatch() || (value.contains(' ') && !value.endsWith(".exe")) ||
+       reserved.contains(stem) || stem.startsWith("python") || shared) {
       if(error) *error = tr("Use exact agent executable names, such as myagent.exe. Paths, wildcards, browsers, system processes and shared runtimes are not allowed.");
       return false;
     }
@@ -459,7 +460,7 @@ void AiAgentBlocker::start(int intervalMs) {
 QJsonObject AiAgentBlocker::managementSnapshot() const {
   QJsonArray agents;
   for(const auto& spec : specs()) agents.append(QJsonObject{
-      {"key", spec.key}, {"name", spec.name}, {"executables", spec.processBinary}, {"processControl",spec.processControl},{"priority",spec.category},{"note",spec.description},
+      {"key", spec.key}, {"name", spec.name}, {"executables", spec.processBinary}, {"matchExecutables",QJsonArray::fromStringList(spec.matchExecutables)}, {"processControl",spec.processControl},{"priority",spec.category},{"note",spec.description},
       {"custom", isCustomAgent(spec.key)}, {"allowed", isAllowed(spec.key)}});
   const QJsonObject policy{{"agents",agents},{"enforcementEnabled",m_enforcementEnabled}};
   const auto revision=QCryptographicHash::hash(QJsonDocument(policy).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
