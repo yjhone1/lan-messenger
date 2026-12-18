@@ -607,23 +607,14 @@ jobs:
           target_commitish: "${{ github.sha }}"
           name: "LAN Messenger v${{ env.LMC_VERSION }} Windows Release (32/64-bit Universal)"
           body: |
-            LAN Messenger v${{ env.LMC_VERSION }} — 관리자 통합 인증·AI 기준표 v6·원격 안정화 (PR #15).
-            - 212 관리자 창에서 한 번 로그인하고 각 항목은 보관된 대상 비밀번호로 인증합니다.
-            - 대상 PC의 기존 비밀번호는 최초 업데이트 시 192.168.10.212로 한 번 전환합니다. 이후 중앙에서 조회·변경한 값은 보존합니다. 212 자체 로그인 비밀번호는 별도입니다.
-            - 원격 화면은 실제 212 출발지와 192.168.x.x 내부망, 대상 비밀번호 인증 후 승인창·32자리 코드 없이 연결합니다. TLS·서명·일회용 토큰·운영 기록을 유지합니다.
-            - 원격 수신 처리의 모달 창과 중복 닫기를 정리하고, 지금 검사에 제한 시간·취소·늦은 응답 무시를 추가했습니다. 기존 충돌 원인은 덤프가 없어 확정하지 않았습니다.
-            - 에이전트 목록 검색·필터 및 v6 기준표의 실행 파일 74개를 순서대로 반영했습니다. 전용 49개는 제어하고 공용·조건부 25개와 도메인/GPO/EDR 권고는 참고로 표시합니다.
-            - 화면 캡처는 도구 메뉴의 대화 기록 바로 위에 있습니다. 다른 PC의 로컬 관리자 비밀번호 메뉴는 숨깁니다.
-            - 양쪽 모두 v1.4.0.15로 업데이트해야 새 원격 연결·비밀번호 관리 기능을 사용할 수 있습니다.
-            - 앱·설치 파일·Windows 파일 버전은 모두 1.4.0.15입니다.
+            LAN Messenger v${{ env.LMC_VERSION }}
 
-            Windows 32-bit & 64-bit Universal Support.
-            - **Universal Installer (Recommended / Win7~Win11, 32/64-bit Auto)**: `lmc-${{ env.LMC_VERSION }}-win-setup.exe`
-              - Automatically selects **64-bit (Qt ${{ env.QT6_VERSION }})** on 64-bit Windows 10/11 and **32-bit Compat (Qt ${{ env.QT5_VERSION }})** on Windows 7 SP1 / 8 / 8.1 or 32-bit systems.
-              - Automatically checks and installs missing **Visual C++ 2015-2022 Redistributable** & **Windows 7 Universal CRT (KB2999226)** prerequisites (with app-local fallback DLLs bundled).
-            - **Standalone Windows x64 Installer (Win10/11)**: `lmc-${{ env.LMC_VERSION }}-win64.exe`
-            - **Standalone Windows x86 Installer (Win7 SP1+ Compat)**: `lmc-${{ env.LMC_VERSION }}-win32.exe`
-            - **Portable ZIPs**: `lan-messenger-windows-x64.zip`, `lan-messenger-windows-x86.zip`
+            - 관리 화면과 에이전트 목록을 정리했습니다.
+            - 연결 안정성과 검사 처리를 개선했습니다.
+            - Windows 32비트·64비트 설치 파일을 제공합니다.
+
+            권장 설치 파일: `lmc-${{ env.LMC_VERSION }}-win-setup.exe`
+            양쪽 PC를 같은 버전으로 업데이트하십시오.
           files: |
             lmc-${{ env.LMC_VERSION }}-win-setup.exe
             lmc-${{ env.LMC_VERSION }}-win64.exe
