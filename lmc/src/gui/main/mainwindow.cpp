@@ -720,6 +720,10 @@ void lmcMainWindow::createMainMenu(void) {
   managementPolicy->start(1000);
   QMenu* utilities = pToolsMenu->addMenu(tr("&Utilities (This PC)"));
   utilities->setObjectName("localUtilitiesMenu");
+  utilities->menuAction()->setVisible(AdminViewSession::isDesignatedPc());
+  connect(managementPolicy, &QTimer::timeout, utilities, [utilities] {
+    utilities->menuAction()->setVisible(AdminViewSession::isDesignatedPc());
+  });
   auto* passwordAction=utilities->addAction(tr("Administrator Password..."),this,[this]{configureLocalAdminPassword(this);});
   passwordAction->setObjectName("localAdminPasswordAction");passwordAction->setVisible(AdminViewSession::isDesignatedPc());
   connect(managementPolicy,&QTimer::timeout,this,[passwordAction]{passwordAction->setVisible(AdminViewSession::isDesignatedPc());});
