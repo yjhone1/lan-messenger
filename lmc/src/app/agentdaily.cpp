@@ -18,7 +18,7 @@ void lmcCore::flushAgentDailyReports() {
     const int saved = AgentDailyMonitor::receive(local.id, local.name, "192.168.10.212", report);
     if(saved >= 0) {
       AgentDailyMonitor::acknowledge(id);
-      if(saved == 1) showTrayMessage(TM_Connection, tr("이 PC의 일일 검사에서 AI 에이전트가 발견됐습니다. 관리자 PC 관리 → AI 검사 알림에서 확인하십시오."), tr("AI 에이전트 발견"), TMI_Warning);
+      if(saved == 1) showTrayMessage(TM_Connection, tr("이 PC의 일일 검사: %1. 관리자 PC 관리 → AI 검사 알림에서 확인하십시오. 참고용 감지는 AI 사용 확정이나 자동 차단을 뜻하지 않습니다.").arg(AgentDailyMonitor::reportSummary(report)), tr("AI 일일 검사 결과"), AgentDailyMonitor::hasNonReferenceMatches(report)?TMI_Warning:TMI_Info);
     }
     return;
   }
@@ -62,5 +62,5 @@ void lmcCore::processAgentDailyMessage(MessageType type, QString* peer, XmlMessa
   if(saved == 0) return;
   AdminAudit::record("agent-daily", "received", "Daily discovery report from " + peerAddress.toString());
   if(m_management) m_management->refreshDailyReports();
-  showTrayMessage(TM_Connection, tr("%1 (%2)의 일일 검사에서 AI 에이전트가 발견됐습니다.\n관리자 PC 관리 → AI 검사 알림에서 대상 PC를 선택하고 비밀번호 인증 후 3초 차단을 설정하십시오.").arg(user->name.left(60), peerAddress.toString()), tr("AI 에이전트 발견 (대상 PC 보고)"), TMI_Warning);
+  showTrayMessage(TM_Connection,tr("%1 (%2)의 일일 검사: %3.\n관리자 PC 관리 → AI 검사 알림에서 확인하십시오. 참고용 감지는 AI 사용 확정이나 자동 차단을 뜻하지 않습니다.").arg(user->name.left(60),peerAddress.toString(),AgentDailyMonitor::reportSummary(report)),tr("AI 일일 검사 결과 (대상 PC 보고)"),AgentDailyMonitor::hasNonReferenceMatches(report)?TMI_Warning:TMI_Info);
 }

@@ -36,6 +36,23 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void referenceScanIsSeparatedInDetailsReportsAndNotifications_data() {
+    QTest::addColumn<bool>("mixed");QTest::newRow("reference-only") << false;QTest::newRow("mixed") << true;
+  }
+  void referenceScanIsSeparatedInDetailsReportsAndNotifications() {
+    QFETCH(bool,mixed);lmcSettings settings;settings.remove("Management/AgentDailyReports");settings.sync();
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});User peer;peer.id="reference-fixture";peer.name="Fixture";peer.address="192.168.1.2";dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    QSignalSpy queries(&dialog,&ManagementDialog::operationRequested),notifications(&dialog,&ManagementDialog::manualScanNotification);
+    dialog.agentsView()->findChild<QPushButton*>("agentScanNow")->click();QCOMPARE(queries.size(),1);
+    QJsonArray matches{QJsonObject{{"key","reference"},{"name","Shared runtime"},{"executable","python.exe"},{"count",2},{"detection","reference"}}};
+    if(mixed)matches.append(QJsonObject{{"key","dedicated"},{"name","Dedicated"},{"executable","fixture.exe"},{"count",1},{"detection","dedicated"}});
+    const auto result=AgentDailyMonitor::inspectNow({},[matches](const QList<AiAgentSpec>&){return QJsonObject{{"ok",true},{"matches",matches}};});
+    dialog.result(peer.id,queries.first()[1].toULongLong(),result);QCOMPARE(notifications.size(),1);QCOMPARE(notifications.first()[1].toBool(),mixed);
+    const auto text=dialog.agentsView()->findChild<QPlainTextEdit*>("agentScanDetails")->toPlainText();QVERIFY(text.contains("참고용 감지 · 자동 차단 제외"));QVERIFY(text.contains("AI 사용 확정"));
+    auto* table=dialog.findChild<QTableWidget*>("agentDailyReports");QCOMPARE(table->rowCount(),1);QVERIFY(table->item(0,3)->text().contains("참고용 감지"));
+    if(mixed){QVERIFY(text.contains("전용 실행 파일 감지"));QVERIFY(table->item(0,3)->text().contains("전용 실행 파일 감지"));}
+    settings.remove("Management/AgentDailyReports");settings.sync();
+  }
   void settingsPolicyBatchUsesVisibleRowsAndStableKeys_data() {
     QTest::addColumn<bool>("allowed");
     QTest::newRow("allow") << true;

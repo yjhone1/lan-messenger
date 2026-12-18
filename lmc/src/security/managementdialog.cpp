@@ -151,7 +151,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   new QVBoxLayout(m_agentPage);
   m_tabs->addTab(m_agentPage, tr("AI 에이전트 설정"));
   auto* discoveries=page(tr("AI 검사 알림"));
-  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)의 일일 발견 보고와 지금 검사 결과입니다. 설치된 전체 프로그램 목록이나 현재 실행 상태를 증명하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
+  auto* dailyNotice=new QLabel(tr("매일 오전 9시(한국시간)의 일일 발견 보고와 지금 검사 결과입니다. 참고용 감지는 공용 실행 파일의 실행 여부이며 AI 사용을 확정하지 않고 자동 차단하지 않습니다. 설치된 전체 프로그램 목록을 뜻하지 않습니다. 알림만으로 자동 차단하지 않습니다. 대상 PC를 선택하고 비밀번호 인증 후 차단할 항목을 지정하십시오."),this);
   dailyNotice->setObjectName("agentDailyNotice");discoveries->addWidget(dailyNotice);
   m_dailyReports=table(discoveries,{tr("검사 시각 (한국시간)"),tr("대상 PC"),tr("IP"),tr("발견 에이전트·실행 파일"),tr("검사 구분")});
   m_dailyReports->setObjectName("agentDailyReports");
@@ -356,7 +356,7 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
       const int count=report.value("matches").toArray().size();
       m_status->setText(data.value("message").toString()+(saved<0?tr(" 알림 기록 저장에는 실패했습니다."):QString()));
       m_resultSession->begin();refreshDailyReports();
-      if(saved!=0)emit manualScanNotification(tr("%1 (%2) 지금 검사 완료: %3").arg(user.name,user.address,count?tr("발견 항목 %1개").arg(count):tr("발견 없음")),count>0);
+      if(saved!=0)emit manualScanNotification(tr("%1 (%2) 지금 검사 완료: %3").arg(user.name,user.address,AgentDailyMonitor::reportSummary(report)),AgentDailyMonitor::hasNonReferenceMatches(report));
       AdminAudit::record("agent-manual","read",QString("Immediate scan reply received; matching entries=%1").arg(count));
     } else m_status->setText(data.value("ok").toBool()?tr("지금 검사 결과 검증 실패"):data.value("message").toString(tr("지금 검사 실패")));
     return;
@@ -478,7 +478,7 @@ void ManagementDialog::refreshDailyReports() {
     const auto report=reports[i].toObject();
     auto payload=report;payload.remove("peer");payload.remove("peerName");payload.remove("address");
     if(!AgentDailyMonitor::validReport(payload))continue;
-    QStringList matches;for(const auto& v:report.value("matches").toArray()){const auto m=v.toObject();matches<<m.value("name").toString()+" / "+m.value("executable").toString()+QString(" (%1)").arg(m.value("count").toInt());}
+    QStringList matches;for(const auto& v:report.value("matches").toArray()){const auto m=v.toObject();matches<<AgentDailyMonitor::detectionLabel(m)+" / "+m.value("name").toString()+" / "+m.value("executable").toString()+QString(" (%1)").arg(m.value("count").toInt());}
     if(matches.isEmpty())matches<<tr("발견 없음");
     if(report.value("truncated").toBool())matches<<tr("일부 항목 생략");
     const auto time=QDateTime::fromString(report.value("time").toString(),Qt::ISODateWithMs).toOffsetFromUtc(9*3600).toString("yyyy-MM-dd HH:mm:ss");

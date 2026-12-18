@@ -378,8 +378,8 @@ void AgentManagerDialog::setScanResult(const QJsonObject& result) {
   m_lastScan=report;
   const auto matches=report.value("matches").toArray();
   const auto time=QDateTime::fromString(report.value("time").toString(),Qt::ISODateWithMs).toOffsetFromUtc(9*3600).toString("yyyy-MM-dd HH:mm:ss 'KST'");
-  QStringList lines{tr("지금 검사 완료 · %1").arg(time),matches.isEmpty()?tr("실행 중인 일치 에이전트 발견 없음"):tr("발견 항목 %1개").arg(matches.size())};
-  for(const auto& value:matches){const auto row=value.toObject();lines<<row.value("name").toString()+" | "+row.value("executable").toString()+tr(" | %1개").arg(row.value("count").toInt());}
+  QStringList lines{tr("지금 검사 완료 · %1").arg(time),AgentDailyMonitor::reportSummary(report),tr("참고용은 공용 실행 파일의 실행 감지이며 AI 사용 확정이나 자동 차단을 뜻하지 않습니다.")};
+  for(const auto& value:matches){const auto row=value.toObject();lines<<AgentDailyMonitor::detectionLabel(row)+" | "+row.value("name").toString()+" | "+row.value("executable").toString()+tr(" | %1개").arg(row.value("count").toInt());}
   if(report.value("truncated").toBool())lines<<tr("일부 항목은 표시 한도로 생략되었습니다.");
   m_scanDetails->setPlainText(lines.join("\n"));m_scanPending=false;m_busy=false;m_scanSession->begin();updateControls();
 }

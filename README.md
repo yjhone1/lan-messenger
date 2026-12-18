@@ -11,7 +11,7 @@
 
 ## v1.4.0.20
 
-AI 에이전트 목록과 기준표의 선택 기능을 개선했습니다.
+AI 검사 결과 구분과 목록 선택 기능을 개선했습니다.
 Windows 32비트·64비트 설치 파일을 제공합니다. 양쪽 PC를 같은 버전으로 업데이트하십시오.
 
 [다운로드](https://github.com/yjhone1/lan-messenger/releases/latest) · [관리 안내](docs/pc-management.md) · [빌드 안내](docs/build.md)

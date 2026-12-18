@@ -12,6 +12,8 @@
 #include <QFile>
 #include <QRegularExpression>
 #include <QUuid>
+#include <QMap>
+#include <QSet>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <tlhelp32.h>
@@ -97,32 +99,13 @@ void AgentDailyMonitor::tick() {
   watcher->setFuture(QtConcurrent::run([collector, specs] { return collector(specs); }));
 }
 QJsonObject AgentDailyMonitor::collect(const QList<AiAgentSpec>& specs) {
-  QJsonArray matches;
-  bool truncated = false;
-  const auto add = [&](const QString& executable) {
-    for(const auto& spec : specs) {
-      if(!spec.processControl)continue;
-      bool found = false;
-      for(const auto& expected : spec.matchExecutables)
-        if(executable.compare(expected, Qt::CaseInsensitive) == 0) { found = true; break; }
-      if(!found) continue;
-      for(int i = 0; i < matches.size(); ++i) {
-        auto row = matches[i].toObject();
-        if(row.value("key") == spec.key && row.value("executable").toString().compare(executable, Qt::CaseInsensitive) == 0) {
-          row["count"] = qMin(100000, row.value("count").toInt() + 1); matches[i] = row; return;
-        }
-      }
-      if(matches.size() >= 32) { truncated = true; return; }
-      matches.append(QJsonObject{{"key", spec.key.left(64)}, {"name", spec.name.left(100)}, {"executable", executable.left(128)}, {"count", 1}});
-      return;
-    }
-  };
+  QStringList executables;
 #ifdef Q_OS_WIN
   const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if(snapshot == INVALID_HANDLE_VALUE) return {{"ok", false}, {"error", QString("Process snapshot failed: %1").arg(GetLastError())}};
   PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
   if(!Process32FirstW(snapshot, &entry)) { const auto error=GetLastError(); CloseHandle(snapshot); return {{"ok", false}, {"error", QString("Process enumeration failed: %1").arg(error)}}; }
-  do { add(QString::fromWCharArray(entry.szExeFile)); } while(Process32NextW(snapshot, &entry));
+  do { executables.append(QString::fromWCharArray(entry.szExeFile)); } while(Process32NextW(snapshot, &entry));
   const auto error = GetLastError(); CloseHandle(snapshot);
   if(error != ERROR_NO_MORE_FILES) return {{"ok", false}, {"error", QString("Process enumeration incomplete: %1").arg(error)}};
 #elif defined(Q_OS_LINUX)
@@ -131,12 +114,47 @@ QJsonObject AgentDailyMonitor::collect(const QList<AiAgentSpec>& specs) {
   for(const auto& entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
     bool ok = false; entry.toLongLong(&ok); if(!ok) continue;
     QFile file(proc.filePath(entry + "/comm"));
-    if(file.open(QIODevice::ReadOnly)) add(QString::fromUtf8(file.read(256)).trimmed());
+    if(file.open(QIODevice::ReadOnly)) executables.append(QString::fromUtf8(file.read(256)).trimmed());
   }
 #else
   return {{"ok", false}, {"error", "Daily process check is unsupported on this OS"}};
 #endif
-  return {{"ok", true}, {"matches", matches}, {"truncated", truncated}, {"scope", "Running process executable names only; not installed-software inventory"}};
+  return matchProcesses(specs,executables);
+}
+QJsonObject AgentDailyMonitor::matchProcesses(const QList<AiAgentSpec>& specs,const QStringList& executables) {
+  QMap<QString,int> counts;for(const auto& executable:executables){const auto name=executable.toLower();counts[name]=qMin(100000,counts.value(name)+1);}
+  QJsonArray matches;QSet<QString> seen;bool truncated=false;
+  // Dedicated entries take precedence when the bounded report fills up.
+  for(const bool dedicated:{true,false})for(const auto& spec:specs){
+    if(spec.processControl!=dedicated)continue;
+    auto names=spec.matchExecutables;
+    if(!dedicated && !spec.processBinary.trimmed().isEmpty())names.append(spec.processBinary.trimmed());
+    for(const auto& expected:names){const auto name=expected.toLower();
+      if(!counts.contains(name) || seen.contains(name))continue;seen.insert(name);
+      if(matches.size()>=32){truncated=true;continue;}
+      matches.append(QJsonObject{{"key",spec.key.left(64)},{"name",spec.name.left(100)},{"executable",name.left(128)},{"count",counts.value(name)},
+        {"detection",dedicated?"dedicated":"reference"}});
+    }
+  }
+  return {{"ok",true},{"matches",matches},{"truncated",truncated},{"scope","Running process executable names only; reference matches do not confirm AI use; not installed-software inventory"}};
+}
+QString AgentDailyMonitor::detectionLabel(const QJsonObject& match) {
+  const auto kind=match.value("detection").toString();
+  if(kind=="reference")return tr("참고용 감지 · 자동 차단 제외");
+  if(kind=="dedicated")return tr("전용 실행 파일 감지");
+  return tr("기존 보고 · 구분 없음");
+}
+QString AgentDailyMonitor::reportSummary(const QJsonObject& report) {
+  const auto matches=report.value("matches").toArray();if(matches.isEmpty())return tr("발견 없음");
+  int dedicated=0,reference=0,legacy=0;
+  for(const auto& value:matches){const auto kind=value.toObject().value("detection").toString();if(kind=="reference")++reference;else if(kind=="dedicated")++dedicated;else ++legacy;}
+  auto summary=tr("전용 실행 파일 %1개 / 참고용 %2개").arg(dedicated).arg(reference);
+  if(legacy)summary+=tr(" / 기존 구분 없음 %1개").arg(legacy);
+  return summary;
+}
+bool AgentDailyMonitor::hasNonReferenceMatches(const QJsonObject& report) {
+  for(const auto& value:report.value("matches").toArray())if(value.toObject().value("detection").toString()!="reference")return true;
+  return false;
 }
 bool AgentDailyMonitor::validReport(const QJsonObject& report) {
   if(QJsonDocument(report).toJson(QJsonDocument::Compact).size() > MaxReportBytes || report.value("protocol").toInt() != 1 ||
@@ -160,6 +178,7 @@ bool AgentDailyMonitor::validReport(const QJsonObject& report) {
       if(text.isEmpty() || text.size() > (field == "key" ? 64 : field == "name" ? 100 : 128)) return false;
       for(const auto c : text) if(c.category() == QChar::Other_Control) return false;
     }
+    if(row.contains("detection") && (!row.value("detection").isString() || (row.value("detection").toString()!="dedicated" && row.value("detection").toString()!="reference")))return false;
     if(row.value("count").toInt() < 1 || row.value("count").toInt() > 100000) return false;
   }
   return true;
@@ -199,5 +218,5 @@ QJsonObject AgentDailyMonitor::inspectNow(const QList<AiAgentSpec>& specs, Colle
   report["time"]=now.toString(Qt::ISODateWithMs);
   report["day"]=now.toOffsetFromUtc(9*3600).date().toString(Qt::ISODate);
   if(!validReport(report))return {{"ok",false},{"op","agent-scan"},{"message",QObject::tr("지금 검사 결과 검증 실패")}};
-  return {{"ok",true},{"op","agent-scan"},{"report",report},{"message",QObject::tr("지금 검사 완료: 발견 항목 %1개. 일일 검사 일정과 차단 설정은 변경하지 않았습니다.").arg(report.value("matches").toArray().size())}};
+  return {{"ok",true},{"op","agent-scan"},{"report",report},{"message",QObject::tr("지금 검사 완료: %1. 일일 검사 일정과 차단 설정은 변경하지 않았습니다.").arg(reportSummary(report))}};
 }
