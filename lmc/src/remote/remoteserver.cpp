@@ -128,6 +128,7 @@ void RemoteServer::cleanupInputSimulator() {
 
 bool RemoteServer::startServer(quint16 port) {
   stopServer();
+  clickReported = keyReported = false;
   QByteArray secret(32, 0);
   if(RAND_bytes(reinterpret_cast<unsigned char*>(secret.data()), secret.size()) != 1 ||
      !m_server->createIdentity()) return false;
@@ -488,7 +489,11 @@ void RemoteServer::handleMousePacket(const RemoteMousePayload& mouse) {
     input.mi.dwFlags |= MOUSEEVENTF_WHEEL;
     input.mi.mouseData = DWORD(qBound(-1200, int(mouse.delta), 1200));
   } else if (mouse.eventType != REMOTE_MOUSE_MOVE) return;
-  if (SendInput(1, &input, sizeof(INPUT)) != 1) { stopServer(); return; }
+  if (SendInput(1, &input, sizeof(INPUT)) != 1) {
+    emit inputOutcome("mouse-failed");
+    stopServer(); return;
+  }
+  if (up && !clickReported) { clickReported = true; emit inputOutcome("mouse-ok"); }
   if (down) m_pressedButtons.insert(mouse.button);
   if (up) m_pressedButtons.remove(mouse.button);
 #endif
@@ -526,7 +531,11 @@ void RemoteServer::handleKeyPacket(const RemoteKeyPayload& key) {
   const bool down = key.eventType == REMOTE_KEY_PRESS;
   if (!vk || (!down && (key.eventType != REMOTE_KEY_RELEASE || !m_pressedKeys.contains(vk)))) return;
   auto input = keyboardEvent(vk, down);
-  if (SendInput(1, &input, sizeof(INPUT)) != 1) { stopServer(); return; }
+  if (SendInput(1, &input, sizeof(INPUT)) != 1) {
+    emit inputOutcome("key-failed");
+    stopServer(); return;
+  }
+  if (!down && !keyReported) { keyReported = true; emit inputOutcome("key-ok"); }
   if (down) m_pressedKeys.insert(vk);
   else m_pressedKeys.remove(vk);
 #endif

@@ -39,6 +39,28 @@ private slots:
     QCOMPARE(closed.value("finish").toObject().value("eventLoopExitCode").toInt(),7);
     QVERIFY(!closed.value("observation").toObject().contains("exitUtc"));
   }
+  void remoteReportsSurviveRestartWithoutLeakingOtherPeers() {
+    using namespace TerminationDiagnostics;
+    start(false);
+    const auto peer = QUuid::createUuid().toString();
+    for(int i=0;i<4;++i) {
+      auto nonce = QString("test-request-%1").arg(i);
+      remoteEvent(peer,nonce,"request");
+      remoteEvent(peer,nonce,"declined");
+    }
+    remoteEvent(peer,"test-request-0","approved");
+    auto report=remoteReport(peer);
+    QCOMPARE(report.value("rows").toArray().size(),3);
+    QCOMPARE(report.value("rows").toArray().first().toObject().value("state").toString(),QString("declined"));
+    QVERIFY(!QJsonDocument(report).toJson().contains("test-request"));
+    QVERIFY(remoteReport(peer+"x").value("rows").toArray().isEmpty());
+    finish(0);
+    start(false);
+    auto old=remoteReport(peer).value("rows").toArray().first().toObject();
+    QVERIFY(!old.value("sameRun").toBool());
+    QVERIFY(!old.value("exit").toString().isEmpty());
+    finish(0);
+  }
   void persistsAnUnfinishedRunAndBoundsActivities() {
     TerminationDiagnostics::start(false);
     for(int i=0;i<30;++i) TerminationDiagnostics::activity(QString("operation-%1").arg(i));

@@ -26,6 +26,7 @@
 #include <QLabel>
 #include "security/managedpc.h"
 #include "security/managementdialog.h"
+#include "security/terminationdiagnostics.h"
 #include "security/agentadministration.h"
 #include "security/aiagentblocker.h"
 #include "security/agentcatalog.h"
@@ -290,6 +291,54 @@ private slots:
     const auto generation=queries.first()[1].toULongLong();cancel->click();QCOMPARE(cancelled.size(),1);QVERIFY(scan->isEnabled());QVERIFY(!cancel->isEnabled());
     auto result=AgentDailyMonitor::inspectNow({},[](const QList<AiAgentSpec>&){return QJsonObject{{"ok",true},{"matches",QJsonArray()}};});
     dialog.result(peer.id,generation,result);QCOMPARE(notifications.size(),0);QVERIFY(dialog.agentsView()->findChild<QPlainTextEdit*>("agentScanDetails")->toPlainText().contains("취소"));
+  }
+  void remoteChecksMatchBothRunsAndClearOnDisconnect() {
+    using namespace TerminationDiagnostics;
+    start(false);
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    User peer; peer.id=QUuid::createUuid().toString(); peer.name="Test"; peer.address="192.168.10.22";
+    dialog.setPeers({peer});
+    dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    auto* view=dialog.findChild<QTextBrowser*>("remoteCheckReport");
+    QVERIFY(view);
+    for(const auto& nonce : QStringList{"one","two"}) {
+      remoteEvent(peer.id,nonce,"request");
+      remoteEvent(peer.id,nonce,"declined");
+    }
+    QSignalSpy queries(&dialog,&ManagementDialog::operationRequested);
+    for(auto* tabs : dialog.findChildren<QTabWidget*>())
+      for(int i=0;i<tabs->count();++i)
+        if(tabs->tabText(i)=="원격제어 점검") tabs->setCurrentIndex(i);
+    QCOMPARE(queries.size(),1);
+    QCOMPARE(queries.first()[2].toJsonObject().value("op").toString(),QString("remote-health"));
+    auto respond = [&](const QJsonObject& report) {
+      dialog.result(peer.id,queries.last()[1].toULongLong(),
+                    {{"ok",true},{"op","remote-health"},{"report",report}});
+    };
+    respond(remoteReport(peer.id));
+    QVERIFY(view->toPlainText().contains("양쪽 실행 유지"));
+    auto refresh = [&] {
+      for(auto* button : dialog.findChildren<QPushButton*>())
+        if(button->text()=="양쪽 기록 새로고침") button->click();
+    };
+    refresh();
+    respond(remoteReport("other"));
+    QVERIFY(!view->toPlainText().contains("양쪽 실행 유지"));
+    remoteEvent(peer.id,"three","request");
+    remoteEvent(peer.id,"three","approved");
+    remoteEvent(peer.id,"three","connected");
+    remoteEvent(peer.id,"three","mouse-ok");
+    remoteEvent(peer.id,"three","key-failed");
+    refresh();
+    respond(remoteReport(peer.id));
+    QVERIFY(view->toPlainText().contains("마우스 클릭  처리 성공"));
+    QVERIFY(view->toPlainText().contains("키보드  처리 실패"));
+    QVERIFY(!view->toPlainText().contains("양쪽 실행 유지"));
+    refresh();
+    dialog.setPeers({});
+    respond(remoteReport(peer.id));
+    QVERIFY(view->toPlainText().isEmpty());
+    finish(0);
   }
   void automaticRosterNeedsNoRegistrationAndDropsDepartedPeers() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});

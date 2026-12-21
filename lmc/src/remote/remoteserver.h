@@ -56,6 +56,10 @@ signals:
   void clientConnected(const QString& peerAddress);
   void clientDisconnected();
   void serverStopped();
+  void inputOutcome(const QString& outcome);
+
+private:
+  bool clickReported = false, keyReported = false;
 
 private slots:
   void onNewConnection();

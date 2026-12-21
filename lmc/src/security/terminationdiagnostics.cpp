@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <QCryptographicHash>
 #include "terminationdiagnostics.h"
 #include "core/stdlocation.h"
 #include "core/trace.h"
@@ -93,7 +94,7 @@ void retainSessions() {
     const QString id = start.fileName().section('.', 0, 0);
     if(!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch()) continue;
     if(++retained <= 10) continue;
-    for(const auto& part : {"start", "activity", "observer", "finish", "evidence-admin"}) QFile::remove(file(id, part));
+    for(const auto& part : {"start", "activity", "observer", "finish", "remote", "evidence-admin"}) QFile::remove(file(id, part));
     QFile::remove(dir.filePath(id + ".trace-tail.log"));
   }
 }
@@ -179,8 +180,69 @@ void collectWindowsEvents() {
 
 QString TerminationDiagnostics::directory() { return StdLocation::logDir() + "/termination-diagnostics"; }
 
+namespace {
+QJsonObject remoteHistory;
+QString tag(const QString& value) {
+  return QString::fromLatin1(QCryptographicHash::hash(value.toUtf8(), QCryptographicHash::Sha256).toHex().left(32));
+}
+}
+
+void TerminationDiagnostics::remoteEvent(const QString& peer, const QString& nonce, const QString& event) {
+  if(session.isEmpty() || peer.isEmpty() || nonce.isEmpty()) return;
+  const auto key = tag(peer);
+  auto rows = remoteHistory.value(key).toArray();
+  auto row = rows.isEmpty() ? QJsonObject() : rows.first().toObject();
+  if(event == "request") {
+    if(row.value("id") == tag(nonce)) return;
+    row = {{"id", tag(nonce)}, {"time", utc()}};
+  } else {
+    if(row.value("id") != tag(nonce)) return;
+    rows.removeFirst();
+  }
+  if(event == "connected" || event == "ended") row[event] = utc();
+  else if(event.startsWith("mouse-")) row["mouse"] = event.mid(6);
+  else if(event.startsWith("key-")) row["key"] = event.mid(4);
+  else row["state"] = event;
+  rows.prepend(row);
+  while(rows.size() > 3) rows.removeLast();
+  if(!remoteHistory.contains(key) && remoteHistory.size() >= 128)
+    remoteHistory.remove(remoteHistory.keys().first());
+  remoteHistory[key] = rows;
+  if(!write(file(session,"remote"),remoteHistory)) storageError = "원격제어 점검 기록 저장 실패";
+}
+
+QJsonObject TerminationDiagnostics::remoteReport(const QString& peer) {
+  if(session.isEmpty() || peer.isEmpty()) return {};
+  QJsonArray rows;
+  const auto key = tag(peer);
+  auto append = [&](const QString& id, const QJsonObject& history) {
+    for(const auto& entry : history.value(key).toArray()) {
+      if(rows.size() >= 3) break;
+      auto row = entry.toObject();
+      row["sameRun"] = id == session;
+      if(id != session) {
+        const auto observed = read(file(id,"observer"));
+        const auto finish = read(file(id,"finish"));
+        row["exit"] = observed.value("exitUtc").toString(finish.value("time").toString());
+        row["code"] = observed.value("exitCode").toString();
+      }
+      rows.append(row);
+    }
+  };
+  append(session, remoteHistory);
+  const auto starts = QDir(directory()).entryInfoList({"*.start.json"},QDir::Files,QDir::Time);
+  for(const auto& start : starts.mid(0,10)) {
+    if(rows.size() >= 3) break;
+    const auto id = start.fileName().section('.',0,0);
+    if(id != session && QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch())
+      append(id,read(file(id,"remote")));
+  }
+  return {{"rows", rows}, {"checked", utc()}, {"pid", double(QCoreApplication::applicationPid())}};
+}
+
 void TerminationDiagnostics::start(bool launchObserver) {
   if(timer) { timer->stop(); delete timer; timer = nullptr; }
+  remoteHistory = {};
   session = QUuid::createUuid().toString(QUuid::WithoutBraces).remove('-');
   storageError.clear();
   activities = {};

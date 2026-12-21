@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "security/terminationdiagnostics.h"
 #include "lmc.h"
 #include "security/managementaccess.h"
 #include "security/managedpc.h"
@@ -115,6 +116,10 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
   }
   if(op == "enroll" || !ManagementAccess::permitted("write", op) || (!self && !allowedAdminRequester(peer))) {
     reply(key, {{"ok", false}, {"message", tr("허용되지 않은 관리 요청입니다. 등록 승인 없이 212 관리자 PC의 비밀번호 인증을 사용합니다.")}});
+    return;
+  }
+  if(op == "remote-health") {
+    reply(key, {{"ok", true}, {"op", op}, {"report", TerminationDiagnostics::remoteReport(peer)}});
     return;
   }
   // Cancellation can affect only the pending shutdown scheduled by this controller in this app run.
