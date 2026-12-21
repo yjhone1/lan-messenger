@@ -37,6 +37,10 @@ bool AdminViewSession::designatedAddress(const QStringList& addresses) {
   return addresses.contains(QStringLiteral("192.168.10.212"));
 }
 bool AdminViewSession::designated() const { return designatedAddress(m_addresses()); }
+bool AdminViewSession::canSave() const {
+  const auto age=m_clock()-m_started;
+  return m_active && designated() && (m_maximumDuration<=0 || (age>=0 && age<m_maximumDuration)) && (!m_hasParentSession || (m_parentSession && m_parentSession->canSave()));
+}
 void AdminViewSession::begin() {
   ++m_generation;
   m_active = true; m_started = m_clock(); m_expiry->stop(); refresh();
@@ -50,8 +54,8 @@ void AdminViewSession::refresh() {
   const bool special = designated();
   if(m_designated != special) { m_designated = special; emit availabilityChanged(); }
   if(!m_active) return;
-  if(special) { m_expiry->stop(); return; }
-  const qint64 remaining = 60000 - (m_clock() - m_started);
+  if(special && m_maximumDuration<=0) { m_expiry->stop(); return; }
+  const qint64 remaining = (special?m_maximumDuration:60000) - (m_clock() - m_started);
   if(remaining <= 0) {
     clear(); emit expired();
   } else if(!m_expiry->isActive()) m_expiry->start(int(remaining));
@@ -63,7 +67,7 @@ void saveAdminView(QWidget* parent, AdminViewSession* session, const QString& ht
   QString filter = QObject::tr("HTML 보고서 (*.html)");
   QString path = QFileDialog::getSaveFileName(parent, QObject::tr("관리자 조회 결과 저장"),
       "관리자조회_" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss") + ".html",
-      filter + ";;" + QObject::tr("JSON 원문 (*.json)"), &filter);
+      filter + ";;" + QObject::tr("JSON 원문 (*.json)"), &filter, QFileDialog::DontUseNativeDialog);
   if(path.isEmpty()) return;
   // Recheck the viewing PC after the file dialog (address may have changed).
   if(!session->canSave() || session->generation() != generation) {

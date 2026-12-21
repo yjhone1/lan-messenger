@@ -8,6 +8,7 @@
 #include <QDialogButtonBox>
 #include "installedprogramsview.h"
 #include "managementaccess.h"
+#include "adminauth.h"
 #include "managedpc.h"
 #include "adminauth.h"
 #include "adminaudit.h"
@@ -70,7 +71,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   setWindowTitle(tr("관리자 PC 관리"));
   setWindowFlags(windowFlags() | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
   resize(1180, 760);
-  m_consoleSession = new AdminViewSession(this, addresses);
+  m_consoleSession = new AdminViewSession(this, addresses);m_consoleSession->setObjectName("managementConsoleSession");m_consoleSession->setMaximumDuration(600000);
   m_resultSession = new AdminViewSession(this, addresses);
   auto* layout = new QVBoxLayout(this);
   auto* notice = new QLabel(tr("원격 작업: 192.168.x.x 내부망 / 대상 PC 관리자 인증은 매번 필요 / 조회 버튼을 누른 건만 수집합니다."), this);
@@ -137,7 +138,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   power->addStretch();
   auto* updates = page(tr("업데이트"));
   updates->addWidget(new QLabel(tr("1. 승인한 설치 파일 선택·전송 → 대상 사용자가 수신\n2. 수신 완료 목록 조회 → 3. 같은 SHA-256 파일 실행 요청\n대상 PC의 설치 동의와 Windows 권한이 필요합니다. 요청 접수는 업데이트 완료가 아니며, 재접속 후 버전을 확인합니다."), this));
-  button(updates, tr("1. 승인할 설치 파일 선택·전송…"), [this] {if(m_target.isEmpty())return;const auto path=QFileDialog::getOpenFileName(this,tr("승인할 메신저 설치 파일"),{},tr("메신저 설치 파일 (lmc-*-win*.exe)"));if(path.isEmpty())return;if(!ManagedPc::validInstallerName(QFileInfo(path).fileName())){QMessageBox::warning(this,tr("파일 확인"),tr("정식 숫자 버전의 메신저 설치 파일 이름이 필요합니다."));return;}const auto hash=ManagedPc::installerHash(path);if(hash.isEmpty()){QMessageBox::warning(this,tr("파일 확인"),tr("파일 읽기 또는 크기 제한 오류입니다."));return;}if(plainQuestion(this,tr("설치 파일 승인"),tr("대상: %1\n파일: %2\nSHA-256: %3\n이 파일을 전송하시겠습니까?").arg(m_target,QFileInfo(path).fileName(),hash))!=QMessageBox::Yes)return;m_approvedHash=hash;m_approvedName=QFileInfo(path).fileName();emit installerTransferRequested(m_target,path); });
+  button(updates, tr("1. 승인할 설치 파일 선택·전송…"), [this] {if(m_target.isEmpty())return;const auto path=QFileDialog::getOpenFileName(this,tr("승인할 메신저 설치 파일"),{},tr("메신저 설치 파일 (lmc-*-win*.exe)"),nullptr,QFileDialog::DontUseNativeDialog);if(path.isEmpty())return;if(!ManagedPc::validInstallerName(QFileInfo(path).fileName())){QMessageBox::warning(this,tr("파일 확인"),tr("정식 숫자 버전의 메신저 설치 파일 이름이 필요합니다."));return;}const auto hash=ManagedPc::installerHash(path);if(hash.isEmpty()){QMessageBox::warning(this,tr("파일 확인"),tr("파일 읽기 또는 크기 제한 오류입니다."));return;}if(plainQuestion(this,tr("설치 파일 승인"),tr("대상: %1\n파일: %2\nSHA-256: %3\n이 파일을 전송하시겠습니까?").arg(m_target,QFileInfo(path).fileName(),hash))!=QMessageBox::Yes)return;m_approvedHash=hash;m_approvedName=QFileInfo(path).fileName();emit installerTransferRequested(m_target,path); });
   button(updates, tr("2. 대상 PC 수신 완료 설치 파일 조회"), [this] { submit({{"op", "updates"}}); });
   m_updates = table(updates, {tr("설치 파일"), tr("바이트"), tr("SHA-256"), tr("수신 완료 시각")});
   button(updates, tr("3. 승인한 파일의 설치 실행 요청…"), [this] {const auto row=selected(m_updates);if(row.isEmpty() || m_approvedHash.isEmpty() || row.value("sha256").toString()!=m_approvedHash || row.value("name").toString()!=m_approvedName){QMessageBox::warning(this,tr("승인 필요"),tr("먼저 같은 설치 파일을 이 창에서 선택·승인하고 대상 PC가 수신 완료해야 합니다."));return;}submit({{"op","update"},{"candidate",row.value("token")},{"sha256",m_approvedHash}},true); });
@@ -162,9 +163,18 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
     m_status->setText(tr("현재 대화 상대 목록에 없는 PC입니다. 대상 PC가 연결된 뒤 다시 선택하십시오."));
   });
   auto* credentials=page(tr("대상 비밀번호"));
-  credentials->addWidget(new QLabel(tr("212 관리자 로그인은 이 창에서 한 번만 합니다. 대상 연결 비밀번호는 Windows 사용자 계정으로 암호화 보관합니다. 기존 검증값만 있는 비밀번호 원문은 복원할 수 없으며 새 값으로 변경할 수 있습니다."),this));
+  credentials->addWidget(new QLabel(tr("최초 1회 대상 PC의 설치 코드로 PC별 비밀번호를 설정합니다. 연결 정보는 Windows 사용자 계정으로 암호화 보관합니다. 관리 창은 10분 후 잠기며 비밀번호 작업과 원격 연결은 212 관리자 재인증이 필요합니다."),this));
+  m_setupCode=new QLineEdit(this);m_setupCode->setObjectName("targetInstallationCode");m_setupCode->setEchoMode(QLineEdit::Password);m_setupCode->setMaxLength(1024);m_setupCode->setPlaceholderText(tr("최초 1회 대상 PC의 설치 코드"));credentials->addWidget(m_setupCode);
   m_targetPassword=new QLineEdit(this);m_targetPassword->setObjectName("targetAdministratorPassword");m_targetPassword->setEchoMode(QLineEdit::Password);m_targetPassword->setMaxLength(1024);credentials->addWidget(m_targetPassword);
-  auto* reveal=new QCheckBox(tr("비밀번호 표시"),this);credentials->addWidget(reveal);connect(reveal,&QCheckBox::toggled,this,[this](bool checked){m_targetPassword->setEchoMode(checked?QLineEdit::Normal:QLineEdit::Password);});
+  m_secretTimer=new QTimer(this);m_secretTimer->setObjectName("credentialDisplayExpiry");m_secretTimer->setSingleShot(true);m_secretTimer->setInterval(30000);
+  connect(m_secretTimer,&QTimer::timeout,this,[this]{m_targetPassword->clear();m_setupCode->clear();m_targetPassword->setEchoMode(QLineEdit::Password);});
+  connect(m_targetPassword,&QLineEdit::textEdited,this,[this]{m_secretTimer->start();});
+  auto* reveal=new QCheckBox(tr("비밀번호 표시"),this);reveal->setObjectName("targetPasswordReveal");connect(m_secretTimer,&QTimer::timeout,reveal,[reveal]{reveal->setChecked(false);});credentials->addWidget(reveal);connect(reveal,&QCheckBox::toggled,this,[this](bool checked){m_targetPassword->setEchoMode(checked?QLineEdit::Normal:QLineEdit::Password);});
+  button(credentials,tr("PC별 새 비밀번호 생성"),[this]{m_targetPassword->setText(AdminAuth::generatePassword());});
+  button(credentials,tr("설치 코드로 비밀번호 설정…"),[this]{
+    if(m_expired || m_target.isEmpty() || m_setupCode->text().isEmpty() || !AdminAuth::passwordAcceptable(m_targetPassword->text())){m_credentialStatus->setText(tr("설치 코드와 새 비밀번호를 입력하십시오."));return;}
+    emit connectionPasswordChanged(m_target,m_setupCode->text());submit({{"op","credential-write"},{"newPassword",m_targetPassword->text()}},true);m_setupCode->clear();
+  });
   button(credentials,tr("현재 대상 비밀번호 조회"),[this]{submit({{"op","credential-read"}});});
   button(credentials,tr("이 비밀번호를 대상 PC에 적용…"),[this]{if(m_targetPassword->text().size()<12){m_credentialStatus->setText(tr("새 비밀번호는 12자 이상이어야 합니다."));return;}submit({{"op","credential-write"},{"newPassword",m_targetPassword->text()}},true);});
   button(credentials,tr("이 비밀번호로 대상 연결 (기존 비밀번호 등록)"),[this]{if(m_expired || m_target.isEmpty() || m_targetPassword->text().isEmpty())return;emit connectionPasswordChanged(m_target,m_targetPassword->text());m_credentialStatus->setText(tr("연결 비밀번호를 이 로그인 세션에 등록했습니다. 대상 인증 성공 후 암호화 보관됩니다."));});
@@ -201,7 +211,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   connect(m_catalogImport,&QPushButton::clicked,this,[this]{if(m_expired || m_target.isEmpty() || !m_agents || m_catalogTable->selectedItems().isEmpty())return;QJsonArray entries;for(const auto& index:m_catalogTable->selectionModel()->selectedRows())if(!m_catalogTable->isRowHidden(index.row()))entries.append(m_catalogTable->item(index.row(),0)->data(Qt::UserRole).toJsonObject());m_tabs->setCurrentWidget(m_agentPage);if(entries.size()==1)m_agents->importCatalogEntry(entries.first().toObject());else m_agents->importCatalogEntries(entries,false);});
   updateCatalogControls();
   auto* authentication = page(tr("인증 안내"));
-  auto* help = new QLabel(tr("① 192.168.10.212의 관리자 비밀번호로 이 관리 창에 로그인합니다.\n② 대상 PC를 선택하면 보관된 연결 비밀번호로 자동 인증합니다. 기존 비밀번호가 다르면 대상 비밀번호 탭에 한 번 등록하십시오.\n③ 대상 PC는 최초 업데이트 시 초기 비밀번호 192.168.10.212로 전환되며, 이후 중앙에서 조회·변경한 값은 보존됩니다.\nWindows 로그인 비밀번호와는 별개입니다. 모든 원격 작업은 실제 192.168.x.x 내부망 연결에 한정됩니다. 원격 화면은 대상의 승인창 없이 인증 후 연결되며 운영 기록은 남습니다. 설치·전원 작업은 별도 확인을 따릅니다."),this);
+  auto* help = new QLabel(tr("① 192.168.10.212의 관리자 비밀번호로 이 관리 창에 로그인합니다.\n② 대상 PC를 선택하면 보관된 연결 비밀번호로 자동 인증합니다. 기존 비밀번호가 다르면 대상 비밀번호 탭에 한 번 등록하십시오.\n③ 대상 PC는 새 보안 버전의 설치 코드로 최초 연결을 설정해야 합니다. 공통 초기 비밀번호는 사용하지 않습니다.\nWindows 로그인 비밀번호와는 별개입니다. 모든 원격 작업은 실제 192.168.x.x 내부망 연결에 한정됩니다. 원격 화면은 대상의 승인창 없이 인증 후 연결되며 운영 기록은 남습니다. 설치·전원 작업은 별도 확인을 따릅니다."),this);
   help->setObjectName("managementAuthenticationHelp");
   authentication->addWidget(help);
   authentication->addStretch();
@@ -231,6 +241,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   policy->setInterval(1000);
   connect(policy, &QTimer::timeout, this, [this] {if(!m_consoleSession->designated()){expireConsole();} });
   policy->start();
+  for(auto* view:findChildren<AdminViewSession*>())if(view!=m_consoleSession)view->setParentSession(m_consoleSession);
   m_consoleSession->begin();
   refreshDailyReports();
 }
@@ -283,7 +294,7 @@ void ManagementDialog::choose() {
   if(target == m_target)
     return;
   m_target = target;
-  m_targetPassword->clear();m_credentialStatus->clear();
+  m_targetPassword->clear();m_setupCode->clear();m_secretTimer->stop();findChild<QCheckBox*>("targetPasswordReveal")->setChecked(false);m_credentialStatus->clear();
   m_authStatus->setText(tr("인증 상태: 대상 변경 / 조회 전"));
   clearResults();
   m_programs->setTarget(target);
@@ -343,7 +354,7 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
     return;
   if(target != m_target || generation != m_generation || !m_waiting)
     return;
-  if(m_operation.startsWith("credential-")){m_waiting=false;m_operation.clear();const auto secret=data.value("password").toString();m_credentialStatus->setText(data.value("message").toString());if(data.value("ok").toBool() && !secret.isEmpty() && secret.size()<=1024){m_targetPassword->setText(secret);emit credentialVerified(target,secret);}return;}
+  if(m_operation.startsWith("credential-")){m_waiting=false;m_operation.clear();const auto secret=data.value("password").toString();m_credentialStatus->setText(data.value("message").toString());if(data.value("ok").toBool() && !secret.isEmpty() && secret.size()<=1024){m_targetPassword->setText(secret);m_secretTimer->start();emit credentialVerified(target,secret);}return;}
   const bool manual=m_operation=="agent-scan";
   m_waiting = false;m_operation.clear();
   m_result = data;
@@ -435,6 +446,7 @@ void ManagementDialog::refreshAuxiliary() {
   if(auto* close=m_agents->findChild<QDialogButtonBox*>()) close->hide();
   m_agentPage->layout()->addWidget(m_agents);
   m_agents->setEnabled(!m_target.isEmpty() && !m_expired);
+  for(auto* view:m_agents->findChildren<AdminViewSession*>())view->setParentSession(m_consoleSession);
   connect(m_agents,&AgentManagerDialog::catalogRequested,this,[this]{m_tabs->setCurrentWidget(m_catalogPage);});
   const auto target=m_target;
   const auto token=m_auxGeneration;
@@ -445,16 +457,19 @@ void ManagementDialog::refreshAuxiliary() {
   });
 }
 
+bool ManagementDialog::consoleActive() const {m_consoleSession->refresh();return !m_expired;}
+
 void ManagementDialog::expireConsole() {
   if(m_expired)
     return;
-  m_expired = true;
+  m_expired = true;for(auto* session:findChildren<AdminViewSession*>())session->clear();
+  if(m_diagnostics)m_diagnostics->adminDiagnosticsStatus(m_target,tr("관리자 세션 만료"));emit consoleExpired();
   updateCatalogControls();
   clearResults();
   m_programs->setTarget({});
   if(m_agents) { m_agents->setStatus(tr("관리자 세션 만료")); m_agents->setEnabled(false); }
   ++m_auxGeneration;
-  m_targetPassword->clear();m_peers->setRowCount(0);
+  m_targetPassword->clear();m_setupCode->clear();{QSignalBlocker blocked(m_peers);m_peers->setRowCount(0);}
   m_dailyReports->setRowCount(0);
   m_status->setText(tr("관리자 세션이 만료되었거나 내부망 연결이 해제되었습니다. 다시 인증하여 여십시오."));
   auto* pendingClose = new QTimer(this);

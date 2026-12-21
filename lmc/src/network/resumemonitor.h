@@ -15,12 +15,14 @@ public:
   void observe(qint64 nowMs, bool saverKnown, bool saverRunning);
   void resumed();
   void unlocked();
+  void locked();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
   bool nativeEventFilter(const QByteArray&, void*, qintptr*) override;
 #else
   bool nativeEventFilter(const QByteArray&, void*, long*) override;
 #endif
 signals:
+  void sessionLocked();
   void recoveryRequested(const QString& reason);
 private:
   void poll();

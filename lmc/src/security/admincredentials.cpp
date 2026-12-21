@@ -48,6 +48,14 @@ QString AdminCredentials::recall(const QString& peer) {
   if(data.value("peer").toString()!=peer)return {};
   const auto password=data.value("password").toString();return password.size()<=1024?password:QString();
 }
+bool AdminCredentials::usedByOtherPeer(const QString& peer,const QString& password){
+  lmcSettings s;s.beginGroup("Management/TargetPassword");
+  for(const auto& name:s.childKeys()){
+    auto bytes=unprotect(s.value(name).toByteArray());const auto data=QJsonDocument::fromJson(bytes).object();bytes.fill(0);
+    if(data.value("peer").toString()!=peer && data.value("password").toString()==password)return true;
+  }
+  return false;
+}
 void AdminCredentials::forget(const QString& peer) {
   lmcSettings settings;settings.remove(key(peer));settings.sync();
 }

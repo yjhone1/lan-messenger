@@ -31,11 +31,31 @@
 #include "security/agentcatalog.h"
 #include <QLineEdit>
 #include <QDialogButtonBox>
+#include <QTimer>
 #include "core/settings.h"
 class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void lockingDoesNotDestroyAViewWithAnOpenModalChild() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});User peer;peer.id="modal-fixture";peer.address="192.168.1.2";dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    QPointer<AgentManagerDialog> view=dialog.agentsView();QVERIFY(view);auto* modal=new QDialog(view);modal->setModal(true);modal->show();
+    dialog.lockConsole();QVERIFY(!dialog.consoleActive());QVERIFY(view);modal->reject();delete modal;
+  }
+  void managementExpiryClearsCredentialsAndInvalidatesQueries() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    auto* password=dialog.findChild<QLineEdit*>("targetAdministratorPassword");auto* code=dialog.findChild<QLineEdit*>("targetInstallationCode");QVERIFY(password && code);password->setText("test-only-password");code->setText("test-only-installation-code");
+    for(auto* view:dialog.findChildren<AdminViewSession*>())view->begin();
+    QSignalSpy expired(&dialog,&ManagementDialog::consoleExpired);auto* session=dialog.findChild<AdminViewSession*>("managementConsoleSession");QVERIFY(session);
+    QVERIFY(QMetaObject::invokeMethod(session,"expired",Qt::DirectConnection));QCOMPARE(expired.size(),1);QVERIFY(!dialog.consoleActive());QVERIFY(password->text().isEmpty());QVERIFY(code->text().isEmpty());for(auto* view:dialog.findChildren<AdminViewSession*>())QVERIFY(!view->canSave());
+  }
+  void queriedCredentialClearsAfterDisplayDeadline() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});User peer;peer.id="credential-fixture";peer.name="Fixture";peer.address="192.168.1.2";dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    QSignalSpy requests(&dialog,&ManagementDialog::operationRequested);for(auto* button:dialog.findChildren<QPushButton*>())if(button->text()==QString::fromUtf8("현재 대상 비밀번호 조회"))button->click();QCOMPARE(requests.size(),1);
+    dialog.result(peer.id,requests.first()[1].toULongLong(),{{"ok",true},{"op","credential-read"},{"password","fixture-only-password"}});
+    auto* field=dialog.findChild<QLineEdit*>("targetAdministratorPassword");QCOMPARE(field->text(),QString("fixture-only-password"));auto* expiry=dialog.findChild<QTimer*>("credentialDisplayExpiry");QVERIFY(expiry && expiry->isActive());QCOMPARE(expiry->interval(),30000);
+    QVERIFY(QMetaObject::invokeMethod(expiry,"timeout",Qt::DirectConnection));QVERIFY(field->text().isEmpty());
+  }
   void controlColumnUnifiesLegacyTypesWithoutChangingPolicies() {
     AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});QSignalSpy operations(&agents,&AgentManagerDialog::operationRequested);
     QJsonArray entries;for(const auto& category:QStringList{"autonomous","coding","system-control","custom"})entries.append(QJsonObject{{"key",category},{"name",category},{"priority",category},{"custom",category=="custom"},{"processControl",true},{"allowed",true}});
@@ -233,10 +253,11 @@ private slots:
     local.remove("Security/AdminVerifier");
     local.sync();
   }
-  void passwordQueriesNeedNoEnrolledController() {
+  void passwordProofDoesNotEnrollOrTrustController() {
     lmcSettings local; local.remove("Management/Controllers"); local.sync();
     QVERIFY(AdminAuth::setPassword("management-test-password-2026"));
     QVERIFY(ManagementAccess::controllers().isEmpty());
+    QVERIFY(!ManagementAccess::trustedController(QString(64,'a')));
     AdminAuth auth;
     const auto challenge=auth.challenge("admin212","target","management-read");
     QCOMPARE(challenge.value("authorization").toString(),QString("password-source212-v1"));

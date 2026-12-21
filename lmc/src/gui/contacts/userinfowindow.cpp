@@ -103,7 +103,7 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
   row("AI 일일 검사 예정","매일 오전 9시 (한국시간), 메신저 실행 중");
   row("AI 최근 일일 검사",daily.isEmpty()?QStringLiteral("제공된 기록 없음"):reportTime(daily.value("time").toString()));
   if(!daily.isEmpty())row("AI 일일 검사 결과",daily.value("ok").toBool()?QStringLiteral("검사 완료"):QStringLiteral("검사 실패: ")+daily.value("error").toString());
-  html += "</table><h3>사용자 목록·연결 설정 점검</h3><p>조회 PC가 192.168.10.212이면 자동 잠금 없이 저장할 수 있습니다.</p>";
+  html += "</table><h3>사용자 목록·연결 설정 점검</h3><p>인증된 관리자 세션에서 조회 결과를 저장할 수 있습니다.</p>";
   const auto connection = snapshot.value("목록연결설정점검").toObject();
   html += "<table border='1' cellspacing='0' cellpadding='6' width='100%'>";
   const auto showObject = [&](const QJsonObject& object, const QString& prefix) {
@@ -339,7 +339,7 @@ void lmcUserInfoWindow::setInfo(XmlMessage* pMessage, const QString& localUserId
 
   ++m_diagnosticsGeneration;
   clearAdminDiagnostics(tr("잠김: 관리자 비밀번호를 입력하여 상태를 조회하십시오."));
-  ui.btnRemoteDesktop->setVisible(!m_isLocalUser);
+  ui.btnRemoteDesktop->setVisible(!m_isLocalUser && AdminViewSession::isDesignatedPc());
   ui.btnScreenCapture->setVisible(m_isLocalUser);
 
   setUIText();

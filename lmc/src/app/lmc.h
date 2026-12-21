@@ -106,7 +106,7 @@ private slots:
 
 private:
   bool adminViewCurrent(const QString& target,const QString& action,quint64 generation) const;
-  void beginAdminAction(const QString& target, const QString& action, const QJsonObject& command = {});
+  void beginAdminAction(const QString& target, const QString& action, QJsonObject command = {});
   void agentManagementResult(const QString& target, const QJsonObject& result);
   void adminActionStatus(const QString& target, const QString& action, const QString& text, quint64 generation = 0);
   bool allowedRemotePeer(const QString& peer) const;

@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -64,7 +65,7 @@ QByteArray AdminAuth::derive(const QString& password, const QByteArray& salt) {
 }
 
 bool AdminAuth::setPassword(const QString& password, const QString& currentPassword) {
-  if(password.size() < 12 || password.size() > 1024) return false;
+  if(!passwordAcceptable(password)) return false;
   if(configured() && !verifyLocalPassword(currentPassword)) return false;
   const QByteArray salt = randomBytes(16), key = derive(password, salt);
   if(key.size() != 32) return false;
@@ -101,6 +102,10 @@ QJsonObject AdminAuth::challenge(const QString& requester, const QString& target
     if(it.value() <= now) it = m_retryAfter.erase(it); else ++it;
   }
   if(!configured()) return {{"error", "password-not-configured"}};
+  {lmcSettings s;if(s.value("Security/NeedsProvisioning",false).toBool()){
+    const auto age=now-s.value("Security/BootstrapIssuedUtc",0).toLongLong();
+    if(age<0 || age>=1800000)return {{"error","installation-code-expired"}};
+  }}
   if(requester.isEmpty() || target.isEmpty() ||
      !QStringList{"remote", "diagnostics", "agents-read", "agents-write", "installed-programs", "management-read", "management-write"}.contains(action))
     return {{"error", "unsupported-request"}};
@@ -112,14 +117,16 @@ QJsonObject AdminAuth::challenge(const QString& requester, const QString& target
   const QString id = QString::fromLatin1(nonce.toHex());
   m_pending[id] = {requester, target, action, now + 30000, setting("Security/AdminVerifier")};
   // Successful requests can follow each other within one authenticated console session.
-  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"agent-scan-v1","managed-credentials-v1","remote-unattended-v1"}}};
+  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"agent-scan-v1","managed-credentials-v1","managed-security-v2","remote-unattended-v1"}}};
 }
 
 bool AdminAuth::authorize(const QString& requester, const QString& target, const QString& action,
                           const QString& nonce, const QByteArray& suppliedProof, QByteArray* key) {
   if(!m_pending.contains(nonce)) { AdminAudit::record("admin-auth","rejected","Missing or consumed challenge"); return false; }
   const Pending pending = m_pending.take(nonce);
-  const bool ok = pending.requester == requester && pending.target == target && pending.action == action &&
+  lmcSettings state;const auto age=m_clock()-state.value("Security/BootstrapIssuedUtc",0).toLongLong();
+  const bool installationValid=!state.value("Security/NeedsProvisioning",false).toBool() || (age>=0 && age<1800000);
+  const bool ok = installationValid && pending.requester == requester && pending.target == target && pending.action == action &&
       pending.expires > m_clock() && equal(pending.key, setting("Security/AdminVerifier")) &&
       equal(proof(pending.key, context(requester, target, action, nonce)), suppliedProof);
   AdminAudit::record("admin-auth",ok?"verified":"rejected", ok?"Password proof verified":"Password proof, expiry, peer, purpose or credential rotation rejected");
@@ -164,9 +171,15 @@ QByteArray AdminAuth::open(const QByteArray& key, const QByteArray& aad, const Q
   return out;
 }
 
-QString AdminAuth::defaultManagedPassword(){return QStringLiteral("192.168.10.212");}
+QString AdminAuth::generatePassword(){return QString::fromLatin1(randomBytes(24).toBase64(QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));}
+bool AdminAuth::passwordAcceptable(const QString& password){
+  // Historical shared value is retained only to reject and migrate it, never as a login fallback.
+  return password.size()>=12 && password.size()<=1024 && !password.trimmed().isEmpty() && password!=QStringLiteral("192.168.10.212");
+}
+bool AdminAuth::needsProvisioning(){lmcSettings s;return s.value("Security/NeedsProvisioning",true).toBool();}
+void AdminAuth::invalidate(){for(auto it=m_pending.begin();it!=m_pending.end();++it)it->key.fill(0);m_pending.clear();}
 bool AdminAuth::replaceManagedPassword(const QString& password) {
-  if(password.size()<12 || password.size()>1024)return false;
+  if(!passwordAcceptable(password))return false;
   const auto salt=randomBytes(16), verifier=derive(password,salt);
   if(salt.size()!=16 || verifier.size()!=32)return false;
   const auto saved=AdminCredentials::protect(password.toUtf8());
@@ -176,13 +189,35 @@ bool AdminAuth::replaceManagedPassword(const QString& password) {
   lmcSettings settings;
   settings.setValue("Security/AdminSalt",salt.toHex());settings.setValue("Security/AdminVerifier",verifier.toHex());
   if(saved.isEmpty())settings.remove("Security/ManagedPassword");else settings.setValue("Security/ManagedPassword",saved);
-  settings.setValue("Security/ManagedCredentialVersion",1);settings.sync();return settings.status()==QSettings::NoError;
+  settings.setValue("Security/ManagedCredentialVersion",2);settings.sync();return settings.status()==QSettings::NoError;
 }
 bool AdminAuth::initializeManagedPassword(bool replaceExisting) {
-  lmcSettings settings;
-  if(configured() && settings.value("Security/ManagedCredentialVersion",0).toInt()>=1)return true;
+  lmcSettings s;
+  if(configured() && s.value("Security/ManagedCredentialVersion",0).toInt()>=2)return true;
   if(configured() && !replaceExisting)return true;
-  return replaceManagedPassword(defaultManagedPassword());
+  auto code=generatePassword();if(code.isEmpty() || !replaceManagedPassword(code)){code.fill(QChar(0));return false;}code.fill(QChar(0));
+  s.setValue("Security/NeedsProvisioning",true);s.setValue("Security/BootstrapIssuedUtc",QDateTime::currentMSecsSinceEpoch());
+  s.remove("Security/TrustedManagementController");s.remove("Management/Controllers");s.sync();return s.status()==QSettings::NoError;
+}
+QString AdminAuth::installationCode(){
+  lmcSettings s;if(!needsProvisioning())return {};
+  const auto age=QDateTime::currentMSecsSinceEpoch()-s.value("Security/BootstrapIssuedUtc",0).toLongLong();
+  if(!configured() || age<0 || age>=1800000){
+    auto code=generatePassword();if(code.isEmpty() || !replaceManagedPassword(code))return {};
+    s.setValue("Security/NeedsProvisioning",true);s.setValue("Security/BootstrapIssuedUtc",QDateTime::currentMSecsSinceEpoch());s.sync();if(s.status()!=QSettings::NoError)return {};
+  }
+  return managedPassword();
+}
+bool AdminAuth::completeProvisioning(const QString& password,const QString& controller){
+  lmcSettings s;const auto pinned=s.value("Security/TrustedManagementController").toString();
+  if(controller.size()!=64 || controller.contains(QRegularExpression("[^a-f0-9]")) || (!pinned.isEmpty() && pinned!=controller) || verifyLocalPassword(password))return false;
+  if(!replaceManagedPassword(password))return false;
+  s.setValue("Security/TrustedManagementController",controller);s.setValue("Security/NeedsProvisioning",false);s.remove("Security/BootstrapIssuedUtc");s.sync();return s.status()==QSettings::NoError;
+}
+bool AdminAuth::prepareController(){
+  lmcSettings s;if(s.value("Security/ControllerSecurityVersion",0).toInt()>=2)return true;
+  if(s.value("Security/NeedsProvisioning",false).toBool() || verifyLocalPassword(QStringLiteral("192.168.10.212"))){s.remove("Security/AdminSalt");s.remove("Security/AdminVerifier");s.remove("Security/ManagedPassword");}
+  s.setValue("Security/NeedsProvisioning",false);s.remove("Security/BootstrapIssuedUtc");s.remove("Management/TargetPassword");s.setValue("Security/ControllerSecurityVersion",2);s.sync();return s.status()==QSettings::NoError;
 }
 QString AdminAuth::managedPassword() {
   lmcSettings settings;auto bytes=AdminCredentials::unprotect(settings.value("Security/ManagedPassword").toByteArray());

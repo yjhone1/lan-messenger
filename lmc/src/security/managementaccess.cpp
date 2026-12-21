@@ -142,6 +142,9 @@ QJsonObject ManagementAccess::controllers() {
   lmcSettings settings;
   return QJsonDocument::fromJson(settings.value("Management/Controllers").toByteArray()).object();
 }
+bool ManagementAccess::trustedController(const QString& controller){
+  lmcSettings s;return validFingerprint(controller) && !s.value("Security/NeedsProvisioning",true).toBool() && s.value("Security/TrustedManagementController").toString()==controller;
+}
 QString ManagementAccess::role(const QString& controller) {
   return controllers().value(controller).toString();
 }

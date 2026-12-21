@@ -19,6 +19,10 @@
 #include <QFormLayout>
 #include <QRegularExpression>
 #include <QCoreApplication>
+#include <QTimer>
+#include <QDateTime>
+#include "core/settings.h"
+#include "adminviewsession.h"
 
 namespace {
 void editCustomAgent(QWidget* parent, const AiAgentSpec& existing = {}) {
@@ -194,4 +198,16 @@ void configureLocalAdminPassword(QWidget* dialog) {
     AdminAudit::record("admin", "configuration", "Administrator credential configured locally");
     QMessageBox::information(dialog, QObject::tr("Administrator Password"),
         QObject::tr("Saved. Remote requests and diagnostics now require this PC's administrator password."));
+}
+
+void showInstallationCode(QWidget* parent){
+  if(AdminViewSession::isDesignatedPc())return;
+  if(!AdminAuth::needsProvisioning()){QMessageBox::information(parent,QObject::tr("설치 코드"),QObject::tr("이미 관리 PC 연결 설정이 완료되었습니다."));return;}
+  if(!AdminAuth::initializeManagedPassword(true))return;
+  auto code=AdminAuth::installationCode();if(code.isEmpty()){QMessageBox::warning(parent,QObject::tr("설치 코드"),QObject::tr("Windows 보안 저장소에서 설치 코드를 준비하지 못했습니다."));return;}
+  auto* dialog=new QDialog(parent);dialog->setAttribute(Qt::WA_DeleteOnClose);dialog->setWindowTitle(QObject::tr("최초 연결 설치 코드"));
+  auto* layout=new QVBoxLayout(dialog);auto* notice=new QLabel(QObject::tr("관리자가 이 코드를 212번의 대상 비밀번호 탭에 최초 1회 입력하십시오. 코드는 30분 동안 유효하며 비밀번호 설정 후 사용할 수 없습니다."),dialog);notice->setWordWrap(true);layout->addWidget(notice);
+  auto* field=new QLineEdit(code,dialog);field->setReadOnly(true);field->setObjectName("localInstallationCode");layout->addWidget(field);code.fill(QChar(0));
+  auto* buttons=new QDialogButtonBox(QDialogButtonBox::Close,dialog);layout->addWidget(buttons);QObject::connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::reject);
+  auto* timer=new QTimer(dialog);QObject::connect(timer,&QTimer::timeout,dialog,[dialog,field]{lmcSettings state;const auto age=QDateTime::currentMSecsSinceEpoch()-state.value("Security/BootstrapIssuedUtc",0).toLongLong();if(!AdminAuth::needsProvisioning() || age<0 || age>=1800000){field->clear();dialog->close();}});timer->start(1000);dialog->resize(560,160);dialog->open();
 }
