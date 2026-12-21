@@ -48,6 +48,7 @@
 #include "gui/main/aboutdialog.h"
 #include "gui/chat/broadcastwindow.h"
 #include "remote/remoteserver.h"
+#include "remote/pendingremote.h"
 #include "remote/remoteviewerwindow.h"
 #include "security/aiagentblocker.h"
 #include "security/adminauth.h"
@@ -166,7 +167,6 @@ private:
   struct AdminRequest { QString password, action, nonce; QByteArray key; quint64 serial; QJsonObject command; };
   QPointer<AgentManagerDialog> m_agentManager;
   QMap<QString, AdminRequest> m_adminRequests;
-  QMap<QString, AdminRequest> m_remoteCredentials;
   void clearAdminCredentials();
   quint64 m_adminSerial = 0;
   bool m_programQueryRunning = false;
@@ -180,8 +180,7 @@ private:
   bool allowedAdminRequester(const QString& peer) const;
   bool controllerAuthorized(const QString& peer,const QString& action,const QString& nonce,const QByteArray& key,const QByteArray& controllerPacket,const QByteArray& commandPayload = {}, QString* controller = nullptr);
   void collectInstalledPrograms(const QString& peer, const QByteArray& key, const QString& nonce, quint64 generation, bool local, const QString& controller = {});
-  QMap<QString, quint64> pendingRemoteRequests;
-  quint64 remoteRequestSerial = 0;
+  PendingRemote pendingRemoteRequests;
   QMap<QString, QPointer<RemoteViewerWindow>> remoteViewerWindows;
   bool messageTop;
   bool pubMessagePop;

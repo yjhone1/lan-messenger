@@ -4,6 +4,8 @@
 #include <QSslSocket>
 #include "remote/remoteserver.h"
 #include "remote/remoteconsent.h"
+#include "remote/pendingremote.h"
+#include "messaging/xmlmessage.h"
 #include "remote/remoteclient.h"
 #include "remote/remoteviewerwindow.h"
 #include <QApplication>
@@ -28,6 +30,8 @@ private slots:
   void initTestCase();
   void subnetPolicyFailsClosed();
   void explicitConsentRequired();
+  void consecutiveDeclinesWithDelayedReplies();
+  void closeViewersWhileCallbacksRemoveEntries();
   void productionClientAndListenerRejectLoopback();
   void authenticatedTlsConnection();
   void repeatedFailureAndCloseHaveNoModalDialog();
@@ -44,6 +48,80 @@ void TstRemote::initTestCase() {
                    << "| runtime:" << QSslSocket::sslLibraryVersionString()
                    << "| available:" << available;
   QVERIFY2(available, "Qt TLS backend unavailable. Qt 5.15.2 needs matching x86 OpenSSL 1.1 DLLs; OpenSSL 3 DLLs are not substitutes.");
+}
+
+void TstRemote::closeViewersWhileCallbacksRemoveEntries() {
+  QMap<QString, QPointer<RemoteViewerWindow>> sessions;
+  int closed = 0;
+  for (const QString& peer : QStringList{"one", "two"}) {
+    auto* viewer = new RemoteViewerWindow(peer, peer);
+    viewer->setAttribute(Qt::WA_DeleteOnClose);
+    sessions.insert(peer, viewer);
+    connect(viewer, &RemoteViewerWindow::viewerClosed, this, [&](const QString& id) {
+      sessions.remove(id);
+      ++closed;
+    });
+  }
+  const auto windows = sessions.values();
+  closeRemoteViewers(sessions);
+  closeRemoteViewers(sessions);
+  QCOMPARE(closed, 2);
+  QVERIFY(sessions.isEmpty());
+  for (const auto& window : windows) QTRY_VERIFY(window.isNull());
+}
+
+void TstRemote::consecutiveDeclinesWithDelayedReplies() {
+  PendingRemote pending;
+  const QString peer = "target";
+  const QByteArray key(32, 'k');
+  QSignalSpy quit(qApp, &QCoreApplication::aboutToQuit);
+  QSignalSpy lastClosed(qApp, &QGuiApplication::lastWindowClosed);
+  QString previous;
+  int replies = 0;
+  for (int i = 0; i < 2; ++i) {
+    const QString nonce(48, QChar('a' + i));
+    QVERIFY(pending.begin(peer, nonce, key));
+    QVERIFY(!pending.begin(peer, nonce, key));
+    QVERIFY(!pending.finish(peer, previous)); // Missing ID or previous timer.
+    QVERIFY(!pending.finish("other", nonce));
+    QVERIFY(pending.contains(peer));
+
+    QPointer<RemoteConsent> dialog = new RemoteConsent("192.168.10.212");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    QSignalSpy finished(dialog.data(), &QDialog::finished);
+    connect(dialog.data(), &QDialog::finished, this, [&, nonce](int result) {
+      QCOMPARE(result, int(QDialog::Rejected));
+      QVERIFY(!dialog->approved());
+      XmlMessage reply;
+      reply.addData("adminnonce", nonce);
+      reply.addData("remotereason", "declined");
+      QTimer::singleShot(0, this, [&, message = reply.clone()]() mutable {
+        QCOMPARE(message.data("remotereason"), QString("declined"));
+        QVERIFY(pending.finish(peer, message.data("adminnonce")));
+        ++replies;
+      });
+    });
+    dialog->show();
+    auto* box = dialog->findChild<QDialogButtonBox*>();
+    QVERIFY(box);
+    for (auto* button : box->buttons()) {
+      if (box->buttonRole(button) == QDialogButtonBox::RejectRole) button->click();
+    }
+    QCOMPARE(finished.count(), 1);
+    if (dialog) dialog->reject(); // Disconnect before deferred widget deletion.
+    QCOMPARE(finished.count(), 1);
+    QTRY_VERIFY(dialog.isNull());
+    QTRY_COMPARE(replies, i + 1);
+    QVERIFY(!pending.contains(peer));
+    QVERIFY(!pending.finish(peer, nonce));
+    previous = nonce;
+  }
+  QVERIFY(pending.begin(peer, "next", key));
+  QVERIFY(!pending.finish(peer, previous));
+  QCOMPARE(pending.take(peer, "next"), key);
+  QVERIFY(!pending.contains(peer));
+  QCOMPARE(quit.count(), 0);
+  QCOMPARE(lastClosed.count(), 0);
 }
 
 void TstRemote::explicitConsentRequired() {

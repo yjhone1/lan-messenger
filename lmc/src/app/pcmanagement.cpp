@@ -300,6 +300,6 @@ void lmcCore::clearAdminCredentials() {
   m_consolePassword.fill(QChar(0));m_consolePassword.clear();
   for(auto it=m_targetPasswords.begin();it!=m_targetPasswords.end();++it)it.value().fill(QChar(0));m_targetPasswords.clear();
   for(auto it=m_adminRequests.begin();it!=m_adminRequests.end();++it){it->password.fill(QChar(0));it->key.fill(0);}m_adminRequests.clear();
-  m_remoteCredentials.clear();pendingRemoteRequests.clear();
-  const auto viewers=remoteViewerWindows.values();for(const auto& viewer:viewers)if(viewer)viewer->close();
+  pendingRemoteRequests.clear();
+  closeRemoteViewers(remoteViewerWindows);
 }

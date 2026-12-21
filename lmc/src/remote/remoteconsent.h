@@ -45,6 +45,15 @@ public:
   bool expired() const { return deadline.hasExpired(); }
 
 private:
+  // WA_DeleteOnClose defers destruction. A second click or a disconnect can
+  // still reach the same dialog while the first finished signal is running.
+  void done(int result) override {
+    if (finishedOnce) return;
+    finishedOnce = true;
+    timeout.stop();
+    QDialog::done(result);
+  }
+  bool finishedOnce = false;
   QDeadlineTimer deadline;
   QTimer timeout;
   bool clickedApproval = false;

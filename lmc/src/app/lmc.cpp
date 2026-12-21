@@ -297,13 +297,8 @@ void lmcCore::stop(void) {
     delete pRemoteServer;
     pRemoteServer = nullptr;
   }
-  for(auto it = remoteViewerWindows.begin(); it != remoteViewerWindows.end(); ++it) {
-    if(it.value()) {
-      it.value()->close();
-      delete it.value();
-    }
-  }
-  remoteViewerWindows.clear();
+  pendingRemoteRequests.clear();
+  closeRemoteViewers(remoteViewerWindows);
 
   if(pTimer)
     pTimer->stop();
@@ -494,7 +489,10 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
 
 void lmcCore::connectionStateChanged(void) {
   bool connected = pMessaging->isConnected();
-  if (!connected && m_remoteConsent) m_remoteConsent->reject();
+  if (!connected) {
+    pendingRemoteRequests.clear();
+    if (m_remoteConsent) m_remoteConsent->reject();
+  }
   AdminAudit::record("network", "state", connected ? "Connected" : "Disconnected");
 
   pMainWindow->connectionStateChanged(connected);
@@ -1133,7 +1131,7 @@ void lmcCore::startApprovedRemote(QString peer, const QString& local, const QStr
     pRemoteServer=new RemoteServer(this);
     connect(pRemoteServer,&RemoteServer::serverStopped,this,[this]{remoteHostPeer.clear();m_remoteController.clear();});
   }
-  if(!pRemoteServer->startServer(0)){XmlMessage denied;sendMessage(MT_RemoteReject,&peer,&denied);return;}
+  if(!pRemoteServer->startServer(0)){XmlMessage denied;denied.addData("adminnonce",nonce);sendMessage(MT_RemoteReject,&peer,&denied);return;}
   remoteHostPeer=peer;
   const auto fingerprint=pRemoteServer->fingerprint();
   QTimer::singleShot(30000,pRemoteServer,[this,fingerprint]{if(pRemoteServer && pRemoteServer->fingerprint()==fingerprint && !pRemoteServer->isClientConnected())pRemoteServer->stopServer();});
@@ -1145,12 +1143,12 @@ void lmcCore::startApprovedRemote(QString peer, const QString& local, const QStr
 }
 
 void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMessage* pMessage) {
-  if(!lpszUserId || lpszUserId->isEmpty())
+  if(!lpszUserId || lpszUserId->isEmpty() || !pMessage || !pMessaging->localUser)
     return;
 
+  const auto nonce = pMessage->data("adminnonce");
   if(!allowedRemotePeer(*lpszUserId)) {
-    pendingRemoteRequests.remove(*lpszUserId);
-    m_remoteCredentials.remove(*lpszUserId);
+    pendingRemoteRequests.finish(*lpszUserId, nonce);
     AdminAudit::record("remote", "denied", "Remote control blocked: endpoints must be active 192.168.0.0/16 addresses");
     return;
   }
@@ -1159,23 +1157,31 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
 
   switch(type) {
   case MT_RemoteRequest: {
-    if(!pUser || !pMessage || m_remoteConsent || !remoteHostPeer.isEmpty()) {XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;}
+    if (nonce.size() != 48) break;
+    auto rejectRequest = [&] {
+      XmlMessage denied;
+      denied.addData("adminnonce", nonce);
+      sendMessage(MT_RemoteReject, lpszUserId, &denied);
+    };
+    if (!pUser || m_remoteConsent || !remoteHostPeer.isEmpty()) {
+      rejectRequest();
+      break;
+    }
     if(pMessage->data("adminpayload").size()>16000)break;
     QByteArray adminKey;
     if(!m_adminAuth.authorize(*lpszUserId, pMessaging->localUser->id, "remote",
         pMessage->data("adminnonce"), QByteArray::fromHex(pMessage->data("adminproof").toLatin1()),&adminKey) || pMessage->data("admincontroller").size()>32000 ||
         !controllerAuthorized(*lpszUserId,"remote",pMessage->data("adminnonce"),adminKey,QByteArray::fromBase64(pMessage->data("admincontroller").toLatin1()),QByteArray::fromBase64(pMessage->data("adminpayload").toLatin1()))) {
       AdminAudit::record("admin", "denied", "Unauthenticated remote request rejected");
-      XmlMessage denied;
-      sendMessage(MT_RemoteReject, lpszUserId, &denied);
+      rejectRequest();
       break;
     }
     const auto payload=QByteArray::fromBase64(pMessage->data("adminpayload").toLatin1());
-    const auto nonce=pMessage->data("adminnonce");
     const auto local=pMessaging->localUser->id;
     const auto protocol=QJsonDocument::fromJson(AdminAuth::open(adminKey,AdminAuth::context(*lpszUserId,local,"remote/request",nonce),payload)).object();
     if(protocol.value("protocol").toInt()!=4 || !allowedAdminRequester(*lpszUserId)){
-      XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;
+      rejectRequest();
+      break;
     }
     const QString peer = *lpszUserId;
     auto* prompt = new RemoteConsent(pMessaging->connectedPeerAddress(peer).toString());
@@ -1192,6 +1198,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
         startApprovedRemote(peer, local, nonce, adminKey);
       } else {
         const QString reason = prompt->expired() ? "timeout" : "declined";
+        TerminationDiagnostics::activity(prompt->expired() ? "원격제어 승인 시간 초과" : "원격제어 요청 거부 처리");
         AdminAudit::record("remote", "denied", reason);
         if (allowedAdminRequester(peer)) {
           XmlMessage denied;
@@ -1203,6 +1210,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
       }
       adminKey.fill(0);
     });
+    TerminationDiagnostics::activity("원격제어 승인 요청 표시");
     prompt->show();
     prompt->raise();
     prompt->activateWindow();
@@ -1210,17 +1218,16 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
   }
 
   case MT_RemoteAccept: {
-    if(!pMessage || pMessage->data("adminnonce") != m_remoteCredentials.value(*lpszUserId).nonce ||
-       !pendingRemoteRequests.remove(*lpszUserId)) break;
-    auto pending=m_remoteCredentials.take(*lpszUserId);
+    auto key = pendingRemoteRequests.take(*lpszUserId, nonce);
+    if (key.isEmpty()) break;
     const auto local=pMessaging->localUser->id;
     const auto packet=QByteArray::fromBase64(pMessage->data("remotesealed").toLatin1());
-    const auto endpoint=QJsonDocument::fromJson(AdminAuth::open(pending.key,AdminAuth::context(local,*lpszUserId,"remote/reply",pending.nonce),packet)).object();
-    pending.key.fill(0);
+    const auto endpoint=QJsonDocument::fromJson(AdminAuth::open(key,AdminAuth::context(local,*lpszUserId,"remote/reply",nonce),packet)).object();
+    key.fill(0);
     const auto fingerprint=endpoint.value("fingerprint").toString().toLatin1();
     const auto token=QByteArray::fromBase64(endpoint.value("token").toString().toLatin1());
     const int port=endpoint.value("port").toInt();
-    if(pMessage->data("remotesecure")!="4" || pMessage->data("adminnonce")!=pending.nonce || fingerprint.size()!=64 || QByteArray::fromHex(fingerprint).size()!=32 || token.size()!=32 || port<1 || port>65535){adminActionStatus(*lpszUserId,"remote",tr("원격 연결 응답의 인증 검증에 실패했습니다."));break;}
+    if(pMessage->data("remotesecure")!="4" || fingerprint.size()!=64 || QByteArray::fromHex(fingerprint).size()!=32 || token.size()!=32 || port<1 || port>65535){adminActionStatus(*lpszUserId,"remote",tr("원격 연결 응답의 인증 검증에 실패했습니다."));break;}
     const auto peerIp=pMessaging->connectedPeerAddress(*lpszUserId).toString();
     if(peerIp.isEmpty() || !allowedRemotePeer(*lpszUserId))break;
     if(remoteViewerWindows.value(*lpszUserId)){remoteViewerWindows.value(*lpszUserId)->activateWindow();break;}
@@ -1234,19 +1241,16 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
   }
 
   case MT_RemoteReject: {
-    if (pMessage && !pMessage->data("adminnonce").isEmpty() &&
-        pMessage->data("adminnonce") != m_remoteCredentials.value(*lpszUserId).nonce) break;
-    if(!pendingRemoteRequests.remove(*lpszUserId)) break;
-    auto credential=m_remoteCredentials.take(*lpszUserId);credential.key.fill(0);
-    const auto reason = pMessage ? pMessage->data("remotereason") : QString();
+    if (!pendingRemoteRequests.finish(*lpszUserId, nonce)) break;
+    TerminationDiagnostics::activity("원격제어 거부 응답 수신");
+    const auto reason = pMessage->data("remotereason");
     adminActionStatus(*lpszUserId, "remote", reason == "timeout" ? tr("대상 PC의 승인 시간이 초과되었습니다.") :
         reason == "declined" ? tr("대상 PC에서 원격제어 요청을 거부했습니다.") : tr("원격 연결 요청이 거절되었습니다."));
     break;
   }
 
   case MT_RemoteClose: {
-    if (m_remoteConsent && m_consentPeer == *lpszUserId) m_remoteConsent->reject();
-    pendingRemoteRequests.remove(*lpszUserId);m_remoteCredentials.remove(*lpszUserId);
+    // A viewer close belongs to an established session, never a new pending request.
     if(remoteViewerWindows.contains(*lpszUserId) && remoteViewerWindows.value(*lpszUserId)) {
       remoteViewerWindows.value(*lpszUserId)->close();
     }

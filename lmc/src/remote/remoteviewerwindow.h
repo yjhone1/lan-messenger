@@ -25,6 +25,8 @@
 #define REMOTEVIEWERWINDOW_H
 
 #include <QMainWindow>
+#include <QMap>
+#include <QPointer>
 #include <QWidget>
 #include <QScrollArea>
 #include <QLabel>
@@ -114,5 +116,14 @@ private:
   int m_frameCount;
   bool m_closing = false;
 };
+
+// closeEvent emits viewerClosed synchronously. Detach the list before callbacks
+// can remove entries. Each session window already owns its deferred deletion.
+inline void closeRemoteViewers(QMap<QString, QPointer<RemoteViewerWindow>>& sessions) {
+  const auto viewers = sessions.values();
+  sessions.clear();
+  for (const auto& viewer : viewers)
+    if (viewer) viewer->close();
+}
 
 #endif // REMOTEVIEWERWINDOW_H
