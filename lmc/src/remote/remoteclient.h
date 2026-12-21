@@ -26,6 +26,7 @@
 
 #include <QObject>
 #include <QSslSocket>
+#include <QHostAddress>
 #include <QPixmap>
 #include <QByteArray>
 #include "remotedefinitions.h"
