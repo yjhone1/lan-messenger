@@ -27,6 +27,7 @@
 #include <QMainWindow>
 #include <QMap>
 #include <QPointer>
+#include <QProcess>
 #include <QWidget>
 #include <QScrollArea>
 #include <QLabel>
@@ -94,7 +95,7 @@ private slots:
   void onConnected();
   void onDisconnected();
   void onConnectionError(const QString& errorMsg);
-  void onInitInfoReceived(quint32 screenWidth, quint32 screenHeight);
+  void onInitInfoReceived(quint32 screenWidth, quint32 screenHeight, quint8 supportMode);
   void onFrameReceived(const QPixmap& pixmap);
 
   void onControlToggled(bool checked);
@@ -102,6 +103,13 @@ private slots:
   void onDisconnectClicked();
 
 private:
+  void resetControl();
+  void requestAssistance();
+  QAction* m_controlAction;
+  QAction* m_assistanceAction;
+  QPushButton* m_assistance;
+  QProcess* m_assistanceProcess;
+  quint8 m_mode = ViewOnly;
   QString m_targetUserId;
   QString m_targetUserName;
 

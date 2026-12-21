@@ -196,9 +196,11 @@ void RemoteClient::onReadyRead() {
 void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
   switch(type) {
   case REMOTE_PKT_INIT:
-    if(payload.size() >= (int)sizeof(RemoteInitPayload)) {
-      const RemoteInitPayload* init = reinterpret_cast<const RemoteInitPayload*>(payload.constData());
-      emit initInfoReceived(init->screenWidth, init->screenHeight);
+    if(payload.size() == 8 || payload.size() == sizeof(RemoteInitPayload)) {
+      // Old hosts only supplied the dimensions. Never infer control from video.
+      RemoteInitPayload init{};
+      memcpy(&init, payload.constData(), payload.size());
+      emit initInfoReceived(init.screenWidth, init.screenHeight, init.supportMode);
     }
     break;
 
@@ -229,6 +231,12 @@ void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
 
 bool RemoteClient::allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const {
   return RemoteAccess::allowedConnection(local, peer);
+}
+QHostAddress RemoteClient::assistanceTarget() const {
+  if (!isConnected() ||
+      !RemoteAccess::allowedAdministratorConnection(m_socket->peerAddress(), m_socket->localAddress()))
+    return {};
+  return QHostAddress(m_socket->peerAddress().toIPv4Address());
 }
 bool RemoteClient::allowedSocket() const {
   return m_socket && m_socket->state() == QAbstractSocket::ConnectedState &&

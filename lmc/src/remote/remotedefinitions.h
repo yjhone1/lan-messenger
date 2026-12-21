@@ -51,6 +51,10 @@ enum RemoteKeyEventType : quint8 {
   REMOTE_KEY_RELEASE = 2
 };
 
+enum RemoteSupportMode : quint8 {
+  ViewOnly = 0, DesktopInput = 1, WindowsAssistance = 2, WindowsPolicyBlocked = 3
+};
+
 #pragma pack(push, 1)
 struct RemotePacketHeader {
   quint32 magic;
@@ -61,6 +65,7 @@ struct RemotePacketHeader {
 struct RemoteInitPayload {
   quint32 screenWidth;
   quint32 screenHeight;
+  quint8 supportMode;
 };
 
 struct RemoteFrameHeader {

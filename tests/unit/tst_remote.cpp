@@ -30,6 +30,7 @@ private slots:
   void initTestCase();
   void subnetPolicyFailsClosed();
   void explicitConsentRequired();
+  void viewerControlModes();
   void consecutiveDeclinesWithDelayedReplies();
   void closeViewersWhileCallbacksRemoveEntries();
   void productionClientAndListenerRejectLoopback();
@@ -124,6 +125,34 @@ void TstRemote::consecutiveDeclinesWithDelayedReplies() {
   QCOMPARE(lastClosed.count(), 0);
 }
 
+void TstRemote::viewerControlModes() {
+  RemoteViewerWindow viewer("fixture", "Fixture");
+  auto* input = viewer.findChild<QCheckBox*>("desktopInput");
+  auto* assistance = viewer.findChild<QPushButton*>("windowsAssistance");
+  auto* canvas = viewer.findChild<RemoteCanvasWidget*>();
+  QVERIFY(input && assistance && canvas);
+  auto initMode = [&](quint8 mode) {
+    return QMetaObject::invokeMethod(&viewer, "onInitInfoReceived", Qt::DirectConnection,
+                                    Q_ARG(quint32, 1024), Q_ARG(quint32, 768), Q_ARG(quint8, mode));
+  };
+  QVERIFY(!input->isEnabled() && !assistance->isEnabled());
+  QVERIFY(initMode(DesktopInput));
+  QVERIFY(input->isChecked() && canvas->isControlEnabled());
+  input->click();
+  QVERIFY(!canvas->isControlEnabled());
+  input->click();
+  QVERIFY(canvas->isControlEnabled());
+  QVERIFY(initMode(WindowsPolicyBlocked));
+  QVERIFY(!input->isEnabled() && !assistance->isEnabled() && !canvas->isControlEnabled());
+  QVERIFY(initMode(WindowsAssistance));
+  QVERIFY(!assistance->isEnabled()); // No authenticated socket in this test.
+  QVERIFY(initMode(ViewOnly));
+  QVERIFY(!input->isChecked() && !canvas->isControlEnabled());
+  QVERIFY(initMode(DesktopInput));
+  QVERIFY(QMetaObject::invokeMethod(&viewer, "onDisconnected", Qt::DirectConnection));
+  QVERIFY(!input->isEnabled() && !canvas->isControlEnabled());
+}
+
 void TstRemote::explicitConsentRequired() {
   for (int i = 0; i < 7; ++i) {
     RemoteConsent dialog("192.168.10.212", i == 5 ? 10 : 30000);
@@ -195,8 +224,15 @@ void TstRemote::authenticatedTlsConnection() {
   QVERIFY(server.startServer());
   QSignalSpy accepted(&server, &RemoteServer::clientConnected);
   LoopbackRemoteClient client;
+  QSignalSpy init(&client, &RemoteClient::initInfoReceived);
   client.connectToHost("127.0.0.1", server.serverPort(), server.sessionToken(), server.fingerprint());
   QTRY_COMPARE(accepted.count(), 1);
+  QTRY_COMPARE(init.count(), 1);
+  QVERIFY(client.assistanceTarget().isNull()); // Loopback must not launch Windows assistance.
+#ifdef Q_OS_WIN
+  const auto mode = init.at(0).at(2).toUInt();
+  QVERIFY(mode == WindowsAssistance || mode == WindowsPolicyBlocked);
+#endif
   QVERIFY(server.isClientConnected());
   QVERIFY(client.isConnected());
   client.disconnectFromHost();

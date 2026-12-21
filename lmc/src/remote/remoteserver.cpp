@@ -29,6 +29,7 @@
 #include <QPixmap>
 #include <QBuffer>
 #include <QCursor>
+#include <QSettings>
 #include <QDebug>
 #include <QCryptographicHash>
 #include <openssl/rand.h>
@@ -296,7 +297,16 @@ void RemoteServer::processPacket(quint8 type, const QByteArray& payload) {
     m_server->close();
     QScreen* screen = QGuiApplication::primaryScreen();
     if(screen) {
-      RemoteInitPayload init{quint32(screen->size().width()), quint32(screen->size().height())};
+      RemoteInitPayload init{quint32(screen->size().width()), quint32(screen->size().height()), ViewOnly};
+#ifdef Q_OS_WIN
+      QSettings policy(QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services"),
+                       QSettings::NativeFormat);
+      init.supportMode = policy.value("fAllowUnsolicited").toInt() == 1 &&
+                         policy.value("fAllowUnsolicitedFullControl").toInt() == 1
+                         ? WindowsAssistance : WindowsPolicyBlocked;
+#elif defined(Q_OS_LINUX)
+      if (m_x11Available && s_XTestFakeKeyEvent && s_XKeysymToKeycode) init.supportMode = DesktopInput;
+#endif
       sendPacket(REMOTE_PKT_INIT, QByteArray(reinterpret_cast<const char*>(&init), sizeof(init)));
     }
     m_frameTimer->start(m_frameIntervalMs);
@@ -354,10 +364,7 @@ void RemoteServer::handleMousePacket(const RemoteMousePayload& mouse) {
   }
 #endif
 
-  // Fallback: cursor move only
-  if(mouse.eventType == REMOTE_MOUSE_MOVE) {
-    QCursor::setPos(mouse.x, mouse.y);
-  }
+  Q_UNUSED(mouse);
 }
 
 void RemoteServer::handleKeyPacket(const RemoteKeyPayload& key) {

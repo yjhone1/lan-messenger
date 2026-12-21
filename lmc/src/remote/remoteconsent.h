@@ -17,7 +17,11 @@ public:
     setAttribute(Qt::WA_QuitOnClose, false);
     auto* layout = new QVBoxLayout(this);
     auto* message = new QLabel(tr("관리자 PC (%1)에서 원격제어를 요청했습니다.\n"
+#ifdef Q_OS_WIN
+                                  "승인하면 화면을 공유합니다. 마우스와 키보드 제어는 Windows 원격 지원에서 별도로 승인합니다.\n"
+#else
                                   "승인하면 상대방이 이 PC의 화면을 보고 마우스와 키보드를 조작할 수 있습니다.\n"
+#endif
                                   "30초 안에 승인하지 않으면 요청이 거부됩니다.").arg(address), this);
     message->setTextFormat(Qt::PlainText);
     layout->addWidget(message);
