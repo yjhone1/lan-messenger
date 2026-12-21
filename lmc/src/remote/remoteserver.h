@@ -58,6 +58,7 @@ signals:
   void clientConnected(const QString& peerAddress);
   void clientDisconnected();
   void serverStopped();
+  void desktopCheck(quint64 id, const QString& result);
   void inputOutcome(const QString& outcome);
 
 private:

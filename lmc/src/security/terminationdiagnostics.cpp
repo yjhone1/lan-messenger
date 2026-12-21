@@ -187,7 +187,7 @@ QString tag(const QString& value) {
 }
 }
 
-void TerminationDiagnostics::remoteEvent(const QString& peer, const QString& nonce, const QString& event) {
+void TerminationDiagnostics::remoteEvent(const QString& peer, const QString& nonce, const QString& event, quint64 pauseId) {
   if(session.isEmpty() || peer.isEmpty() || nonce.isEmpty()) return;
   const auto key = tag(peer);
   auto rows = remoteHistory.value(key).toArray();
@@ -199,7 +199,36 @@ void TerminationDiagnostics::remoteEvent(const QString& peer, const QString& non
     if(row.value("id") != tag(nonce)) return;
     rows.removeFirst();
   }
-  if(event == "connected" || event == "ended") row[event] = utc();
+  if((event=="mouse-failed" || event=="key-failed") && !row.value("desktopChecks").toArray().isEmpty()) {
+    auto checks = row.value("desktopChecks").toArray();
+    auto last = checks.first().toObject();
+    if(last.value("result")=="confirmed") {
+      last["inputBlocked"]=true;
+      checks[0]=last;
+      row["desktopChecks"]=checks;
+    }
+  }
+  if(pauseId) {
+    if(row.value("state")!="approved" || row.contains("ended")) return;
+    auto checks = row.value("desktopChecks").toArray();
+    const auto id = QString::number(pauseId);
+    auto last = checks.isEmpty() ? QJsonObject() : checks.first().toObject();
+    if(event=="paused") {
+      if(last.value("id").toString().toULongLong()>=pauseId) return;
+      if(last.value("result")=="paused") {
+        last["result"]="superseded";
+        checks[0]=last;
+      }
+      checks.prepend(QJsonObject{{"id",id},{"start",utc()},{"result",event}});
+      while(checks.size()>3) checks.removeLast();
+    } else {
+      if(last.value("id")!=id || last.value("result")!="paused") return;
+      last["result"]=event;
+      last["finish"]=utc();
+      checks[0]=last;
+    }
+    row["desktopChecks"]=checks;
+  } else if(event == "connected" || event == "ended") row[event] = utc();
   else if(event.startsWith("mouse-")) row["mouse"] = event.mid(6);
   else if(event.startsWith("key-")) row["key"] = event.mid(4);
   else row["state"] = event;
@@ -208,6 +237,12 @@ void TerminationDiagnostics::remoteEvent(const QString& peer, const QString& non
   if(!remoteHistory.contains(key) && remoteHistory.size() >= 128)
     remoteHistory.remove(remoteHistory.keys().first());
   remoteHistory[key] = rows;
+  // Keep the persisted document within the diagnostics reader's 256 KiB limit.
+  while(remoteHistory.size()>1 && QJsonDocument(remoteHistory).toJson(QJsonDocument::Compact).size()>250*1024) {
+    auto keys=remoteHistory.keys();
+    keys.removeAll(key);
+    remoteHistory.remove(keys.first());
+  }
   if(!write(file(session,"remote"),remoteHistory)) storageError = "원격제어 점검 기록 저장 실패";
 }
 

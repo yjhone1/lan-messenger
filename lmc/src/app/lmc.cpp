@@ -1141,6 +1141,9 @@ void lmcCore::startApprovedRemote(const RemoteConsent& approval, QString peer, c
     connect(pRemoteServer,&RemoteServer::clientConnected,this,[this] {
       TerminationDiagnostics::remoteEvent(remoteHostPeer,remoteCheckNonce,"connected");
     });
+    connect(pRemoteServer,&RemoteServer::desktopCheck,this,[this](quint64 id,const QString& result) {
+      TerminationDiagnostics::remoteEvent(remoteHostPeer,remoteCheckNonce,result,id);
+    });
     connect(pRemoteServer,&RemoteServer::inputOutcome,this,[this](const QString& event) {
       TerminationDiagnostics::remoteEvent(remoteHostPeer,remoteCheckNonce,event);
     });
@@ -1260,6 +1263,10 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
     if(m_management) m_management->scheduleRemoteCheck(*lpszUserId);
     RemoteViewerWindow* viewer = new RemoteViewerWindow(*lpszUserId, peerName);
     viewer->setAttribute(Qt::WA_DeleteOnClose);
+    connect(viewer,&RemoteViewerWindow::desktopCheck,this,[this,peer=*lpszUserId,nonce](quint64 id,const QString& result) {
+      TerminationDiagnostics::remoteEvent(peer,nonce,result,id);
+      if(m_management) m_management->scheduleRemoteCheck(peer);
+    });
     connect(viewer, &RemoteViewerWindow::viewerClosed, this, &lmcCore::onViewerClosed);
     connect(viewer,&RemoteViewerWindow::retryRequested,this,[this,viewer](QString peer) {
       if(remoteViewerWindows.value(peer)!=viewer || !viewer->sessionEnded()) return;

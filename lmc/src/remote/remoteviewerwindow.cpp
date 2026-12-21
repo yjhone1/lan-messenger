@@ -317,6 +317,7 @@ void RemoteViewerWindow::closeEvent(QCloseEvent* event) {
     return;
   }
   m_closing = true;
+  finishCheck("interrupted");
   resetControl();
   m_client->disconnectFromHost();
   emit viewerClosed(m_targetUserId);
@@ -330,8 +331,18 @@ void RemoteViewerWindow::onConnected() {
   m_lblStatus->setText(tr("연결됨 · 화면 정보 확인 중"));
 }
 
+void RemoteViewerWindow::finishCheck(const QString& result) {
+  if(!m_checkId) return;
+  const auto id = m_checkId;
+  m_checkId = 0;
+  emit desktopCheck(id,result);
+}
+
 void RemoteViewerWindow::onDesktopPaused() {
-  if(!m_initialized || m_paused || m_ended || m_closing) return;
+  if(!m_initialized || m_ended || m_closing) return;
+  m_checkId = m_client->pauseNumber();
+  if(m_checkId) emit desktopCheck(m_checkId,"paused");
+  if(m_paused) return;
   m_paused = true;
   m_restoreControl = m_mode==DesktopInput && m_chkControl->isChecked();
   m_restoreFit = m_chkFit->isChecked();
@@ -348,6 +359,7 @@ void RemoteViewerWindow::onDesktopPaused() {
 
 void RemoteViewerWindow::onFrameTimeout() {
   if(m_closing || m_ended) return;
+  if(m_paused) finishCheck("timeout");
   finishSession(m_paused ? tr("대상 PC의 권한 확인 대기 시간 3분이 지났습니다.") :
                 !m_initialized ? tr("10초 동안 화면 정보를 받지 못했습니다.") :
                 m_frameCount == 0 ? tr("10초 동안 첫 화면을 받지 못했습니다.") :
@@ -358,6 +370,7 @@ void RemoteViewerWindow::onFrameTimeout() {
 void RemoteViewerWindow::finishSession(const QString& reason) {
   if(m_closing || m_ended) return;
   m_ended = true;
+  finishCheck("interrupted");
   resetControl();
   m_chkFit->setChecked(true);
   m_chkFit->setEnabled(false);
@@ -419,6 +432,7 @@ void RemoteViewerWindow::onFrameReceived(const QPixmap& pixmap) {
   m_frameTimeout.start(10000);
   m_frames->setText(tr("수신 %1장").arg(++m_frameCount));
   m_canvas->setPixmap(pixmap);
+  if(m_checkId) finishCheck(m_canvas->isControlEnabled() ? "displayed" : "view-only");
 }
 
 void RemoteViewerWindow::onControlToggled(bool checked) {

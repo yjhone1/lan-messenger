@@ -7,7 +7,7 @@ namespace TerminationDiagnostics {
 // First instance only. The observer is a hidden, non-networked instance of lmc.exe.
 void start(bool launchObserver = true);
 void finish(int exitCode);
-void remoteEvent(const QString& peer, const QString& nonce, const QString& event);
+void remoteEvent(const QString& peer, const QString& nonce, const QString& event, quint64 pauseId = 0);
 QJsonObject remoteReport(const QString& peer);
 void activity(const QString& operation);
 QJsonObject snapshot();
