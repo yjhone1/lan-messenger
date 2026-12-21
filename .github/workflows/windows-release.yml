@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.20'
+  LMC_VERSION: '1.4.0.21'
 
 jobs:
   test-release-cleanup:
