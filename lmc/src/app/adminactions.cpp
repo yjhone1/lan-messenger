@@ -204,13 +204,14 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       request.addData("admincontroller",QString::fromLatin1(AdminAuth::seal(pending.key,context,ManagementAccess::envelope(context,command)).toBase64()));
     }
     if(pending.action == "remote") {
-      const quint64 serial = ++remoteRequestSerial;
-      pendingRemoteRequests[*peer] = serial;
-      QTimer::singleShot(45000, this, [this, target = *peer, serial] {
-        if(pendingRemoteRequests.value(target) == serial){pendingRemoteRequests.remove(target);m_remoteCredentials.remove(target);adminActionStatus(target,"remote",tr("원격 연결 응답 시간이 초과되었습니다."));}
-      });
-      m_remoteCredentials[*peer]=pending;
+      const QString nonce = pending.nonce;
+      const bool started = pendingRemoteRequests.begin(*peer, nonce, pending.key);
       m_adminRequests.remove(*peer);
+      if (!started) return;
+      QTimer::singleShot(45000, this, [this, target = *peer, nonce] {
+        if (pendingRemoteRequests.finish(target, nonce))
+          adminActionStatus(target, "remote", tr("원격 연결 응답 시간이 초과되었습니다."));
+      });
       if (m_management) m_management->authenticationProgress(*peer, tr("대상 PC의 원격제어 승인을 기다리고 있습니다."));
       sendMessage(MT_RemoteRequest, peer, &request);
     } else sendMessage(MT_AdminDiagnostics, peer, &request);
@@ -307,6 +308,8 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
 void lmcCore::adminActionStatus(const QString& target, const QString& action, const QString& text, quint64 generation) {
   if(generation && (action=="diagnostics" || action.startsWith("agents-")) && !adminViewCurrent(target,action,generation))return;
   if(m_management)m_management->authenticationProgress(target,text);
+  // A remote denial is not a diagnostics refresh or a report-session reset.
+  if(action == "remote") return;
   if(action == "installed-programs") {
     if(m_management)m_management->programsView()->status(target,generation,text);
   } else if(action.startsWith("management-")) {

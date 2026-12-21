@@ -4,6 +4,8 @@
 #include <QSslSocket>
 #include "remote/remoteserver.h"
 #include "remote/remoteconsent.h"
+#include "remote/pendingremote.h"
+#include "messaging/xmlmessage.h"
 #include "remote/remoteclient.h"
 #include "remote/remoteviewerwindow.h"
 #include <QApplication>
@@ -28,6 +30,10 @@ private slots:
   void initTestCase();
   void subnetPolicyFailsClosed();
   void explicitConsentRequired();
+  void viewerControlModes();
+  void canvasInputRequiresControl();
+  void consecutiveDeclinesWithDelayedReplies();
+  void closeViewersWhileCallbacksRemoveEntries();
   void productionClientAndListenerRejectLoopback();
   void authenticatedTlsConnection();
   void repeatedFailureAndCloseHaveNoModalDialog();
@@ -44,6 +50,137 @@ void TstRemote::initTestCase() {
                    << "| runtime:" << QSslSocket::sslLibraryVersionString()
                    << "| available:" << available;
   QVERIFY2(available, "Qt TLS backend unavailable. Qt 5.15.2 needs matching x86 OpenSSL 1.1 DLLs; OpenSSL 3 DLLs are not substitutes.");
+}
+
+void TstRemote::closeViewersWhileCallbacksRemoveEntries() {
+  QMap<QString, QPointer<RemoteViewerWindow>> sessions;
+  int closed = 0;
+  for (const QString& peer : QStringList{"one", "two"}) {
+    auto* viewer = new RemoteViewerWindow(peer, peer);
+    viewer->setAttribute(Qt::WA_DeleteOnClose);
+    sessions.insert(peer, viewer);
+    connect(viewer, &RemoteViewerWindow::viewerClosed, this, [&](const QString& id) {
+      sessions.remove(id);
+      ++closed;
+    });
+  }
+  const auto windows = sessions.values();
+  closeRemoteViewers(sessions);
+  closeRemoteViewers(sessions);
+  QCOMPARE(closed, 2);
+  QVERIFY(sessions.isEmpty());
+  for (const auto& window : windows) QTRY_VERIFY(window.isNull());
+}
+
+void TstRemote::consecutiveDeclinesWithDelayedReplies() {
+  PendingRemote pending;
+  const QString peer = "target";
+  const QByteArray key(32, 'k');
+  QSignalSpy quit(qApp, &QCoreApplication::aboutToQuit);
+  QSignalSpy lastClosed(qApp, &QGuiApplication::lastWindowClosed);
+  QString previous;
+  int replies = 0;
+  for (int i = 0; i < 2; ++i) {
+    const QString nonce(48, QChar('a' + i));
+    QVERIFY(pending.begin(peer, nonce, key));
+    QVERIFY(!pending.begin(peer, nonce, key));
+    QVERIFY(!pending.finish(peer, previous)); // Missing ID or previous timer.
+    QVERIFY(!pending.finish("other", nonce));
+    QVERIFY(pending.contains(peer));
+
+    QPointer<RemoteConsent> dialog = new RemoteConsent("192.168.10.212");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    QSignalSpy finished(dialog.data(), &QDialog::finished);
+    connect(dialog.data(), &QDialog::finished, this, [&, nonce](int result) {
+      QCOMPARE(result, int(QDialog::Rejected));
+      QVERIFY(!dialog->approved());
+      XmlMessage reply;
+      reply.addData("adminnonce", nonce);
+      reply.addData("remotereason", "declined");
+      QTimer::singleShot(0, this, [&, message = reply.clone()]() mutable {
+        QCOMPARE(message.data("remotereason"), QString("declined"));
+        QVERIFY(pending.finish(peer, message.data("adminnonce")));
+        ++replies;
+      });
+    });
+    dialog->show();
+    auto* box = dialog->findChild<QDialogButtonBox*>();
+    QVERIFY(box);
+    for (auto* button : box->buttons()) {
+      if (box->buttonRole(button) == QDialogButtonBox::RejectRole) button->click();
+    }
+    QCOMPARE(finished.count(), 1);
+    if (dialog) dialog->reject(); // Disconnect before deferred widget deletion.
+    QCOMPARE(finished.count(), 1);
+    QTRY_VERIFY(dialog.isNull());
+    QTRY_COMPARE(replies, i + 1);
+    QVERIFY(!pending.contains(peer));
+    QVERIFY(!pending.finish(peer, nonce));
+    previous = nonce;
+  }
+  QVERIFY(pending.begin(peer, "next", key));
+  QVERIFY(!pending.finish(peer, previous));
+  QCOMPARE(pending.take(peer, "next"), key);
+  QVERIFY(!pending.contains(peer));
+  QCOMPARE(quit.count(), 0);
+  QCOMPARE(lastClosed.count(), 0);
+}
+
+void TstRemote::canvasInputRequiresControl() {
+  RemoteCanvasWidget canvas;
+  canvas.resize(800, 600);
+  canvas.setRemoteScreenSize(QSize(1600, 900));
+  canvas.setPixmap(QPixmap(3200, 1800));
+  QPoint press;
+  int clicks = 0, keys = 0;
+  connect(&canvas, &RemoteCanvasWidget::mouseButtonPressed, &canvas,
+          [&](RemoteMouseEventType, Qt::MouseButton, quint32 x, quint32 y) { ++clicks; press = QPoint(x, y); });
+  connect(&canvas, &RemoteCanvasWidget::keyPressed, &canvas,
+          [&](RemoteKeyEventType, quint32, Qt::KeyboardModifiers) { ++keys; });
+  QSignalSpy release(&canvas, &RemoteCanvasWidget::releaseInputs);
+  QTest::mouseClick(&canvas, Qt::LeftButton, {}, QPoint(400, 300));
+  QTest::keyClick(&canvas, Qt::Key_A);
+  QCOMPARE(clicks, 0);
+  QCOMPARE(keys, 0);
+  canvas.setControlEnabled(true);
+  QTest::mouseClick(&canvas, Qt::LeftButton, {}, QPoint(400, 300));
+  QCOMPARE(press, QPoint(800, 450));
+  QTest::mouseClick(&canvas, Qt::LeftButton, {}, QPoint(400, 525));
+  QCOMPARE(clicks, 1);
+  QTest::keyClick(&canvas, Qt::Key_A);
+  QTest::keyClick(&canvas, Qt::Key_Tab);
+  QCOMPARE(keys, 2);
+  canvas.setFitToWindow(false);
+  QTest::mouseClick(&canvas, Qt::RightButton, {}, QPoint(800, 600));
+  QCOMPARE(press, QPoint(400, 300));
+  canvas.setControlEnabled(false);
+  QVERIFY(release.count() >= 1);
+}
+
+void TstRemote::viewerControlModes() {
+  RemoteViewerWindow viewer("fixture", "Fixture");
+  auto* input = viewer.findChild<QCheckBox*>("desktopInput");
+  QVERIFY(!viewer.findChild<QPushButton*>("windowsAssistance"));
+  auto* canvas = viewer.findChild<RemoteCanvasWidget*>();
+  QVERIFY(input && canvas);
+  auto initMode = [&](quint8 mode) {
+    return QMetaObject::invokeMethod(&viewer, "onInitInfoReceived", Qt::DirectConnection,
+                                    Q_ARG(quint32, 1024), Q_ARG(quint32, 768), Q_ARG(quint8, mode));
+  };
+  QVERIFY(!input->isEnabled());
+  QVERIFY(initMode(DesktopInput));
+  QVERIFY(input->isChecked() && canvas->isControlEnabled());
+  input->click();
+  QVERIFY(!canvas->isControlEnabled());
+  input->click();
+  QVERIFY(canvas->isControlEnabled());
+  QSignalSpy released(canvas, &RemoteCanvasWidget::releaseInputs);
+  QVERIFY(initMode(ViewOnly));
+  QCOMPARE(released.count(), 1);
+  QVERIFY(!input->isChecked() && !canvas->isControlEnabled());
+  QVERIFY(initMode(DesktopInput));
+  QVERIFY(QMetaObject::invokeMethod(&viewer, "onDisconnected", Qt::DirectConnection));
+  QVERIFY(!input->isEnabled() && !canvas->isControlEnabled());
 }
 
 void TstRemote::explicitConsentRequired() {
@@ -117,8 +254,17 @@ void TstRemote::authenticatedTlsConnection() {
   QVERIFY(server.startServer());
   QSignalSpy accepted(&server, &RemoteServer::clientConnected);
   LoopbackRemoteClient client;
+  QSignalSpy init(&client, &RemoteClient::initInfoReceived);
   client.connectToHost("127.0.0.1", server.serverPort(), server.sessionToken(), server.fingerprint());
   QTRY_COMPARE(accepted.count(), 1);
+  QTRY_COMPARE(init.count(), 1);
+  QCOMPARE(init.at(0).at(2).toUInt(), quint32(ViewOnly));
+  QVERIFY(!server.controlAllowed());
+  client.sendKeyEvent(REMOTE_KEY_PRESS, Qt::Key_A, Qt::NoModifier);
+  client.sendMouseButton(REMOTE_MOUSE_PRESS, Qt::LeftButton, 10, 10);
+  QTest::qWait(30);
+  QVERIFY(server.m_pressedKeys.isEmpty());
+  QVERIFY(server.m_pressedButtons.isEmpty());
   QVERIFY(server.isClientConnected());
   QVERIFY(client.isConnected());
   client.disconnectFromHost();

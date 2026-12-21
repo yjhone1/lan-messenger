@@ -36,7 +36,8 @@ enum RemotePacketType : quint8 {
   REMOTE_PKT_FRAME = 2,
   REMOTE_PKT_MOUSE = 3,
   REMOTE_PKT_KEY   = 4,
-  REMOTE_PKT_CLOSE = 5
+  REMOTE_PKT_CLOSE = 5,
+  REMOTE_PKT_RELEASE_INPUTS = 7
 };
 
 enum RemoteMouseEventType : quint8 {
@@ -51,6 +52,10 @@ enum RemoteKeyEventType : quint8 {
   REMOTE_KEY_RELEASE = 2
 };
 
+enum RemoteSupportMode : quint8 {
+  ViewOnly = 0, DesktopInput = 1
+};
+
 #pragma pack(push, 1)
 struct RemotePacketHeader {
   quint32 magic;
@@ -61,6 +66,7 @@ struct RemotePacketHeader {
 struct RemoteInitPayload {
   quint32 screenWidth;
   quint32 screenHeight;
+  quint8 supportMode;
 };
 
 struct RemoteFrameHeader {

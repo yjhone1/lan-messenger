@@ -21,6 +21,7 @@ public:
   bool nativeEventFilter(const QByteArray&, void*, long*) override;
 #endif
 signals:
+  void sessionInterrupted();
   void recoveryRequested(const QString& reason);
 private:
   void poll();

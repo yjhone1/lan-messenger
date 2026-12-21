@@ -23,6 +23,7 @@
 
 #include "remoteviewerwindow.h"
 #include <QPainter>
+#include <QAction>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QWheelEvent>
@@ -69,6 +70,7 @@ void RemoteCanvasWidget::setFitToWindow(bool fit) {
 }
 
 void RemoteCanvasWidget::setControlEnabled(bool enabled) {
+  if (m_controlEnabled && !enabled) emit releaseInputs();
   m_controlEnabled = enabled;
   if(m_controlEnabled) {
     setCursor(Qt::ArrowCursor);
@@ -81,25 +83,13 @@ bool RemoteCanvasWidget::translateCoordinates(const QPoint& localPos, QPoint& ho
   if(m_pixmap.isNull() || m_remoteScreenSize.isEmpty())
     return false;
 
-  if(m_fitToWindow) {
-    QSize scaledSize = m_pixmap.size().scaled(size(), Qt::KeepAspectRatio);
-    int offsetX = (width() - scaledSize.width()) / 2;
-    int offsetY = (height() - scaledSize.height()) / 2;
-
-    if(localPos.x() < offsetX || localPos.x() > offsetX + scaledSize.width() ||
-       localPos.y() < offsetY || localPos.y() > offsetY + scaledSize.height()) {
-      return false;
-    }
-
-    int hostX = (localPos.x() - offsetX) * m_remoteScreenSize.width() / scaledSize.width();
-    int hostY = (localPos.y() - offsetY) * m_remoteScreenSize.height() / scaledSize.height();
-    hostPos = QPoint(hostX, hostY);
-    return true;
-  } else {
-    hostPos = localPos;
-    return (hostPos.x() >= 0 && hostPos.x() < m_remoteScreenSize.width() &&
-            hostPos.y() >= 0 && hostPos.y() < m_remoteScreenSize.height());
-  }
+  const QSize image = m_fitToWindow ? m_pixmap.size().scaled(size(), Qt::KeepAspectRatio) : m_pixmap.size();
+  const QPoint origin = m_fitToWindow ? QPoint((width() - image.width()) / 2, (height() - image.height()) / 2) : QPoint();
+  if (image.isEmpty() || !QRect(origin, image).contains(localPos)) return false;
+  const auto p = localPos - origin;
+  hostPos = QPoint(int(qint64(p.x()) * m_remoteScreenSize.width() / image.width()),
+                   int(qint64(p.y()) * m_remoteScreenSize.height() / image.height()));
+  return true;
 }
 
 void RemoteCanvasWidget::paintEvent(QPaintEvent* event) {
@@ -109,7 +99,7 @@ void RemoteCanvasWidget::paintEvent(QPaintEvent* event) {
 
   if(m_pixmap.isNull()) {
     painter.setPen(Qt::white);
-    painter.drawText(rect(), Qt::AlignCenter, tr("Waiting for remote screen..."));
+    painter.drawText(rect(), Qt::AlignCenter, tr("원격 화면을 기다리는 중…"));
     return;
   }
 
@@ -152,7 +142,7 @@ void RemoteCanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   QPoint hostPos;
   if(translateCoordinates(event->pos(), hostPos)) {
     emit mouseButtonReleased(REMOTE_MOUSE_RELEASE, event->button(), hostPos.x(), hostPos.y());
-  }
+  } else emit releaseInputs();
 }
 
 void RemoteCanvasWidget::wheelEvent(QWheelEvent* event) {
@@ -169,6 +159,22 @@ void RemoteCanvasWidget::wheelEvent(QWheelEvent* event) {
   }
 }
 
+void RemoteCanvasWidget::focusOutEvent(QFocusEvent* event) {
+  if (m_controlEnabled) emit releaseInputs();
+  QWidget::focusOutEvent(event);
+}
+
+bool RemoteCanvasWidget::event(QEvent* event) {
+  if (m_controlEnabled && event->type() == QEvent::KeyPress) {
+    auto* key = static_cast<QKeyEvent*>(event);
+    if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
+      keyPressEvent(key);
+      return true;
+    }
+  }
+  return QWidget::event(event);
+}
+
 void RemoteCanvasWidget::keyPressEvent(QKeyEvent* event) {
   if(!m_controlEnabled)
     return;
@@ -181,6 +187,7 @@ void RemoteCanvasWidget::keyReleaseEvent(QKeyEvent* event) {
   if(!m_controlEnabled)
     return;
 
+  if (event->isAutoRepeat()) return;
   emit keyReleased(REMOTE_KEY_RELEASE, event->key(), event->modifiers());
   event->accept();
 }
@@ -198,31 +205,32 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
     m_scrollArea(new QScrollArea(this)),
     m_frameCount(0)
 {
-  setWindowTitle(tr("Remote Desktop - %1").arg(m_targetUserName.isEmpty() ? m_targetUserId : m_targetUserName));
+  setWindowTitle(tr("원격 화면 - %1").arg(m_targetUserName.isEmpty() ? m_targetUserId : m_targetUserName));
   resize(1024, 768);
 
   // Setup toolbar
-  QToolBar* toolBar = addToolBar(tr("Remote Controls"));
+  QToolBar* toolBar = addToolBar(tr("원격 제어"));
   toolBar->setMovable(false);
 
-  m_chkControl = new QCheckBox(tr("Enable Control"), this);
+  m_chkControl = new QCheckBox(tr("마우스·키보드 제어"), this);
   m_chkControl->setChecked(false);
-  toolBar->addWidget(m_chkControl);
+  m_chkControl->setObjectName("desktopInput");
+  m_controlAction = toolBar->addWidget(m_chkControl);
   toolBar->addSeparator();
 
-  m_chkFit = new QCheckBox(tr("Fit to Window"), this);
+  m_chkFit = new QCheckBox(tr("창에 맞추기"), this);
   m_chkFit->setChecked(true);
   toolBar->addWidget(m_chkFit);
   toolBar->addSeparator();
 
-  m_lblStatus = new QLabel(tr("Connecting..."), this);
+  m_lblStatus = new QLabel(tr("연결 중…"), this);
   toolBar->addWidget(m_lblStatus);
 
   QWidget* spacer = new QWidget(this);
   spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   toolBar->addWidget(spacer);
 
-  m_btnDisconnect = new QPushButton(tr("Disconnect"), this);
+  m_btnDisconnect = new QPushButton(tr("연결 끊기"), this);
   toolBar->addWidget(m_btnDisconnect);
 
   // Setup canvas in scroll area
@@ -237,6 +245,7 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   connect(m_btnDisconnect, &QPushButton::clicked, this, &RemoteViewerWindow::onDisconnectClicked);
 
   // Connect canvas inputs to client
+  connect(m_canvas, &RemoteCanvasWidget::releaseInputs, m_client, &RemoteClient::releaseInputs);
   connect(m_canvas, &RemoteCanvasWidget::mouseMoved, m_client, &RemoteClient::sendMouseMove);
   connect(m_canvas, &RemoteCanvasWidget::mouseButtonPressed, m_client, &RemoteClient::sendMouseButton);
   connect(m_canvas, &RemoteCanvasWidget::mouseButtonReleased, m_client, &RemoteClient::sendMouseButton);
@@ -251,18 +260,20 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   connect(m_client, &RemoteClient::initInfoReceived, this, &RemoteViewerWindow::onInitInfoReceived);
   connect(m_client, &RemoteClient::frameReceived, this, &RemoteViewerWindow::onFrameReceived);
 
-  m_canvas->setControlEnabled(false);
+  resetControl();
   m_canvas->setFitToWindow(true);
 }
 
 RemoteViewerWindow::~RemoteViewerWindow() {
   if(m_client) {
+    m_client->disconnect(this);
+    resetControl();
     m_client->disconnectFromHost();
   }
 }
 
 void RemoteViewerWindow::connectToHost(const QString& host, quint16 port, const QByteArray& token, const QByteArray& fingerprint) {
-  m_lblStatus->setText(tr("Connecting to %1:%2...").arg(host).arg(port));
+  m_lblStatus->setText(tr("%1:%2에 연결 중…").arg(host).arg(port));
   m_client->connectToHost(host, port, token, fingerprint);
 }
 
@@ -272,26 +283,47 @@ void RemoteViewerWindow::closeEvent(QCloseEvent* event) {
     return;
   }
   m_closing = true;
+  resetControl();
   m_client->disconnectFromHost();
   emit viewerClosed(m_targetUserId);
   QMainWindow::closeEvent(event);
 }
 
 void RemoteViewerWindow::onConnected() {
-  m_lblStatus->setText(tr("Connected"));
+  resetControl();
+  m_lblStatus->setText(tr("연결됨 · 화면 정보 확인 중"));
 }
 
 void RemoteViewerWindow::onDisconnected() {
+  resetControl();
   m_lblStatus->setText(tr("원격 연결이 종료되었습니다."));
 }
 
 void RemoteViewerWindow::onConnectionError(const QString& errorMsg) {
+  resetControl();
   m_lblStatus->setText(tr("연결 실패: %1").arg(errorMsg));
 }
 
-void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenHeight) {
+void RemoteViewerWindow::resetControl() {
+  m_mode = ViewOnly;
+  m_chkControl->setChecked(false);
+  m_controlAction->setEnabled(false);
+  m_canvas->setControlEnabled(false);
+  m_controlAction->setVisible(false);
+}
+
+void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenHeight, quint8 mode) {
+  resetControl();
+  if (m_closing || !screenWidth || !screenHeight) return;
   m_canvas->setRemoteScreenSize(QSize(screenWidth, screenHeight));
-  m_lblStatus->setText(tr("Connected (%1x%2)").arg(screenWidth).arg(screenHeight));
+  m_mode = mode;
+  m_controlAction->setVisible(mode == DesktopInput);
+  m_controlAction->setEnabled(mode == DesktopInput);
+  if (mode == DesktopInput) {
+    m_chkControl->setChecked(true);
+  } else {
+    m_lblStatus->setText(tr("화면 보기 전용 · 양쪽 메신저의 입력 지원 여부를 확인하십시오."));
+  }
 }
 
 void RemoteViewerWindow::onFrameReceived(const QPixmap& pixmap) {
@@ -300,7 +332,10 @@ void RemoteViewerWindow::onFrameReceived(const QPixmap& pixmap) {
 }
 
 void RemoteViewerWindow::onControlToggled(bool checked) {
-  m_canvas->setControlEnabled(checked);
+  const bool active = checked && m_mode == DesktopInput && !m_closing;
+  m_canvas->setControlEnabled(active);
+  if (active) m_canvas->setFocus();
+  if (m_mode == DesktopInput) m_lblStatus->setText(active ? tr("제어 중") : tr("화면 보기 전용"));
 }
 
 void RemoteViewerWindow::onFitToggled(bool checked) {

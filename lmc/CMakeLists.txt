@@ -5,7 +5,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" _lmc_sub_ver LIMIT_COUNT 1)
     string(STRIP "${_lmc_sub_ver}" _lmc_sub_ver)
 else()
-    set(_lmc_sub_ver "1.4.0.21")
+    set(_lmc_sub_ver "1.4.0.22")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LmcVersion.cmake")
@@ -233,7 +233,7 @@ if(UNIX)
 endif()
 
 if(WIN32)
-    target_link_libraries(lmc_core PUBLIC advapi32 wevtapi psapi wtsapi32 crypt32 shell32 version)
+    target_link_libraries(lmc_core PUBLIC user32 advapi32 wevtapi psapi wtsapi32 crypt32 shell32 version)
 endif()
 
 add_executable(lmc WIN32

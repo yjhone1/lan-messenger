@@ -26,6 +26,7 @@
 
 #include <QObject>
 #include <QSslSocket>
+#include <QHostAddress>
 #include <QPixmap>
 #include <QByteArray>
 #include "remotedefinitions.h"
@@ -40,6 +41,7 @@ public:
   void connectToHost(const QString& host, quint16 port, const QByteArray& token, const QByteArray& fingerprint);
   void disconnectFromHost();
   bool isConnected() const;
+  void releaseInputs();
 
   void sendMouseMove(quint32 x, quint32 y);
   void sendMouseButton(RemoteMouseEventType eventType, Qt::MouseButton button, quint32 x, quint32 y);
@@ -50,7 +52,7 @@ signals:
   void connected();
   void disconnected();
   void connectionError(const QString& errorMessage);
-  void initInfoReceived(quint32 screenWidth, quint32 screenHeight);
+  void initInfoReceived(quint32 screenWidth, quint32 screenHeight, quint8 supportMode);
   void frameReceived(const QPixmap& pixmap);
 
 protected:

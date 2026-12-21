@@ -17,12 +17,12 @@ public:
     setAttribute(Qt::WA_QuitOnClose, false);
     auto* layout = new QVBoxLayout(this);
     auto* message = new QLabel(tr("관리자 PC (%1)에서 원격제어를 요청했습니다.\n"
-                                  "승인하면 상대방이 이 PC의 화면을 보고 마우스와 키보드를 조작할 수 있습니다.\n"
+                                  "승인하면 상대방이 이 PC의 화면을 보고 마우스와 키보드를 직접 제어할 수 있습니다.\n"
                                   "30초 안에 승인하지 않으면 요청이 거부됩니다.").arg(address), this);
     message->setTextFormat(Qt::PlainText);
     layout->addWidget(message);
     auto* buttons = new QDialogButtonBox(this);
-    auto* yes = buttons->addButton(tr("승인"), QDialogButtonBox::AcceptRole);
+    auto* yes = buttons->addButton(tr("화면 공유 및 제어 승인"), QDialogButtonBox::AcceptRole);
     auto* no = buttons->addButton(tr("거부"), QDialogButtonBox::RejectRole);
     layout->addWidget(buttons);
     yes->setAutoDefault(false);
@@ -45,6 +45,15 @@ public:
   bool expired() const { return deadline.hasExpired(); }
 
 private:
+  // WA_DeleteOnClose defers destruction. A second click or a disconnect can
+  // still reach the same dialog while the first finished signal is running.
+  void done(int result) override {
+    if (finishedOnce) return;
+    finishedOnce = true;
+    timeout.stop();
+    QDialog::done(result);
+  }
+  bool finishedOnce = false;
   QDeadlineTimer deadline;
   QTimer timeout;
   bool clickedApproval = false;

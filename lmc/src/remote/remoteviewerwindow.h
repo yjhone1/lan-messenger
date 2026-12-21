@@ -25,6 +25,8 @@
 #define REMOTEVIEWERWINDOW_H
 
 #include <QMainWindow>
+#include <QMap>
+#include <QPointer>
 #include <QWidget>
 #include <QScrollArea>
 #include <QLabel>
@@ -48,6 +50,7 @@ public:
   bool isFitToWindow() const { return m_fitToWindow; }
 
 signals:
+  void releaseInputs();
   void mouseMoved(quint32 x, quint32 y);
   void mouseButtonPressed(RemoteMouseEventType type, Qt::MouseButton button, quint32 x, quint32 y);
   void mouseButtonReleased(RemoteMouseEventType type, Qt::MouseButton button, quint32 x, quint32 y);
@@ -61,6 +64,8 @@ protected:
   void mousePressEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
+  bool event(QEvent* event) override;
+  void focusOutEvent(QFocusEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void keyReleaseEvent(QKeyEvent* event) override;
 
@@ -92,7 +97,7 @@ private slots:
   void onConnected();
   void onDisconnected();
   void onConnectionError(const QString& errorMsg);
-  void onInitInfoReceived(quint32 screenWidth, quint32 screenHeight);
+  void onInitInfoReceived(quint32 screenWidth, quint32 screenHeight, quint8 supportMode);
   void onFrameReceived(const QPixmap& pixmap);
 
   void onControlToggled(bool checked);
@@ -100,6 +105,9 @@ private slots:
   void onDisconnectClicked();
 
 private:
+  void resetControl();
+  QAction* m_controlAction;
+  quint8 m_mode = ViewOnly;
   QString m_targetUserId;
   QString m_targetUserName;
 
@@ -114,5 +122,14 @@ private:
   int m_frameCount;
   bool m_closing = false;
 };
+
+// closeEvent emits viewerClosed synchronously. Detach the list before callbacks
+// can remove entries. Each session window already owns its deferred deletion.
+inline void closeRemoteViewers(QMap<QString, QPointer<RemoteViewerWindow>>& sessions) {
+  const auto viewers = sessions.values();
+  sessions.clear();
+  for (const auto& viewer : viewers)
+    if (viewer) viewer->close();
+}
 
 #endif // REMOTEVIEWERWINDOW_H

@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.21'
+  LMC_VERSION: '1.4.0.22'
 
 jobs:
   test-release-cleanup:
@@ -621,7 +621,7 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            메뉴 표시와 원격제어 승인 절차를 개선했습니다.
+            사용자 승인 후 메신저에서 직접 제어할 수 있도록 개선하고 연결 종료 처리를 보완했습니다.
 
             권장 설치 파일: `lmc-${{ env.LMC_VERSION }}-win-setup.exe`
             양쪽 PC 모두 이번 설치 파일로 업데이트하십시오.
