@@ -42,6 +42,7 @@ public:
   explicit RemoteCanvasWidget(QWidget* parent = nullptr);
 
   void setPixmap(const QPixmap& pixmap);
+  void showMessage(const QString& message);
   void setRemoteScreenSize(const QSize& size);
   void setFitToWindow(bool fit);
   void setControlEnabled(bool enabled);
@@ -72,6 +73,7 @@ protected:
 private:
   bool translateCoordinates(const QPoint& localPos, QPoint& hostPos);
 
+  QString m_message;
   QPixmap m_pixmap;
   QSize m_remoteScreenSize;
   bool m_fitToWindow;
@@ -84,10 +86,12 @@ class RemoteViewerWindow : public QMainWindow {
 public:
   explicit RemoteViewerWindow(const QString& targetUserId, const QString& targetUserName, QWidget* parent = nullptr);
   ~RemoteViewerWindow();
+  bool sessionEnded() const { return m_ended; }
 
   void connectToHost(const QString& host, quint16 port, const QByteArray& token, const QByteArray& fingerprint);
 
 signals:
+  void retryRequested(const QString& targetUserId);
   void viewerClosed(const QString& targetUserId);
 
 protected:
@@ -95,6 +99,7 @@ protected:
   void changeEvent(QEvent* event) override;
 
 private slots:
+  void onFrameTimeout();
   void onConnected();
   void onDisconnected();
   void onConnectionError(const QString& errorMsg);
@@ -107,6 +112,9 @@ private slots:
 
 private:
   void resetControl();
+  void finishSession(const QString& reason);
+  bool m_ended = false;
+  bool m_initialized = false;
   QTimer m_frameTimeout;
   quint8 m_mode = ViewOnly;
   QString m_targetUserId;
@@ -120,6 +128,7 @@ private:
   QCheckBox* m_chkFit = nullptr;
   QLabel* m_lblStatus;
   QPushButton* m_btnDisconnect;
+  QPushButton* m_retry;
   QLabel* m_frames;
   int m_frameCount;
   bool m_closing = false;

@@ -1107,6 +1107,8 @@ void lmcCore::showPortConflictMessage(void) {
 void lmcCore::startRemoteDesktop(QString* id) {
   if(!id || id->isEmpty())return;
   const QString target=*id;
+  const auto previous = remoteViewerWindows.value(target);
+  if(previous && previous->sessionEnded()) previous->close();
   if(auto* viewer = remoteViewerWindows.value(target).data()) {
     if(viewer->isMinimized()) viewer->showNormal();
     viewer->raise();
@@ -1259,6 +1261,11 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
     RemoteViewerWindow* viewer = new RemoteViewerWindow(*lpszUserId, peerName);
     viewer->setAttribute(Qt::WA_DeleteOnClose);
     connect(viewer, &RemoteViewerWindow::viewerClosed, this, &lmcCore::onViewerClosed);
+    connect(viewer,&RemoteViewerWindow::retryRequested,this,[this,viewer](QString peer) {
+      if(remoteViewerWindows.value(peer)!=viewer || !viewer->sessionEnded()) return;
+      viewer->close();
+      QTimer::singleShot(0,this,[this,peer]() mutable { startRemoteDesktop(&peer); });
+    });
     remoteViewerWindows.insert(*lpszUserId, viewer);
     QTimer::singleShot(12000,viewer,[this,peer=*lpszUserId,viewer] {
       if(m_management && remoteViewerWindows.value(peer)==viewer)

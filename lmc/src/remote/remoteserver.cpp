@@ -170,17 +170,22 @@ void RemoteServer::stopServer() {
   m_token.clear();
   m_accessCode.clear();
   if(m_clientSocket) {
-    // Send close packet
-    sendPacket(REMOTE_PKT_CLOSE, QByteArray());
+    if(m_clientSocket->state()==QAbstractSocket::ConnectedState)
+      sendPacket(REMOTE_PKT_CLOSE, m_closeReason);
     QTcpSocket* oldSocket = m_clientSocket;
     m_clientSocket = nullptr;
     disconnect(oldSocket, nullptr, this, nullptr);
-    oldSocket->disconnectFromHost();
-    oldSocket->deleteLater();
+    if(oldSocket->state()==QAbstractSocket::UnconnectedState) oldSocket->deleteLater();
+    else {
+      connect(oldSocket,&QTcpSocket::disconnected,oldSocket,&QObject::deleteLater);
+      QTimer::singleShot(2000,oldSocket,&QObject::deleteLater);
+      oldSocket->disconnectFromHost();
+    }
   }
   if(m_server->isListening()) {
     m_server->close();
   }
+  m_closeReason.clear();
   if(wasActive) emit serverStopped();
 }
 
@@ -222,7 +227,14 @@ void RemoteServer::onNewConnection() {
 }
 
 void RemoteServer::onClientDisconnected() {
-  if(sender() != m_clientSocket) return;
+  if(!m_clientSocket || sender() != m_clientSocket) return;
+  // An authenticated one-use listener is already closed and its token consumed.
+  // Finish before dropping the last socket so serverStopped clears the host peer.
+  if(m_authenticated) {
+    stopServer();
+    emit clientDisconnected();
+    return;
+  }
   m_frameTimer->stop();
   endControl();
   m_authenticated = false;
@@ -259,7 +271,13 @@ void RemoteServer::captureAndSendFrame() {
   QByteArray jpegData;
   QBuffer buffer(&jpegData);
   buffer.open(QIODevice::WriteOnly);
-  pixmap.save(&buffer, "JPG", m_jpegQuality);
+  if(!pixmap.save(&buffer, "JPG", m_jpegQuality) || jpegData.isEmpty() ||
+     jpegData.size() > int(REMOTE_MAX_PAYLOAD - sizeof(RemoteFrameHeader))) {
+    m_closeReason = "encoding-failed";
+    AdminAudit::record("remote","error","Screen frame encoding failed or exceeded the transfer limit");
+    stopServer();
+    return;
+  }
 
   RemoteFrameHeader frameHeader;
   frameHeader.width = pixmap.width();
@@ -490,6 +508,7 @@ void RemoteServer::handleMousePacket(const RemoteMousePayload& mouse) {
     input.mi.mouseData = DWORD(qBound(-1200, int(mouse.delta), 1200));
   } else if (mouse.eventType != REMOTE_MOUSE_MOVE) return;
   if (SendInput(1, &input, sizeof(INPUT)) != 1) {
+    m_closeReason = "input-failed";
     emit inputOutcome("mouse-failed");
     stopServer(); return;
   }
@@ -532,6 +551,7 @@ void RemoteServer::handleKeyPacket(const RemoteKeyPayload& key) {
   if (!vk || (!down && (key.eventType != REMOTE_KEY_RELEASE || !m_pressedKeys.contains(vk)))) return;
   auto input = keyboardEvent(vk, down);
   if (SendInput(1, &input, sizeof(INPUT)) != 1) {
+    m_closeReason = "input-failed";
     emit inputOutcome("key-failed");
     stopServer(); return;
   }

@@ -41,6 +41,12 @@ RemoteCanvasWidget::RemoteCanvasWidget(QWidget* parent)
   setStyleSheet("background-color: #202020;");
 }
 
+void RemoteCanvasWidget::showMessage(const QString& message) {
+  m_message = message;
+  m_pixmap = {};
+  setFitToWindow(true);
+}
+
 void RemoteCanvasWidget::setPixmap(const QPixmap& pixmap) {
   m_pixmap = pixmap;
   if(m_remoteScreenSize.isEmpty()) {
@@ -99,7 +105,8 @@ void RemoteCanvasWidget::paintEvent(QPaintEvent* event) {
 
   if(m_pixmap.isNull()) {
     painter.setPen(Qt::white);
-    painter.drawText(rect(), Qt::AlignCenter, tr("원격 화면을 기다리는 중…"));
+    painter.drawText(rect().adjusted(16,16,-16,-16), Qt::AlignCenter | Qt::TextWordWrap,
+                     m_message.isEmpty() ? tr("원격 화면을 기다리는 중…") : m_message);
     return;
   }
 
@@ -233,6 +240,15 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   m_frames->setObjectName("remoteFrames");
   controls->addWidget(m_frames);
 
+  m_retry = new QPushButton(tr("다시 승인 요청"), this);
+  m_retry->setObjectName("remoteRetry");
+  m_retry->hide();
+  controls->addWidget(m_retry);
+  connect(m_retry,&QPushButton::clicked,this,[this] {
+    if(!m_ended || m_closing) return;
+    m_retry->setEnabled(false);
+    emit retryRequested(m_targetUserId);
+  });
   m_btnDisconnect = new QPushButton(tr("연결 끊기"), this);
   controls->addWidget(m_btnDisconnect);
 
@@ -242,15 +258,11 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   m_scrollArea->setAlignment(Qt::AlignCenter);
   layout->addWidget(m_scrollArea,1);
   setCentralWidget(central);
+  m_frameTimeout.setObjectName("remoteFrameTimeout");
+  m_lblStatus->setObjectName("remoteStatus");
   m_frameTimeout.setSingleShot(true);
   m_frameTimeout.setInterval(10000);
-  connect(&m_frameTimeout,&QTimer::timeout,this,[this] {
-    resetControl();
-    m_canvas->setPixmap({});
-    m_frames->setText(tr("화면 수신 중단"));
-    m_client->disconnectFromHost();
-    m_lblStatus->setText(tr("10초간 새 화면 없음 · 창을 닫고 다시 요청하세요."));
-  });
+  connect(&m_frameTimeout,&QTimer::timeout,this,&RemoteViewerWindow::onFrameTimeout);
 
   // Connect UI controls
   connect(m_chkControl, &QCheckBox::toggled, this, &RemoteViewerWindow::onControlToggled);
@@ -286,6 +298,7 @@ RemoteViewerWindow::~RemoteViewerWindow() {
 }
 
 void RemoteViewerWindow::connectToHost(const QString& host, quint16 port, const QByteArray& token, const QByteArray& fingerprint) {
+  m_frameTimeout.start();
   m_lblStatus->setText(tr("%1:%2에 연결 중…").arg(host).arg(port));
   m_client->connectToHost(host, port, token, fingerprint);
 }
@@ -309,20 +322,39 @@ void RemoteViewerWindow::closeEvent(QCloseEvent* event) {
 }
 
 void RemoteViewerWindow::onConnected() {
+  if(m_ended || m_closing) return;
   resetControl();
+  m_frameTimeout.start();
   m_lblStatus->setText(tr("연결됨 · 화면 정보 확인 중"));
 }
 
-void RemoteViewerWindow::onDisconnected() {
+void RemoteViewerWindow::onFrameTimeout() {
+  if(m_closing || m_ended) return;
+  finishSession(!m_initialized ? tr("10초 동안 화면 정보를 받지 못했습니다.") :
+                m_frameCount == 0 ? tr("10초 동안 첫 화면을 받지 못했습니다.") :
+                tr("10초 동안 새 화면이 도착하지 않아 공유를 종료했습니다."));
+  m_client->disconnectFromHost();
+}
+
+void RemoteViewerWindow::finishSession(const QString& reason) {
+  if(m_closing || m_ended) return;
+  m_ended = true;
   resetControl();
-  m_canvas->setPixmap({});
-  m_lblStatus->setText(tr("원격 연결 종료 · 창을 닫고 다시 요청하세요."));
+  m_chkFit->setChecked(true);
+  m_chkFit->setEnabled(false);
+  m_btnDisconnect->setText(tr("닫기"));
+  m_retry->show();
+  m_lblStatus->setText(reason);
+  m_canvas->showMessage(reason + tr("\n\n권한 확인 창이 떴다면 대상 PC에서 직접 처리하고 일반 바탕화면으로 돌아오세요.\n이후 ‘다시 승인 요청’을 누르세요."));
+}
+
+void RemoteViewerWindow::onDisconnected() {
+  finishSession(m_frameCount ? tr("화면 공유 중 연결이 종료되었습니다.") :
+                               tr("첫 화면을 받기 전에 연결이 종료되었습니다."));
 }
 
 void RemoteViewerWindow::onConnectionError(const QString& errorMsg) {
-  resetControl();
-  m_canvas->setPixmap({});
-  m_lblStatus->setText(tr("연결 실패: %1").arg(errorMsg));
+  finishSession(tr("원격 연결 오류 · %1").arg(errorMsg));
 }
 
 void RemoteViewerWindow::resetControl() {
@@ -335,7 +367,13 @@ void RemoteViewerWindow::resetControl() {
 
 void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenHeight, quint8 mode) {
   resetControl();
-  if (m_closing || !screenWidth || !screenHeight) return;
+  if(m_ended || m_closing) return;
+  if(!screenWidth || !screenHeight) {
+    finishSession(tr("대상 PC의 화면 크기 정보가 올바르지 않습니다."));
+    m_client->disconnectFromHost();
+    return;
+  }
+  m_initialized = true;
   m_canvas->setRemoteScreenSize(QSize(screenWidth, screenHeight));
   m_mode = mode;
   m_frameTimeout.start();
@@ -348,7 +386,7 @@ void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenH
 }
 
 void RemoteViewerWindow::onFrameReceived(const QPixmap& pixmap) {
-  if(m_closing || !m_frameTimeout.isActive() || pixmap.isNull()) return;
+  if(!m_initialized || m_ended || m_closing || !m_frameTimeout.isActive() || pixmap.isNull()) return;
   m_frameTimeout.start();
   m_frames->setText(tr("수신 %1장").arg(++m_frameCount));
   m_canvas->setPixmap(pixmap);

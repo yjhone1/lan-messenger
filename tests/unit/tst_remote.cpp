@@ -32,6 +32,9 @@ private slots:
   void subnetPolicyFailsClosed();
   void explicitConsentRequired();
   void viewerControlModes();
+  void endedViewerRequiresExplicitRetry();
+  void authenticatedDisconnectReleasesSession();
+  void remoteInputFailureNotice();
   void viewerUpdatesAndFitsOnMaximize();
   void successiveJpegsOverTls();
   void canvasInputRequiresControl();
@@ -159,6 +162,73 @@ void TstRemote::canvasInputRequiresControl() {
   QCOMPARE(press, QPoint(400, 300));
   canvas.setControlEnabled(false);
   QVERIFY(release.count() >= 1);
+}
+
+void TstRemote::endedViewerRequiresExplicitRetry() {
+  for(int phase=0;phase<4;++phase) {
+    RemoteViewerWindow viewer("target","Fixture");
+    viewer.show();
+    auto* retry = viewer.findChild<QPushButton*>("remoteRetry");
+    auto* status = viewer.findChild<QLabel*>("remoteStatus");
+    auto* input = viewer.findChild<QCheckBox*>("desktopInput");
+    QVERIFY(retry && status && input && retry->isHidden());
+    QSignalSpy requests(&viewer,&RemoteViewerWindow::retryRequested);
+    QVERIFY(QMetaObject::invokeMethod(&viewer,"onConnected",Qt::DirectConnection));
+    if(phase>0) {
+      QVERIFY(QMetaObject::invokeMethod(&viewer,"onInitInfoReceived",Qt::DirectConnection,
+        Q_ARG(quint32,800),Q_ARG(quint32,600),Q_ARG(quint8,DesktopInput)));
+    }
+    if(phase>1) {
+      QPixmap pixels(800,600);
+      pixels.fill(Qt::blue);
+      QVERIFY(QMetaObject::invokeMethod(&viewer,"onFrameReceived",Qt::DirectConnection,Q_ARG(QPixmap,pixels)));
+    }
+    if(phase==3) {
+      QVERIFY(QMetaObject::invokeMethod(&viewer,"onConnectionError",Qt::DirectConnection,Q_ARG(QString,QString("입력 실패"))));
+    } else QVERIFY(QMetaObject::invokeMethod(&viewer,"onFrameTimeout",Qt::DirectConnection));
+    const auto reason=status->text();
+    QVERIFY(reason.contains(QStringList{"화면 정보","첫 화면","새 화면","입력 실패"}.at(phase)));
+    QVERIFY(QMetaObject::invokeMethod(&viewer,"onDisconnected",Qt::DirectConnection));
+    QCOMPARE(status->text(),reason);
+    QVERIFY(viewer.sessionEnded() && !input->isEnabled() && !retry->isHidden());
+    QCOMPARE(requests.count(),0);
+    retry->click();
+    retry->click();
+    QCOMPARE(requests.count(),1);
+    QCOMPARE(requests.first().first().toString(),QString("target"));
+  }
+}
+
+void TstRemote::remoteInputFailureNotice() {
+  RemoteServer server(new LoopbackTlsListener,nullptr);
+  QVERIFY(server.startServer());
+  LoopbackRemoteClient client;
+  QSignalSpy init(&client,&RemoteClient::initInfoReceived);
+  QSignalSpy errors(&client,&RemoteClient::connectionError);
+  client.connectToHost("127.0.0.1",server.serverPort(),server.sessionToken(),server.fingerprint());
+  QTRY_COMPARE(init.count(),1);
+  server.m_closeReason = "input-failed";
+  server.stopServer();
+  QTRY_VERIFY(!client.isConnected());
+  QTRY_VERIFY(!errors.isEmpty());
+  QVERIFY(errors.first().first().toString().contains("입력"));
+}
+
+void TstRemote::authenticatedDisconnectReleasesSession() {
+  RemoteServer server(new LoopbackTlsListener,nullptr);
+  QSignalSpy stopped(&server,&RemoteServer::serverStopped);
+  for(int i=0;i<2;++i) {
+    QVERIFY(server.startServer());
+    LoopbackRemoteClient client;
+    QSignalSpy init(&client,&RemoteClient::initInfoReceived);
+    client.connectToHost("127.0.0.1",server.serverPort(),server.sessionToken(),server.fingerprint());
+    QTRY_COMPARE(init.count(),1);
+    client.disconnectFromHost();
+    QTRY_COMPARE(stopped.count(),i+1);
+    QVERIFY(!server.isClientConnected());
+    server.stopServer();
+    QCOMPARE(stopped.count(),i+1);
+  }
 }
 
 void TstRemote::viewerControlModes() {
