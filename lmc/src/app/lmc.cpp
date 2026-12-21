@@ -61,6 +61,8 @@ lmcCore::lmcCore(void) {
   });
   auto* accessPolicy=new QTimer(this);accessPolicy->setInterval(1000);
   connect(accessPolicy, &QTimer::timeout, this, [this] {
+    if(!remoteViewerWindows.isEmpty() && !AdminViewSession::isDesignatedPc())
+      closeRemoteViewers(remoteViewerWindows);
     if (m_remoteConsent && !allowedAdminRequester(m_consentPeer)) m_remoteConsent->reject();
     if(pRemoteServer&&!m_remoteController.isEmpty()&&!allowedAdminRequester(remoteHostPeer))pRemoteServer->stopServer();
   });
@@ -1105,8 +1107,13 @@ void lmcCore::showPortConflictMessage(void) {
 void lmcCore::startRemoteDesktop(QString* id) {
   if(!id || id->isEmpty())return;
   const QString target=*id;
-  if(!m_management)showManagement();
-  if(m_management)beginAdminAction(target,"remote");
+  if(auto* viewer = remoteViewerWindows.value(target).data()) {
+    if(viewer->isMinimized()) viewer->showNormal();
+    viewer->raise();
+    viewer->activateWindow();
+    return;
+  }
+  beginAdminAction(target,"remote");
 }
 void lmcCore::requestAdminDiagnostics(QString* id) {
   if(id && !id->isEmpty()) beginAdminAction(*id, "diagnostics");

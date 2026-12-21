@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
 #include <QSignalSpy>
+#include <QBuffer>
 #include <QSslSocket>
 #include "remote/remoteserver.h"
 #include "remote/remoteconsent.h"
@@ -31,6 +32,8 @@ private slots:
   void subnetPolicyFailsClosed();
   void explicitConsentRequired();
   void viewerControlModes();
+  void viewerUpdatesAndFitsOnMaximize();
+  void successiveJpegsOverTls();
   void canvasInputRequiresControl();
   void consecutiveDeclinesWithDelayedReplies();
   void closeViewersWhileCallbacksRemoveEntries();
@@ -182,6 +185,70 @@ void TstRemote::viewerControlModes() {
   QVERIFY(initMode(DesktopInput));
   QVERIFY(QMetaObject::invokeMethod(&viewer, "onDisconnected", Qt::DirectConnection));
   QVERIFY(!input->isEnabled() && !canvas->isControlEnabled());
+}
+
+void TstRemote::viewerUpdatesAndFitsOnMaximize() {
+  RemoteViewerWindow viewer("fixture","Test");
+  viewer.resize(660,380);
+  viewer.show();
+  auto* canvas = viewer.findChild<RemoteCanvasWidget*>();
+  auto* fit = viewer.findChild<QCheckBox*>("fitRemoteScreen");
+  auto* control = viewer.findChild<QCheckBox*>("desktopInput");
+  auto* frames = viewer.findChild<QLabel*>("remoteFrames");
+  auto* scroll = viewer.findChild<QScrollArea*>();
+  QVERIFY(canvas && fit && control && frames && scroll);
+  QVERIFY(QMetaObject::invokeMethod(&viewer,"onInitInfoReceived",Qt::DirectConnection,
+      Q_ARG(quint32,320),Q_ARG(quint32,180),Q_ARG(quint8,DesktopInput)));
+  QPixmap pixmap(320,180);
+  for(const auto color : {Qt::red,Qt::green,Qt::blue}) {
+    pixmap.fill(color);
+    QVERIFY(QMetaObject::invokeMethod(&viewer,"onFrameReceived",Qt::DirectConnection,Q_ARG(QPixmap,pixmap)));
+    auto image = canvas->grab().toImage();
+    QCOMPARE(image.pixelColor(image.rect().center()),QColor(color));
+  }
+  QVERIFY(frames->text().contains("3"));
+  QTest::mouseClick(control,Qt::LeftButton);
+  QVERIFY(!canvas->isControlEnabled());
+  QTest::mouseClick(control,Qt::LeftButton);
+  QVERIFY(canvas->isControlEnabled());
+  QTest::mouseClick(fit,Qt::LeftButton);
+  QTRY_COMPARE(canvas->size(),pixmap.size());
+  viewer.showMaximized();
+  QTRY_VERIFY(fit->isChecked() && canvas->isFitToWindow());
+  QTRY_COMPARE(canvas->size(),scroll->viewport()->size());
+  QVERIFY(canvas->width()>pixmap.width());
+  auto image = canvas->grab().toImage();
+  QCOMPARE(image.pixelColor(image.width()/2+image.width()/8,image.height()/2),QColor(Qt::blue));
+  QVERIFY(QMetaObject::invokeMethod(&viewer,"onDisconnected",Qt::DirectConnection));
+  QVERIFY(!control->isEnabled() && !canvas->isControlEnabled());
+  QVERIFY(QMetaObject::invokeMethod(&viewer,"onFrameReceived",Qt::DirectConnection,Q_ARG(QPixmap,pixmap)));
+  QVERIFY(frames->text().contains("3"));
+}
+
+void TstRemote::successiveJpegsOverTls() {
+  RemoteServer server(new LoopbackTlsListener,nullptr);
+  QVERIFY(server.startServer());
+  connect(&server,&RemoteServer::clientConnected,&server,[&server]{server.m_frameTimer->stop();});
+  LoopbackRemoteClient client;
+  QSignalSpy init(&client,&RemoteClient::initInfoReceived);
+  QSignalSpy frames(&client,&RemoteClient::frameReceived);
+  client.connectToHost("127.0.0.1",server.serverPort(),server.sessionToken(),server.fingerprint());
+  QTRY_COMPARE(init.count(),1);
+  for(int i=0;i<3;++i) {
+    QImage image(320,180,QImage::Format_RGB32);
+    image.fill(QColor(20+i*90,50,50));
+    QByteArray jpeg;
+    QBuffer buffer(&jpeg);
+    QVERIFY(buffer.open(QIODevice::WriteOnly));
+    QVERIFY(image.save(&buffer,"JPG"));
+    RemoteFrameHeader header{320,180,quint32(jpeg.size())};
+    server.sendPacket(REMOTE_PKT_FRAME,QByteArray(reinterpret_cast<const char*>(&header),sizeof(header))+jpeg);
+    QTRY_COMPARE(frames.count(),i+1);
+    const auto received=frames.last().first().value<QPixmap>().toImage();
+    QCOMPARE(received.size(),image.size());
+    QVERIFY(qAbs(received.pixelColor(10,10).red()-(20+i*90))<6);
+  }
+  client.disconnectFromHost();
 }
 
 void TstRemote::explicitConsentRequired() {

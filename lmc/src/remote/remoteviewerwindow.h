@@ -32,7 +32,7 @@
 #include <QLabel>
 #include <QCheckBox>
 #include <QPushButton>
-#include <QToolBar>
+#include <QTimer>
 #include "remoteclient.h"
 
 class RemoteCanvasWidget : public QWidget {
@@ -92,6 +92,7 @@ signals:
 
 protected:
   void closeEvent(QCloseEvent* event) override;
+  void changeEvent(QEvent* event) override;
 
 private slots:
   void onConnected();
@@ -106,7 +107,7 @@ private slots:
 
 private:
   void resetControl();
-  QAction* m_controlAction;
+  QTimer m_frameTimeout;
   quint8 m_mode = ViewOnly;
   QString m_targetUserId;
   QString m_targetUserName;
@@ -116,9 +117,10 @@ private:
   QScrollArea* m_scrollArea;
 
   QCheckBox* m_chkControl;
-  QCheckBox* m_chkFit;
+  QCheckBox* m_chkFit = nullptr;
   QLabel* m_lblStatus;
   QPushButton* m_btnDisconnect;
+  QLabel* m_frames;
   int m_frameCount;
   bool m_closing = false;
 };

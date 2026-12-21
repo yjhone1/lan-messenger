@@ -38,6 +38,32 @@ QMessageBox::StandardButton plainQuestion(QWidget* parent, const QString& title,
   return static_cast<QMessageBox::StandardButton>(prompt.exec());
 }
 } // namespace
+bool lmcCore::authenticateAdministrator(bool openConsole) {
+  if(!AdminViewSession::isDesignatedPc()) {
+    QMessageBox::warning(pMainWindow, tr("관리자 PC 관리"), tr("192.168.10.212 관리자 PC에서만 관리 창을 열 수 있습니다."));
+    return false;
+  }
+  static QElapsedTimer failed;
+  if(failed.isValid() && failed.elapsed() < 30000) {
+    QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("인증 실패 후 30초 뒤 다시 시도하십시오."));
+    return false;
+  }
+  bool ok = false;
+  auto password = QInputDialog::getText(pMainWindow, openConsole ? tr("관리자 PC 관리") : tr("원격제어 관리자 인증"), tr("이 PC에 설정된 관리자 비밀번호를 입력하십시오."), QLineEdit::Password, {}, &ok);
+  if(!ok)
+    return false;
+  const bool authorized = AdminAuth::verifyLocalPassword(password);
+  if(authorized && openConsole) m_consolePassword=password;
+  password.fill(QChar(0));
+  if(!authorized) {
+    failed.start();
+    QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("이 PC의 관리자 비밀번호를 설정하고 올바른 비밀번호를 입력하십시오."));
+    return false;
+  }
+  failed.invalidate();
+  return true;
+}
+
 void lmcCore::showManagement() {
   if(m_management) {
     m_management->show();
@@ -45,28 +71,7 @@ void lmcCore::showManagement() {
     m_management->activateWindow();
     return;
   }
-  if(!AdminViewSession::isDesignatedPc()) {
-    QMessageBox::warning(pMainWindow, tr("관리자 PC 관리"), tr("192.168.10.212 관리자 PC에서만 관리 창을 열 수 있습니다."));
-    return;
-  }
-  static QElapsedTimer failed;
-  if(failed.isValid() && failed.elapsed() < 30000) {
-    QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("인증 실패 후 30초 뒤 다시 시도하십시오."));
-    return;
-  }
-  bool ok = false;
-  auto password = QInputDialog::getText(pMainWindow, tr("관리자 PC 관리"), tr("이 PC에 설정된 관리자 비밀번호를 입력하십시오."), QLineEdit::Password, {}, &ok);
-  if(!ok)
-    return;
-  const bool authorized = AdminAuth::verifyLocalPassword(password);
-  if(authorized)m_consolePassword=password;
-  password.fill(QChar(0));
-  if(!authorized) {
-    failed.start();
-    QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("이 PC의 관리자 비밀번호를 설정하고 올바른 비밀번호를 입력하십시오."));
-    return;
-  }
-  failed.invalidate();
+  if(!authenticateAdministrator(true)) return;
   auto* dialog = new ManagementDialog(pMainWindow);
   m_management = dialog;
   connect(dialog,&QObject::destroyed,this,&lmcCore::clearAdminCredentials);

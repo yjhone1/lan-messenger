@@ -72,6 +72,10 @@ private:
   QByteArray m_token;
   QByteArray m_fingerprint;
   QByteArray m_receiveBuffer;
+  QByteArray m_nextJpeg;
+  bool m_decoding = false;
+  quint64 m_stream = 0;
+  void decodeLatest();
 };
 
 #endif // REMOTECLIENT_H

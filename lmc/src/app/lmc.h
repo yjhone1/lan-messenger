@@ -106,6 +106,7 @@ private slots:
                              qint64 pid);
 
 private:
+  bool authenticateAdministrator(bool openConsole);
   bool adminViewCurrent(const QString& target,const QString& action,quint64 generation) const;
   void beginAdminAction(const QString& target, const QString& action, const QJsonObject& command = {});
   void agentManagementResult(const QString& target, const QJsonObject& result);
