@@ -40,6 +40,7 @@
 #include "security/terminationdiagnostics.h"
 #include "core/trace.h"
 #include "lmc.h"
+#include "remote/remoteconsent.h"
 #include "security/managedpc.h"
 #include "security/managementaccess.h"
 
@@ -59,7 +60,11 @@ lmcCore::lmcCore(void) {
     while(m_receivedInstallers.size()>20)m_receivedInstallers.removeFirst();
   });
   auto* accessPolicy=new QTimer(this);accessPolicy->setInterval(1000);
-  connect(accessPolicy,&QTimer::timeout,this,[this]{if(pRemoteServer&&!m_remoteController.isEmpty()&&!allowedAdminRequester(remoteHostPeer))pRemoteServer->stopServer();});accessPolicy->start();
+  connect(accessPolicy, &QTimer::timeout, this, [this] {
+    if (m_remoteConsent && !allowedAdminRequester(m_consentPeer)) m_remoteConsent->reject();
+    if(pRemoteServer&&!m_remoteController.isEmpty()&&!allowedAdminRequester(remoteHostPeer))pRemoteServer->stopServer();
+  });
+  accessPolicy->start();
   pMainWindow = new lmcMainWindow();
   connect(pMainWindow, &lmcMainWindow::appExiting, this, &lmcCore::exitApp);
   connect(pMainWindow, &lmcMainWindow::chatStarting, this, &lmcCore::startChat);
@@ -238,6 +243,12 @@ void lmcCore::settingsChanged(void) {
 }
 
 void lmcCore::stop(void) {
+  if (m_remoteConsent) {
+    m_remoteConsent->disconnect(this);
+    m_remoteConsent->reject();
+    m_remoteConsent.clear();
+    m_consentPeer.clear();
+  }
   for(int index = 0; index < chatWindows.count(); index++) {
     chatWindows[index]->stop();
     chatWindows[index]->deleteLater();
@@ -483,6 +494,7 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
 
 void lmcCore::connectionStateChanged(void) {
   bool connected = pMessaging->isConnected();
+  if (!connected && m_remoteConsent) m_remoteConsent->reject();
   AdminAudit::record("network", "state", connected ? "Connected" : "Disconnected");
 
   pMainWindow->connectionStateChanged(connected);
@@ -1116,6 +1128,22 @@ void lmcCore::onAgentProcessBlocked(const QString& agentKey,
       TMI_Warning);
 }
 
+void lmcCore::startApprovedRemote(QString peer, const QString& local, const QString& nonce, const QByteArray& adminKey) {
+  if(!pRemoteServer){
+    pRemoteServer=new RemoteServer(this);
+    connect(pRemoteServer,&RemoteServer::serverStopped,this,[this]{remoteHostPeer.clear();m_remoteController.clear();});
+  }
+  if(!pRemoteServer->startServer(0)){XmlMessage denied;sendMessage(MT_RemoteReject,&peer,&denied);return;}
+  remoteHostPeer=peer;
+  const auto fingerprint=pRemoteServer->fingerprint();
+  QTimer::singleShot(30000,pRemoteServer,[this,fingerprint]{if(pRemoteServer && pRemoteServer->fingerprint()==fingerprint && !pRemoteServer->isClientConnected())pRemoteServer->stopServer();});
+  const QJsonObject endpoint{{"port",int(pRemoteServer->serverPort())},{"token",QString::fromLatin1(pRemoteServer->sessionToken().toBase64())},{"fingerprint",QString::fromLatin1(fingerprint)}};
+  XmlMessage accept;accept.addData("remotesecure","4");accept.addData("adminnonce",nonce);
+  accept.addData("remotesealed",QString::fromLatin1(AdminAuth::seal(adminKey,AdminAuth::context(peer,local,"remote/reply",nonce),QJsonDocument(endpoint).toJson(QJsonDocument::Compact)).toBase64()));
+  sendMessage(MT_RemoteAccept,&peer,&accept);
+  AdminAudit::record("remote","authorized","Local user approved remote connection");
+}
+
 void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMessage* pMessage) {
   if(!lpszUserId || lpszUserId->isEmpty())
     return;
@@ -1131,7 +1159,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
 
   switch(type) {
   case MT_RemoteRequest: {
-    if(!pUser || !pMessage || !remoteHostPeer.isEmpty()) {XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;}
+    if(!pUser || !pMessage || m_remoteConsent || !remoteHostPeer.isEmpty()) {XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;}
     if(pMessage->data("adminpayload").size()>16000)break;
     QByteArray adminKey;
     if(!m_adminAuth.authorize(*lpszUserId, pMessaging->localUser->id, "remote",
@@ -1146,27 +1174,44 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
     const auto nonce=pMessage->data("adminnonce");
     const auto local=pMessaging->localUser->id;
     const auto protocol=QJsonDocument::fromJson(AdminAuth::open(adminKey,AdminAuth::context(*lpszUserId,local,"remote/request",nonce),payload)).object();
-    if(protocol.value("protocol").toInt()!=3 || !allowedAdminRequester(*lpszUserId)){
+    if(protocol.value("protocol").toInt()!=4 || !allowedAdminRequester(*lpszUserId)){
       XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;
     }
-    if(!pRemoteServer){
-      pRemoteServer=new RemoteServer(this);
-      connect(pRemoteServer,&RemoteServer::serverStopped,this,[this]{remoteHostPeer.clear();m_remoteController.clear();});
-    }
-    if(!pRemoteServer->startServer(0)){XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;}
-    remoteHostPeer=*lpszUserId;
-    const auto fingerprint=pRemoteServer->fingerprint();
-    QTimer::singleShot(30000,pRemoteServer,[this,fingerprint]{if(pRemoteServer && pRemoteServer->fingerprint()==fingerprint && !pRemoteServer->isClientConnected())pRemoteServer->stopServer();});
-    const QJsonObject endpoint{{"port",int(pRemoteServer->serverPort())},{"token",QString::fromLatin1(pRemoteServer->sessionToken().toBase64())},{"fingerprint",QString::fromLatin1(fingerprint)}};
-    XmlMessage accept;accept.addData("remotesecure","3");accept.addData("adminnonce",nonce);
-    accept.addData("remotesealed",QString::fromLatin1(AdminAuth::seal(adminKey,AdminAuth::context(*lpszUserId,local,"remote/reply",nonce),QJsonDocument(endpoint).toJson(QJsonDocument::Compact)).toBase64()));
-    sendMessage(MT_RemoteAccept,lpszUserId,&accept);
-    AdminAudit::record("remote","authorized","Password-authenticated internal administrator connection started");
+    const QString peer = *lpszUserId;
+    auto* prompt = new RemoteConsent(pMessaging->connectedPeerAddress(peer).toString());
+    prompt->setAttribute(Qt::WA_DeleteOnClose);
+    m_remoteConsent = prompt;
+    m_consentPeer = peer;
+    connect(prompt, &QDialog::finished, this, [this, prompt, peer, local, nonce, adminKey](int) mutable {
+      if (m_remoteConsent != prompt) return;
+      m_remoteConsent.clear();
+      m_consentPeer.clear();
+      if (prompt->approved() && remoteHostPeer.isEmpty() && pMessaging->localUser &&
+          pMessaging->localUser->id == local && allowedAdminRequester(peer) &&
+          AdminAuth::currentVerifier(adminKey)) {
+        startApprovedRemote(peer, local, nonce, adminKey);
+      } else {
+        const QString reason = prompt->expired() ? "timeout" : "declined";
+        AdminAudit::record("remote", "denied", reason);
+        if (allowedAdminRequester(peer)) {
+          XmlMessage denied;
+          denied.addData("adminnonce", nonce);
+          denied.addData("remotereason", reason);
+          QString recipient = peer;
+          sendMessage(MT_RemoteReject, &recipient, &denied);
+        }
+      }
+      adminKey.fill(0);
+    });
+    prompt->show();
+    prompt->raise();
+    prompt->activateWindow();
     break;
   }
 
   case MT_RemoteAccept: {
-    if(!pMessage || !pendingRemoteRequests.remove(*lpszUserId)) break;
+    if(!pMessage || pMessage->data("adminnonce") != m_remoteCredentials.value(*lpszUserId).nonce ||
+       !pendingRemoteRequests.remove(*lpszUserId)) break;
     auto pending=m_remoteCredentials.take(*lpszUserId);
     const auto local=pMessaging->localUser->id;
     const auto packet=QByteArray::fromBase64(pMessage->data("remotesealed").toLatin1());
@@ -1175,7 +1220,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
     const auto fingerprint=endpoint.value("fingerprint").toString().toLatin1();
     const auto token=QByteArray::fromBase64(endpoint.value("token").toString().toLatin1());
     const int port=endpoint.value("port").toInt();
-    if(pMessage->data("remotesecure")!="3" || pMessage->data("adminnonce")!=pending.nonce || fingerprint.size()!=64 || QByteArray::fromHex(fingerprint).size()!=32 || token.size()!=32 || port<1 || port>65535){adminActionStatus(*lpszUserId,"remote",tr("원격 연결 응답의 인증 검증에 실패했습니다."));break;}
+    if(pMessage->data("remotesecure")!="4" || pMessage->data("adminnonce")!=pending.nonce || fingerprint.size()!=64 || QByteArray::fromHex(fingerprint).size()!=32 || token.size()!=32 || port<1 || port>65535){adminActionStatus(*lpszUserId,"remote",tr("원격 연결 응답의 인증 검증에 실패했습니다."));break;}
     const auto peerIp=pMessaging->connectedPeerAddress(*lpszUserId).toString();
     if(peerIp.isEmpty() || !allowedRemotePeer(*lpszUserId))break;
     if(remoteViewerWindows.value(*lpszUserId)){remoteViewerWindows.value(*lpszUserId)->activateWindow();break;}
@@ -1189,13 +1234,18 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
   }
 
   case MT_RemoteReject: {
+    if (pMessage && !pMessage->data("adminnonce").isEmpty() &&
+        pMessage->data("adminnonce") != m_remoteCredentials.value(*lpszUserId).nonce) break;
     if(!pendingRemoteRequests.remove(*lpszUserId)) break;
     auto credential=m_remoteCredentials.take(*lpszUserId);credential.key.fill(0);
-    adminActionStatus(*lpszUserId,"remote",tr("원격 연결이 거절되었습니다. 대상 비밀번호와 버전을 확인하십시오."));
+    const auto reason = pMessage ? pMessage->data("remotereason") : QString();
+    adminActionStatus(*lpszUserId, "remote", reason == "timeout" ? tr("대상 PC의 승인 시간이 초과되었습니다.") :
+        reason == "declined" ? tr("대상 PC에서 원격제어 요청을 거부했습니다.") : tr("원격 연결 요청이 거절되었습니다."));
     break;
   }
 
   case MT_RemoteClose: {
+    if (m_remoteConsent && m_consentPeer == *lpszUserId) m_remoteConsent->reject();
     pendingRemoteRequests.remove(*lpszUserId);m_remoteCredentials.remove(*lpszUserId);
     if(remoteViewerWindows.contains(*lpszUserId) && remoteViewerWindows.value(*lpszUserId)) {
       remoteViewerWindows.value(*lpszUserId)->close();

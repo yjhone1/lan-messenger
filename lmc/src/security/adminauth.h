@@ -11,6 +11,7 @@ class AdminAuth {
 public:
   explicit AdminAuth(std::function<qint64()> clock = {});
   static bool configured();
+  static bool currentVerifier(const QByteArray& key);
   static bool verifyLocalPassword(const QString& password);
   static bool setPassword(const QString& password, const QString& currentPassword = {});
   static QString defaultManagedPassword();

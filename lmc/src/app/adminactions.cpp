@@ -25,7 +25,7 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
     adminActionStatus(target, action, tr("192.168.10.212 관리자 PC에서만 조회할 수 있습니다."), generation); return;
   }
   if(!pMessaging->localUser) return;
-  if(m_adminRequests.contains(target)) {
+  if(m_adminRequests.contains(target) || (action == "remote" && pendingRemoteRequests.contains(target))) {
     adminActionStatus(target, action, tr("진행 중인 관리자 요청이 있습니다. 완료 후 다시 시도하십시오."), generation);
     return;
   }
@@ -169,7 +169,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       const auto action=pending.action;
       const auto generation=pending.command.value("viewGeneration").toString().toULongLong();
       m_adminRequests.remove(*peer);
-      adminActionStatus(*peer,action,tr("대상 PC는 별도 등록 방식의 구버전입니다. 대상 PC도 새 버전으로 업데이트해야 승인창 없는 비밀번호 인증을 사용할 수 있습니다."),generation);
+      adminActionStatus(*peer,action,tr("대상 PC의 인증 방식이 호환되지 않습니다. 양쪽 메신저를 같은 설치본으로 업데이트하십시오."),generation);
       return;
     }
     if(m_management)m_management->authenticationProgress(*peer,tr("인증 준비 완료 → 비밀번호 증명 검증 및 조회 응답 대기 중"));
@@ -180,7 +180,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       adminActionStatus(*peer,action,tr("대상 PC는 지금 검사를 지원하지 않습니다. 양쪽 메신저를 새 버전으로 업데이트하십시오."),generation);
       return;
     }
-    if((pending.command.value("op").toString().startsWith("credential-") || pending.action=="remote") && !challenge.value("features").toArray().contains(pending.action=="remote"?"remote-unattended-v1":"managed-credentials-v1")){const auto action=pending.action;const auto gen=pending.command.value("viewGeneration").toString().toULongLong();m_adminRequests.remove(*peer);adminActionStatus(*peer,action,tr("대상 PC를 새 버전으로 업데이트해야 이 관리 기능을 사용할 수 있습니다."),gen);return;}
+    if((pending.command.value("op").toString().startsWith("credential-") || pending.action=="remote") && !challenge.value("features").toArray().contains(pending.action=="remote"?"remote-consent-v1":"managed-credentials-v1")){const auto action=pending.action;const auto gen=pending.command.value("viewGeneration").toString().toULongLong();m_adminRequests.remove(*peer);adminActionStatus(*peer,action,action == "remote" ? tr("대상 PC에 원격제어 승인 기능이 있는 설치본을 설치하십시오.") : tr("대상 PC를 새 버전으로 업데이트해야 이 관리 기능을 사용할 수 있습니다."),gen);return;}
     m_targetPasswords[*peer]=pending.password;
     pending.key = AdminAuth::derive(pending.password, QByteArray::fromHex(saltHex));
     pending.password.fill(QChar(0)); pending.password.clear();
@@ -193,7 +193,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(pending.action == "agents-write") request.addData("adminpayload", QString::fromLatin1(AdminAuth::seal(pending.key,
         AdminAuth::context(local, *peer, pending.action + "/request", pending.nonce),
         QJsonDocument(pending.command).toJson(QJsonDocument::Compact)).toBase64()));
-    if(pending.action=="remote")request.addData("adminpayload",QString::fromLatin1(AdminAuth::seal(pending.key,AdminAuth::context(local,*peer,"remote/request",pending.nonce),QJsonDocument(QJsonObject{{"protocol",3}}).toJson(QJsonDocument::Compact)).toBase64()));
+    if(pending.action=="remote")request.addData("adminpayload",QString::fromLatin1(AdminAuth::seal(pending.key,AdminAuth::context(local,*peer,"remote/request",pending.nonce),QJsonDocument(QJsonObject{{"protocol",4}}).toJson(QJsonDocument::Compact)).toBase64()));
     if(pending.action.startsWith("management-")) {
       const auto context=AdminAuth::context(local,*peer,pending.action+"/request",pending.nonce);
       request.addData("adminpayload",QString::fromLatin1(AdminAuth::seal(pending.key,context,ManagementAccess::envelope(context,pending.command)).toBase64()));
@@ -206,11 +206,12 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(pending.action == "remote") {
       const quint64 serial = ++remoteRequestSerial;
       pendingRemoteRequests[*peer] = serial;
-      QTimer::singleShot(30000, this, [this, target = *peer, serial] {
+      QTimer::singleShot(45000, this, [this, target = *peer, serial] {
         if(pendingRemoteRequests.value(target) == serial){pendingRemoteRequests.remove(target);m_remoteCredentials.remove(target);adminActionStatus(target,"remote",tr("원격 연결 응답 시간이 초과되었습니다."));}
       });
       m_remoteCredentials[*peer]=pending;
       m_adminRequests.remove(*peer);
+      if (m_management) m_management->authenticationProgress(*peer, tr("대상 PC의 원격제어 승인을 기다리고 있습니다."));
       sendMessage(MT_RemoteRequest, peer, &request);
     } else sendMessage(MT_AdminDiagnostics, peer, &request);
     return;

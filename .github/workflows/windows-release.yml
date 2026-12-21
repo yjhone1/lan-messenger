@@ -621,11 +621,10 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            - AI 검사 결과 구분과 목록 선택 기능을 개선했습니다.
-            - Windows 32비트·64비트 설치 파일을 제공합니다.
+            메뉴 표시와 원격제어 승인 절차를 개선했습니다.
 
             권장 설치 파일: `lmc-${{ env.LMC_VERSION }}-win-setup.exe`
-            양쪽 PC를 같은 버전으로 업데이트하십시오.
+            양쪽 PC 모두 이번 설치 파일로 업데이트하십시오.
           files: |
             lmc-${{ env.LMC_VERSION }}-win-setup.exe
             lmc-${{ env.LMC_VERSION }}-win64.exe

@@ -201,7 +201,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   connect(m_catalogImport,&QPushButton::clicked,this,[this]{if(m_expired || m_target.isEmpty() || !m_agents || m_catalogTable->selectedItems().isEmpty())return;QJsonArray entries;for(const auto& index:m_catalogTable->selectionModel()->selectedRows())if(!m_catalogTable->isRowHidden(index.row()))entries.append(m_catalogTable->item(index.row(),0)->data(Qt::UserRole).toJsonObject());m_tabs->setCurrentWidget(m_agentPage);if(entries.size()==1)m_agents->importCatalogEntry(entries.first().toObject());else m_agents->importCatalogEntries(entries,false);});
   updateCatalogControls();
   auto* authentication = page(tr("인증 안내"));
-  auto* help = new QLabel(tr("① 192.168.10.212의 관리자 비밀번호로 이 관리 창에 로그인합니다.\n② 대상 PC를 선택하면 보관된 연결 비밀번호로 자동 인증합니다. 기존 비밀번호가 다르면 대상 비밀번호 탭에 한 번 등록하십시오.\n③ 대상 PC는 최초 업데이트 시 초기 비밀번호 192.168.10.212로 전환되며, 이후 중앙에서 조회·변경한 값은 보존됩니다.\nWindows 로그인 비밀번호와는 별개입니다. 모든 원격 작업은 실제 192.168.x.x 내부망 연결에 한정됩니다. 원격 화면은 대상의 승인창 없이 인증 후 연결되며 운영 기록은 남습니다. 설치·전원 작업은 별도 확인을 따릅니다."),this);
+  auto* help = new QLabel(tr("① 192.168.10.212의 관리자 비밀번호로 이 관리 창에 로그인합니다.\n② 대상 PC를 선택하면 보관된 연결 비밀번호로 자동 인증합니다. 기존 비밀번호가 다르면 대상 비밀번호 탭에 한 번 등록하십시오.\n③ 대상 PC는 최초 업데이트 시 초기 비밀번호 192.168.10.212로 전환되며, 이후 중앙에서 조회·변경한 값은 보존됩니다.\nWindows 로그인 비밀번호와는 별개입니다. 모든 원격 작업은 실제 192.168.x.x 내부망 연결에 한정됩니다. 원격제어는 요청할 때마다 대상 PC 사용자가 30초 이내에 승인해야 연결됩니다. 설치·전원 작업은 별도 확인을 따릅니다."),this);
   help->setObjectName("managementAuthenticationHelp");
   authentication->addWidget(help);
   authentication->addStretch();

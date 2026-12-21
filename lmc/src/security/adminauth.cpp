@@ -112,7 +112,11 @@ QJsonObject AdminAuth::challenge(const QString& requester, const QString& target
   const QString id = QString::fromLatin1(nonce.toHex());
   m_pending[id] = {requester, target, action, now + 30000, setting("Security/AdminVerifier")};
   // Successful requests can follow each other within one authenticated console session.
-  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"agent-scan-v1","managed-credentials-v1","remote-unattended-v1"}}};
+  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"agent-scan-v1","managed-credentials-v1","remote-consent-v1"}}};
+}
+
+bool AdminAuth::currentVerifier(const QByteArray& key) {
+  return equal(key, setting("Security/AdminVerifier"));
 }
 
 bool AdminAuth::authorize(const QString& requester, const QString& target, const QString& action,
@@ -120,7 +124,7 @@ bool AdminAuth::authorize(const QString& requester, const QString& target, const
   if(!m_pending.contains(nonce)) { AdminAudit::record("admin-auth","rejected","Missing or consumed challenge"); return false; }
   const Pending pending = m_pending.take(nonce);
   const bool ok = pending.requester == requester && pending.target == target && pending.action == action &&
-      pending.expires > m_clock() && equal(pending.key, setting("Security/AdminVerifier")) &&
+      pending.expires > m_clock() && currentVerifier(pending.key) &&
       equal(proof(pending.key, context(requester, target, action, nonce)), suppliedProof);
   AdminAudit::record("admin-auth",ok?"verified":"rejected", ok?"Password proof verified":"Password proof, expiry, peer, purpose or credential rotation rejected");
   if(ok && key) *key = pending.key;
