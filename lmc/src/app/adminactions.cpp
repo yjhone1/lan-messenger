@@ -87,7 +87,7 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
   request.addData("adminaction", action);
   QString peer = target;
   sendMessage(MT_AdminChallenge, &peer, &request);
-  QTimer::singleShot(command.value("op").toString()=="agent-scan" ? 15000 : (action.startsWith("management-") ? 90000 : (action == "installed-programs" ? 30000 : 15000)), this, [this, target, serial, action, generation] {
+  QTimer::singleShot((command.value("op")=="agent-scan" || command.value("op")=="remote-health") ? 15000 : (action.startsWith("management-") ? 90000 : (action == "installed-programs" ? 30000 : 15000)), this, [this, target, serial, action, generation] {
     if(!m_adminRequests.contains(target) || m_adminRequests.value(target).serial != serial) return;
     m_adminRequests.remove(target);
     adminActionStatus(target, action, tr("응답 시간 초과: 대상 PC의 연결·버전·저장된 연결 비밀번호를 확인한 뒤 다시 시도하십시오."), generation);
@@ -209,10 +209,15 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       m_adminRequests.remove(*peer);
       if (!started) return;
       QTimer::singleShot(45000, this, [this, target = *peer, nonce] {
-        if (pendingRemoteRequests.finish(target, nonce))
+        if (pendingRemoteRequests.finish(target, nonce)) {
+          TerminationDiagnostics::remoteEvent(target,nonce,"noresponse");
+          if(m_management) m_management->scheduleRemoteCheck(target);
           adminActionStatus(target, "remote", tr("원격 연결 응답 시간이 초과되었습니다."));
+        }
       });
       if (m_management) m_management->authenticationProgress(*peer, tr("대상 PC의 원격제어 승인을 기다리고 있습니다."));
+      TerminationDiagnostics::remoteEvent(*peer,nonce,"request");
+      if(m_management) m_management->remotePending(*peer);
       sendMessage(MT_RemoteRequest, peer, &request);
     } else sendMessage(MT_AdminDiagnostics, peer, &request);
     return;

@@ -94,6 +94,7 @@ void TstRemote::consecutiveDeclinesWithDelayedReplies() {
     connect(dialog.data(), &QDialog::finished, this, [&, nonce](int result) {
       QCOMPARE(result, int(QDialog::Rejected));
       QVERIFY(!dialog->approved());
+      QVERIFY(dialog->declined());
       XmlMessage reply;
       reply.addData("adminnonce", nonce);
       reply.addData("remotereason", "declined");

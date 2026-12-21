@@ -18,7 +18,7 @@ public:
     auto* layout = new QVBoxLayout(this);
     auto* message = new QLabel(tr("관리자 PC (%1)에서 원격제어를 요청했습니다.\n"
                                   "승인하면 상대방이 이 PC의 화면을 보고 마우스와 키보드를 직접 제어할 수 있습니다.\n"
-                                  "30초 안에 승인하지 않으면 요청이 거부됩니다.").arg(address), this);
+                                  "승인·거부 및 입력 처리 성공 여부가 점검용으로 기록됩니다.\n30초 안에 승인하지 않으면 요청이 거부됩니다.").arg(address), this);
     message->setTextFormat(Qt::PlainText);
     layout->addWidget(message);
     auto* buttons = new QDialogButtonBox(this);
@@ -33,7 +33,7 @@ public:
       clickedApproval = true;
       accept();
     });
-    connect(no, &QPushButton::clicked, this, &QDialog::reject);
+    connect(no, &QPushButton::clicked, this, [this] { clickedRefusal = true; reject(); });
     timeout.setSingleShot(true);
     timeout.setTimerType(Qt::PreciseTimer);
     connect(&timeout, &QTimer::timeout, this, &QDialog::reject);
@@ -41,6 +41,7 @@ public:
     timeout.start(timeoutMs);
   }
 
+  bool declined() const { return clickedRefusal && !expired(); }
   bool approved() const { return clickedApproval && result() == Accepted && !deadline.hasExpired(); }
   bool expired() const { return deadline.hasExpired(); }
 
@@ -56,5 +57,6 @@ private:
   bool finishedOnce = false;
   QDeadlineTimer deadline;
   QTimer timeout;
+  bool clickedRefusal = false;
   bool clickedApproval = false;
 };

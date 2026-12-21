@@ -26,6 +26,8 @@ public:
   bool auxiliaryCurrent(const QString& target, quint64 generation) const { return !m_expired && target==m_target && generation==m_auxGeneration; }
   void authenticationProgress(const QString& target, const QString& text);
   void refreshDailyReports();
+  void scheduleRemoteCheck(const QString& peer);
+  void remotePending(const QString& peer);
   void setPeers(const QList<User>& peers);
   void result(const QString& target, quint64 generation, const QJsonObject& data);
   void status(const QString& target, quint64 generation, const QString& text);
@@ -57,6 +59,9 @@ private:
   AdminViewSession* m_resultSession;
   QTableWidget *m_peers, *m_processes, *m_services, *m_updates, *m_dailyReports;
   QTextBrowser* m_health;
+  QTextBrowser* m_remoteReport;
+  void checkRemote();
+  void showRemoteReport(const QJsonObject& report);
   lmcUserInfoWindow* m_diagnostics;
   AgentManagerDialog* m_agents = nullptr;
   QWidget* m_agentPage;

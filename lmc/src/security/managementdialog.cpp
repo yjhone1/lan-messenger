@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "managementdialog.h"
+#include "terminationdiagnostics.h"
+#include <QDateTime>
 #include "gui/contacts/userinfowindow.h"
 #include "agentmanagerdialog.h"
 #include "agentdailymonitor.h"
@@ -108,6 +110,25 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_health->setOpenExternalLinks(false);
   overview->addWidget(m_health);
   button(overview, tr("원격 화면 제어 신청"), [this] {if(!m_target.isEmpty())emit remoteRequested(m_target); });
+
+  auto* checks = page(tr("원격제어 점검"));
+  auto* checkHelp = new QLabel(tr("직접 두 번 거부하거나 승인 후 메모장에서 클릭과 키 입력을 해 보세요. "
+                             "Windows 입력 처리 결과만 확인하며 실제 앱의 반응은 화면에서 확인하세요."), this);
+  checkHelp->setWordWrap(true);
+  checks->addWidget(checkHelp);
+  button(checks, tr("원격제어 요청"), [this] {
+    if(m_expired) return;
+    if(m_target.isEmpty()) m_status->setText(tr("왼쪽 목록에서 대상 PC를 선택하세요."));
+    else if(m_waiting) m_status->setText(tr("진행 중인 조회가 끝난 뒤 다시 요청하세요."));
+    else emit remoteRequested(m_target);
+  });
+  button(checks, tr("양쪽 기록 새로고침"), [this] { checkRemote(); });
+  m_remoteReport = new QTextBrowser(this);
+  m_remoteReport->setObjectName("remoteCheckReport");
+  checks->addWidget(m_remoteReport);
+  connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
+    if(m_tabs->currentWidget() == m_remoteReport->parentWidget()) checkRemote();
+  });
 
   m_programs = new InstalledProgramsView(this, addresses);
   m_tabs->addTab(m_programs, tr("프로그램·비교"));
@@ -252,7 +273,7 @@ void ManagementDialog::setPeers(const QList<User>& peers) {
     clearResults();
     m_programs->setTarget({});
     XmlMessage empty; m_diagnostics->setInfo(&empty);
-    m_status->setText(tr("대상 PC가 목록에서 사라졌습니다. 자동으로 발견되는 대화 상대를 선택하십시오."));
+    m_status->setText(tr("대상 PC 연결 끊김 · 종료 여부 확인 불가. 다시 발견되면 선택하여 점검하세요."));
   }
 }
 void ManagementDialog::renderPeers() {
@@ -291,6 +312,7 @@ void ManagementDialog::choose() {
   updateCatalogControls();
   m_approvedHash.clear();
   m_approvedName.clear();
+  if(m_tabs->currentWidget() == m_remoteReport->parentWidget()) checkRemote();
 }
 void ManagementDialog::clearResults() {
   static std::atomic<quint64> serial{0};
@@ -300,6 +322,7 @@ void ManagementDialog::clearResults() {
   m_resultSession->clear();
   if(m_diagnostics) m_diagnostics->adminDiagnosticsStatus(m_target, tr("잠김: 다시 인증하여 조회하십시오."));
   m_health->clear();
+  m_remoteReport->clear();
   for(auto* table : {m_processes, m_services, m_updates})
     table->setRowCount(0);
 }
@@ -333,6 +356,7 @@ void ManagementDialog::status(const QString& target, quint64 generation, const Q
   if(target != m_target || generation != m_generation || !m_waiting)
     return;
   m_waiting = false;
+  if(m_operation=="remote-health") showRemoteReport({});
   if(m_operation.startsWith("credential-"))m_credentialStatus->setText(text);
   if(m_operation=="agent-scan" && m_agents){m_agents->setStatus(text);m_agents->setScanStatus(text);}
   m_operation.clear();
@@ -343,6 +367,18 @@ void ManagementDialog::result(const QString& target, quint64 generation, const Q
     return;
   if(target != m_target || generation != m_generation || !m_waiting)
     return;
+  if(m_operation=="remote-health") {
+    const auto report = data.value("report").toObject();
+    if(!data.value("ok").toBool() || data.value("op")!="remote-health" || report.isEmpty()) {
+      status(target,generation,tr("점검 응답 없음. 대상 PC 버전과 연결을 확인하세요."));
+      return;
+    }
+    m_waiting = false;
+    m_operation.clear();
+    showRemoteReport(report);
+    m_status->setText(tr("원격제어 점검 완료 · 응답 시점 기준"));
+    return;
+  }
   if(m_operation.startsWith("credential-")){m_waiting=false;m_operation.clear();const auto secret=data.value("password").toString();m_credentialStatus->setText(data.value("message").toString());if(data.value("ok").toBool() && !secret.isEmpty() && secret.size()<=1024){m_targetPassword->setText(secret);emit credentialVerified(target,secret);}return;}
   const bool manual=m_operation=="agent-scan";
   m_waiting = false;m_operation.clear();
@@ -443,6 +479,77 @@ void ManagementDialog::refreshAuxiliary() {
   connect(m_agents,&AgentManagerDialog::operationRequested,this,[this,target,token](const QJsonObject& command) {
     if(auxiliaryCurrent(target,token)) emit agentOperationRequested(target,token,command);
   });
+}
+
+void ManagementDialog::remotePending(const QString& peer) {
+  if(!m_expired && peer == m_target) showRemoteReport({});
+}
+
+void ManagementDialog::scheduleRemoteCheck(const QString& peer) {
+  const auto token = m_auxGeneration;
+  const auto generation = m_generation;
+  QTimer::singleShot(1500,this,[this,peer,token,generation] {
+    if(generation == m_generation && auxiliaryCurrent(peer,token) && m_tabs->currentWidget() == m_remoteReport->parentWidget())
+      checkRemote();
+  });
+}
+
+void ManagementDialog::checkRemote() {
+  if(m_expired || m_target.isEmpty() || m_waiting) return;
+  showRemoteReport({});
+  submit({{"op","remote-health"}});
+}
+
+void ManagementDialog::showRemoteReport(const QJsonObject& report) {
+  const auto local = TerminationDiagnostics::remoteReport(m_target);
+  const auto a = local.value("rows").toArray();
+  const auto b = report.value("rows").toArray();
+  auto time = [](const QJsonValue& stamp) {
+    auto dt = QDateTime::fromString(stamp.toString(),Qt::ISODateWithMs);
+    return dt.isValid() ? dt.toLocalTime().toString("yyyy-MM-dd HH:mm:ss") : QString("—");
+  };
+  auto process = [&](const QJsonObject& obj) {
+    if(!obj.value("pid").toInt()) return tr("확인 불가 · 응답 전 또는 기록 없음");
+    return tr("실행 중 (PID %1) · %2").arg(obj.value("pid").toInt()).arg(time(obj.value("checked")));
+  };
+  auto continuity = [&](const QJsonObject& row) {
+    if(row.isEmpty()) return tr("확인 불가");
+    if(row.value("sameRun").toBool()) return tr("실행 유지");
+    if(row.value("exit").toString().isEmpty()) return tr("다른 실행 · 종료 시각 미확인");
+    return tr("종료 기록 %1 %2").arg(time(row.value("exit")),row.value("code").toString().left(12));
+  };
+  const QMap<QString,QString> states{{"approved",tr("승인")},{"declined",tr("거부")},
+      {"request",tr("요청 기록 · 결과 미확인")},{"timeout",tr("승인 시간 초과")},
+      {"noresponse",tr("응답 없음")},{"cancelled",tr("취소")},{"unavailable",tr("연결 거절")}};
+  auto input = [&](const QJsonValue& value) {
+    return value=="ok" ? tr("처리 성공") : value=="failed" ? tr("처리 실패") : tr("미확인");
+  };
+  QStringList lines{tr("관리자 PC   %1").arg(process(local)),tr("대상 PC       %1").arg(process(report))};
+  bool pair = a.size() >= 2 && b.size() >= 2;
+  bool alive = pair;
+  for(int i=0; pair && i<2; ++i) {
+    const auto x=a.at(i).toObject(), y=b.at(i).toObject();
+    pair = x.value("state")=="declined" && y.value("state")=="declined"
+        && !x.value("id").toString().isEmpty() && x.value("id")==y.value("id");
+    alive = alive && x.value("sameRun").toBool() && y.value("sameRun").toBool();
+  }
+  lines << (pair ? (alive ? tr("연속 거부 2회 확인 · 양쪽 실행 유지") : tr("연속 거부 2회 확인 · 실행 변경 있음"))
+                 : tr("최근 두 요청의 연속 거부 미확인"));
+  if(a.isEmpty()) lines << tr("관리자 PC에 이 대상의 요청 기록이 없습니다.");
+  for(const auto& value : a) {
+    const auto x=value.toObject();
+    QJsonObject y;
+    for(const auto& candidate : b)
+      if(candidate.toObject().value("id")==x.value("id")) { y=candidate.toObject(); break; }
+    lines << "" << tr("%1   관리자 수신  %2  /  대상 결정  %3").arg(time(x.value("time")),
+        states.value(x.value("state").toString(),tr("미확인")),states.value(y.value("state").toString(),tr("미확인")));
+    lines << tr("관리자 PC  %1  /  대상 PC  %2").arg(continuity(x),continuity(y));
+    if(y.value("state")=="approved") {
+      lines << tr("연결  %1  /  공유 종료  %2").arg(time(y.value("connected")),time(y.value("ended")));
+      lines << tr("마우스 클릭  %1  /  키보드  %2").arg(input(y.value("mouse")),input(y.value("key")));
+    }
+  }
+  m_remoteReport->setPlainText(lines.join('\n'));
 }
 
 void ManagementDialog::expireConsole() {
