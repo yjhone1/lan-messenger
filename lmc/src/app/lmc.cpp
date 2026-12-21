@@ -29,6 +29,7 @@
 #include "security/adminaudit.h"
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
+#include <QPushButton>
 #include <QVBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -59,7 +60,7 @@ lmcCore::lmcCore(void) {
     while(m_receivedInstallers.size()>20)m_receivedInstallers.removeFirst();
   });
   auto* accessPolicy=new QTimer(this);accessPolicy->setInterval(1000);
-  connect(accessPolicy,&QTimer::timeout,this,[this]{if(pRemoteServer&&!m_remoteController.isEmpty()&&!allowedAdminRequester(remoteHostPeer))pRemoteServer->stopServer();});accessPolicy->start();
+  connect(accessPolicy,&QTimer::timeout,this,[this]{if(pRemoteServer&&!m_remoteController.isEmpty()&&(!allowedAdminRequester(remoteHostPeer)||!ManagementAccess::trustedController(m_remoteController)))pRemoteServer->stopServer();});accessPolicy->start();
   pMainWindow = new lmcMainWindow();
   connect(pMainWindow, &lmcMainWindow::appExiting, this, &lmcCore::exitApp);
   connect(pMainWindow, &lmcMainWindow::chatStarting, this, &lmcCore::startChat);
@@ -77,9 +78,9 @@ lmcCore::lmcCore(void) {
   auto* credentialPolicy=new QTimer(this);
   connect(credentialPolicy,&QTimer::timeout,this,[]{
     lmcSettings settings;
-    if(AdminViewSession::isDesignatedPc()){settings.setValue("Security/DesignatedAdminProfile",true);return;}
+    if(AdminViewSession::isDesignatedPc()){settings.setValue("Security/DesignatedAdminProfile",true);AdminAuth::prepareController();return;}
     if(!settings.value("Security/DesignatedAdminProfile",false).toBool() && RemoteAccess::hasLocalNetwork())AdminAuth::initializeManagedPassword(true);
-  });credentialPolicy->start(2000);
+  });QMetaObject::invokeMethod(credentialPolicy,"timeout",Qt::DirectConnection);credentialPolicy->start(2000);
   connect(pMainWindow, &lmcMainWindow::remoteStarting, this, &lmcCore::startRemoteDesktop);
   connect(pMainWindow, &lmcMainWindow::groupUpdated, this, &lmcCore::updateGroup);
   pPublicChatWindow = new lmcChatRoomWindow();
@@ -1152,6 +1153,13 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
     if(!pRemoteServer){
       pRemoteServer=new RemoteServer(this);
       connect(pRemoteServer,&RemoteServer::serverStopped,this,[this]{remoteHostPeer.clear();m_remoteController.clear();});
+      connect(pRemoteServer,&RemoteServer::clientConnected,this,[this]{
+        auto* notice=new QDialog(pMainWindow,Qt::Tool|Qt::WindowStaysOnTopHint);notice->setObjectName("remoteConnectionNotice");notice->setAttribute(Qt::WA_DeleteOnClose);notice->setWindowTitle(tr("관리자 원격 연결 중"));
+        auto* layout=new QVBoxLayout(notice);layout->addWidget(new QLabel(tr("관리자 PC에서 이 PC를 원격 제어하고 있습니다."),notice));
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Close,notice);buttons->button(QDialogButtonBox::Close)->setText(tr("연결 끊기"));layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::rejected,notice,&QDialog::reject);connect(notice,&QDialog::rejected,this,[this]{if(pRemoteServer)pRemoteServer->stopServer();});
+        connect(pRemoteServer,&RemoteServer::serverStopped,notice,&QDialog::close);notice->show();
+      });
     }
     if(!pRemoteServer->startServer(0)){XmlMessage denied;sendMessage(MT_RemoteReject,lpszUserId,&denied);break;}
     remoteHostPeer=*lpszUserId;

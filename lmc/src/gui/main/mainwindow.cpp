@@ -29,6 +29,7 @@
 #include <QShortcut>
 #include "mainwindow.h"
 #include "security/adminviewsession.h"
+#include "security/adminauth.h"
 #include "security/utilitydialog.h"
 #include "security/terminationdiagnostics.h"
 #include "gui/widgets/actionhelper.h"
@@ -715,8 +716,10 @@ void lmcMainWindow::createMainMenu(void) {
   auto* managementAction = pToolsMenu->addAction(tr("관리자 PC 관리…"),this,[this]{emit showManagement();});
   managementAction->setObjectName("pcManagementAction");
   managementAction->setVisible(AdminViewSession::isDesignatedPc());
+  auto* installationAction=pToolsMenu->addAction(tr("설치 코드 확인…"),this,[this]{showInstallationCode(this);});installationAction->setObjectName("installationCodeAction");installationAction->setVisible(!AdminViewSession::isDesignatedPc());
   auto* managementPolicy = new QTimer(this);
   connect(managementPolicy, &QTimer::timeout, this, [managementAction] { managementAction->setVisible(AdminViewSession::isDesignatedPc()); });
+  connect(managementPolicy,&QTimer::timeout,this,[installationAction]{installationAction->setVisible(!AdminViewSession::isDesignatedPc() && AdminAuth::needsProvisioning());});
   managementPolicy->start(1000);
   QMenu* utilities = pToolsMenu->addMenu(tr("&Utilities (This PC)"));
   utilities->setObjectName("localUtilitiesMenu");

@@ -20,6 +20,7 @@ public:
   bool canSave() const { return m_active && designated(); }
   quint64 generation() const { return m_generation; }
   void begin();
+  void setMaximumDuration(int milliseconds){m_maximumDuration=milliseconds;}
   void clear();
   void refresh();
 signals:
@@ -30,6 +31,7 @@ private:
   QTimer* m_expiry;
   Clock m_clock;
   qint64 m_started = 0;
+  int m_maximumDuration = 0;
   bool m_active = false;
   quint64 m_generation = 0;
   bool m_designated = false;

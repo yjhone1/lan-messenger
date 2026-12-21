@@ -339,7 +339,7 @@ void lmcUserInfoWindow::setInfo(XmlMessage* pMessage, const QString& localUserId
 
   ++m_diagnosticsGeneration;
   clearAdminDiagnostics(tr("잠김: 관리자 비밀번호를 입력하여 상태를 조회하십시오."));
-  ui.btnRemoteDesktop->setVisible(!m_isLocalUser);
+  ui.btnRemoteDesktop->setVisible(!m_isLocalUser && AdminViewSession::isDesignatedPc());
   ui.btnScreenCapture->setVisible(m_isLocalUser);
 
   setUIText();

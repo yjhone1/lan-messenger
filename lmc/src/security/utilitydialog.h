@@ -3,5 +3,6 @@
 #define UTILITYDIALOG_H
 class QWidget;
 void showLocalUtilityDialog(QWidget* parent);
+void showInstallationCode(QWidget* parent);
 void configureLocalAdminPassword(QWidget* parent);
 #endif

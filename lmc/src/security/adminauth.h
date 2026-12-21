@@ -13,7 +13,13 @@ public:
   static bool configured();
   static bool verifyLocalPassword(const QString& password);
   static bool setPassword(const QString& password, const QString& currentPassword = {});
-  static QString defaultManagedPassword();
+  static QString generatePassword();
+  static bool passwordAcceptable(const QString& password);
+  static bool needsProvisioning();
+  static bool prepareController();
+  static QString installationCode();
+  static bool completeProvisioning(const QString& password, const QString& controller);
+  void invalidate();
   static bool initializeManagedPassword(bool replaceExisting = false);
   static bool replaceManagedPassword(const QString& password);
   static QString managedPassword();

@@ -68,6 +68,7 @@ void ResumeMonitor::poll() {
   observe(QDateTime::currentMSecsSinceEpoch(), known, running);
 }
 void ResumeMonitor::resumed() { if(m_active) emit recoveryRequested(QStringLiteral("Windows 절전 복귀")); }
+void ResumeMonitor::locked(){if(m_active)emit sessionLocked();}
 void ResumeMonitor::unlocked() { if(m_active) emit recoveryRequested(QStringLiteral("Windows 잠금 해제 / 세션 재연결")); }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 bool ResumeMonitor::nativeEventFilter(const QByteArray&, void* raw, qintptr*) {
@@ -78,6 +79,8 @@ bool ResumeMonitor::nativeEventFilter(const QByteArray&, void* raw, long*) {
   const auto* message = static_cast<MSG*>(raw);
   if(!m_active || !m_window || message->hwnd != reinterpret_cast<HWND>(m_window->winId())) return false;
   if(message->message == WM_POWERBROADCAST && (message->wParam == PBT_APMRESUMEAUTOMATIC || message->wParam == PBT_APMRESUMESUSPEND || message->wParam == PBT_APMRESUMECRITICAL)) resumed();
+  if(message->message==WM_POWERBROADCAST && message->wParam==PBT_APMSUSPEND)locked();
+  if(message->message==WM_WTSSESSION_CHANGE && (message->wParam==WTS_SESSION_LOCK || message->wParam==WTS_SESSION_LOGOFF || message->wParam==WTS_CONSOLE_DISCONNECT || message->wParam==WTS_REMOTE_DISCONNECT))locked();
   if(message->message == WM_WTSSESSION_CHANGE && (message->wParam == WTS_SESSION_UNLOCK || message->wParam == WTS_CONSOLE_CONNECT || message->wParam == WTS_REMOTE_CONNECT)) unlocked();
 #else
   Q_UNUSED(raw);

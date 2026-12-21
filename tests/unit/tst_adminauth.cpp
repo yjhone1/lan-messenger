@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include "security/adminauth.h"
 #include "security/admincredentials.h"
+#include "security/managementaccess.h"
 #include "core/trace.h"
 #include <QFile>
 #include "security/adminaudit.h"
@@ -27,6 +28,8 @@ private slots:
     auto corrupt=protectedValue;corrupt[0]=char(corrupt[0]^1);
     QVERIFY(AdminCredentials::unprotect(corrupt).isEmpty());
     QVERIFY(AdminCredentials::remember("fixture-one",secret));
+    QVERIFY(AdminCredentials::usedByOtherPeer("fixture-two",secret));
+    QVERIFY(!AdminCredentials::usedByOtherPeer("fixture-one",secret));
     QCOMPARE(AdminCredentials::recall("fixture-one"),secret);
     QVERIFY(AdminCredentials::recall("fixture-two").isEmpty());
     AdminCredentials::forget("fixture-one");
@@ -43,25 +46,27 @@ private slots:
   }
   void init() {
     lmcSettings local;
+    local.remove("Security/NeedsProvisioning");local.remove("Security/BootstrapIssuedUtc");local.remove("Security/TrustedManagementController");local.remove("Security/ControllerSecurityVersion");local.remove("Management/TargetPassword");
     local.remove("Security/ManagedCredentialVersion");local.remove("Security/ManagedPassword");local.remove("Security/AdminSalt"); local.remove("Security/AdminVerifier"); local.sync();
   }
-  void managedDefaultPreservesExistingAndRotates() {
-    QVERIFY(AdminAuth::setPassword(password));
-    QVERIFY(AdminAuth::initializeManagedPassword(false));
-    QVERIFY(AdminAuth::verifyLocalPassword(password));
-    QVERIFY(!AdminAuth::verifyLocalPassword(AdminAuth::defaultManagedPassword()));
-    QVERIFY(AdminAuth::initializeManagedPassword(true));
-    QVERIFY(AdminAuth::verifyLocalPassword(AdminAuth::defaultManagedPassword()));
-    QVERIFY(AdminAuth::replaceManagedPassword("changed-managed-password"));
-    QVERIFY(AdminAuth::initializeManagedPassword(true));
-    QVERIFY(AdminAuth::verifyLocalPassword("changed-managed-password"));
-    QVERIFY(AdminAuth::replaceManagedPassword(AdminAuth::defaultManagedPassword()));
-    QVERIFY(AdminAuth::verifyLocalPassword(AdminAuth::defaultManagedPassword()));
+  void uniqueInstallationCodeIsConsumedByProvisioning() {
+    QVERIFY(!AdminAuth::passwordAcceptable("192.168.10.212"));
+    const auto generated=AdminAuth::generatePassword();QVERIFY(AdminAuth::passwordAcceptable(generated));QVERIFY(generated!=AdminAuth::generatePassword());
 #ifdef Q_OS_WIN
-    QCOMPARE(AdminAuth::managedPassword(),AdminAuth::defaultManagedPassword());
-#else
-    QVERIFY(AdminAuth::managedPassword().isEmpty());
+    QVERIFY(AdminAuth::initializeManagedPassword(true));const auto code=AdminAuth::installationCode();QVERIFY(!code.isEmpty());QVERIFY(AdminAuth::verifyLocalPassword(code));QVERIFY(AdminAuth::needsProvisioning());
+    const auto controller=QString(64,'a');QVERIFY(!ManagementAccess::trustedController(controller));
+    QVERIFY(!AdminAuth::completeProvisioning(code,controller));
+    QVERIFY(AdminAuth::completeProvisioning(password,controller));QVERIFY(!AdminAuth::needsProvisioning());QVERIFY(ManagementAccess::trustedController(controller));QVERIFY(!ManagementAccess::trustedController(QString(64,'b')));
+    QVERIFY(!AdminAuth::verifyLocalPassword(code));QVERIFY(AdminAuth::installationCode().isEmpty());QVERIFY(AdminAuth::initializeManagedPassword(true));QVERIFY(AdminAuth::verifyLocalPassword(password));
+    QVERIFY(!AdminAuth::completeProvisioning("different-new-password",QString(64,'b')));QVERIFY(AdminAuth::verifyLocalPassword(password));
+    lmcSettings s;s.remove("Security");s.sync();QVERIFY(AdminAuth::initializeManagedPassword(true));QVERIFY(AdminAuth::installationCode()!=code);
 #endif
+  }
+  void installedCodeExpiresAndPendingChallengesCanBeInvalidated(){
+    QVERIFY(AdminAuth::setPassword(password));qint64 now=1000000;AdminAuth auth([&]{return now;});
+    auto c=auth.challenge("peer","target","remote");const auto key=AdminAuth::derive(password,QByteArray::fromHex(c.value("salt").toString().toLatin1()));const auto nonce=c.value("nonce").toString();auth.invalidate();
+    QVERIFY(!auth.authorize("peer","target","remote",nonce,AdminAuth::proof(key,AdminAuth::context("peer","target","remote",nonce))));
+    lmcSettings s;s.setValue("Security/NeedsProvisioning",true);s.setValue("Security/BootstrapIssuedUtc",now-1800000);s.sync();QCOMPARE(auth.challenge("peer","target","remote").value("error").toString(),QString("installation-code-expired"));
   }
   void unconfiguredFailsClosed() {
     AdminAuth auth;

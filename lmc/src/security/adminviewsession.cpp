@@ -50,8 +50,8 @@ void AdminViewSession::refresh() {
   const bool special = designated();
   if(m_designated != special) { m_designated = special; emit availabilityChanged(); }
   if(!m_active) return;
-  if(special) { m_expiry->stop(); return; }
-  const qint64 remaining = 60000 - (m_clock() - m_started);
+  if(special && m_maximumDuration<=0) { m_expiry->stop(); return; }
+  const qint64 remaining = (special?m_maximumDuration:60000) - (m_clock() - m_started);
   if(remaining <= 0) {
     clear(); emit expired();
   } else if(!m_expiry->isActive()) m_expiry->start(int(remaining));

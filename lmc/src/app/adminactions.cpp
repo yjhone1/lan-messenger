@@ -5,6 +5,7 @@
 #include "security/agentadministration.h"
 #include "security/cryptodiagnostics.h"
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -18,7 +19,8 @@
 #include "security/managementaccess.h"
 #include "security/admincredentials.h"
 
-void lmcCore::beginAdminAction(const QString& target, const QString& action, const QJsonObject& command) {
+void lmcCore::beginAdminAction(const QString& target, const QString& action, QJsonObject command) {
+  command["securityVersion"]=2;
   TerminationDiagnostics::activity(action == "diagnostics" ? "관리자 상태 조회 요청" : "관리자 인증 작업 요청");
   const quint64 generation = command.value("viewGeneration").toString().toULongLong();
   if(!AdminViewSession::isDesignatedPc()) {
@@ -38,11 +40,26 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
       return;
     }
   }
-  if(!m_management || m_consolePassword.isEmpty()){adminActionStatus(target,action,tr("212 관리자 PC 관리 창에서 먼저 로그인하십시오."),generation);return;}
+  if(!m_management || !m_management->consoleActive() || m_consolePassword.isEmpty()){adminActionStatus(target,action,tr("212 관리자 PC 관리 창에서 먼저 로그인하십시오."),generation);return;}
   QString password=target==local?m_consolePassword:m_targetPasswords.value(target);
   if(password.isEmpty() && target!=local)password=AdminCredentials::recall(target);
-  if(password.isEmpty() && target!=local)password=AdminAuth::defaultManagedPassword();
-  if(password.isEmpty()){adminActionStatus(target,action,tr("관리자 PC 관리의 대상 비밀번호에서 연결 비밀번호를 등록하십시오."),generation);return;}
+  const bool sensitive=action=="remote" || command.value("op").toString().startsWith("credential-");
+  if(sensitive){
+    static QElapsedTimer failed;
+    if(failed.isValid() && failed.elapsed()<30000){adminActionStatus(target,action,tr("재인증 실패 후 30초 뒤 다시 시도하십시오."),generation);return;}
+    const auto window=m_management;bool accepted=false;
+    auto confirmation=QInputDialog::getText(pMainWindow,tr("관리자 재인증"),tr("대상: %1\n212번 관리자 비밀번호를 다시 입력하십시오.").arg(target),QLineEdit::Password,{},&accepted);
+    const bool verified=accepted && AdminAuth::verifyLocalPassword(confirmation);confirmation.fill(QChar(0));
+    if(!verified){if(accepted)failed.start();adminActionStatus(target,action,tr("관리자 재인증이 취소되었거나 실패했습니다."),generation);return;}
+    failed.invalidate();if(!window || m_management!=window || !window->consoleActive())return;
+    if(command.value("op")=="credential-write"){
+      const auto next=command.value("newPassword").toString();
+      bool duplicate=target!=local && (next==m_consolePassword || AdminCredentials::usedByOtherPeer(target,next));
+      for(auto it=m_targetPasswords.constBegin();it!=m_targetPasswords.constEnd();++it)duplicate=duplicate||(it.key()!=target && it.value()==next);
+      if(duplicate || !AdminAuth::passwordAcceptable(next)){adminActionStatus(target,action,tr("대상별로 다른 12자 이상 비밀번호를 사용하십시오."),generation);return;}
+    }
+  }
+  if(password.isEmpty()){adminActionStatus(target,action,tr("대상 비밀번호 탭에서 최초 설치 코드와 새 비밀번호로 연결을 설정하십시오."),generation);return;}
   if(!adminViewCurrent(target,action,generation)){password.fill(QChar(0));return;}
   if(target == local) {
     const auto challenge = m_adminAuth.challenge(local, local, action);
@@ -128,7 +145,10 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
   }
   if(type == MT_AdminChallenge) {
     const QString action = message->data("adminaction");
-    const auto challenge = action == "installed-programs" && !InstalledPrograms::allowedRequester(pMessaging->connectedPeerAddress(*peer))
+    lmcSettings policy;
+    if(!AdminViewSession::isDesignatedPc() && policy.value("Security/ManagedCredentialVersion",0).toInt()<2 && !policy.value("Security/DesignatedAdminProfile",false).toBool())AdminAuth::initializeManagedPassword(true);
+    const bool prepared=AdminViewSession::isDesignatedPc() || policy.value("Security/ManagedCredentialVersion",0).toInt()>=2;
+    const auto challenge = !prepared?QJsonObject{{"error","security-upgrade-pending"}}:action == "installed-programs" && !InstalledPrograms::allowedRequester(pMessaging->connectedPeerAddress(*peer))
         ? QJsonObject() : m_adminAuth.challenge(*peer, local, action);
     XmlMessage response;
     response.addData("adminchallenge", QString::fromUtf8(QJsonDocument(challenge).toJson(QJsonDocument::Compact)));
@@ -155,7 +175,9 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       m_adminRequests.remove(*peer);
       const auto error = challenge.value("error").toString();
       QString reason = tr("인증 준비 실패: 응답 형식이 잘못되었거나 구버전의 빈 응답입니다. 양쪽 메신저를 업데이트하십시오.");
-      if(error == "password-not-configured") reason = tr("인증 준비 실패: 대상 PC의 메신저 관리자 비밀번호가 설정되지 않았습니다. 대상 PC의 도구 → 유틸리티(현재 PC) → 관리자 비밀번호에서 설정하십시오.");
+      if(error == "password-not-configured") reason = tr("인증 준비 실패: 대상 PC의 메신저 관리자 비밀번호가 설정되지 않았습니다. 대상 PC의 도구 → 설치 코드 확인에서 코드를 확인한 뒤 212번에서 연결을 설정하십시오.");
+      else if(error == "security-upgrade-pending") reason=tr("대상 PC의 보안 초기화가 완료되지 않았습니다. 대상 PC에서 설치 코드를 확인하십시오.");
+      else if(error == "installation-code-expired") reason=tr("설치 코드가 만료되었습니다. 대상 PC의 도구 → 설치 코드 확인을 다시 열어 새 코드를 확인하십시오.");
       else if(error == "retry-wait") reason = tr("인증 준비 대기: 약 %1초 후 다시 조회하십시오. 비밀번호 검증은 아직 진행하지 않았습니다.").arg(qMax(1, (challenge.value("retryAfterMs").toInt()+999)/1000));
       else if(error == "busy") reason = tr("인증 준비 실패: 대상 PC의 인증 요청이 많습니다. 잠시 후 다시 조회하십시오.");
       else if(error == "unsupported-request") reason = tr("인증 준비 실패: 대상 PC가 이 요청을 지원하지 않습니다. 양쪽 버전을 확인하십시오.");
@@ -180,6 +202,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       adminActionStatus(*peer,action,tr("대상 PC는 지금 검사를 지원하지 않습니다. 양쪽 메신저를 새 버전으로 업데이트하십시오."),generation);
       return;
     }
+    if(!challenge.value("features").toArray().contains("managed-security-v2")){const auto action=pending.action;const auto gen=pending.command.value("viewGeneration").toString().toULongLong();m_adminRequests.remove(*peer);adminActionStatus(*peer,action,tr("대상 PC를 새 보안 버전으로 업데이트한 뒤 설치 코드로 연결을 설정하십시오."),gen);return;}
     if((pending.command.value("op").toString().startsWith("credential-") || pending.action=="remote") && !challenge.value("features").toArray().contains(pending.action=="remote"?"remote-unattended-v1":"managed-credentials-v1")){const auto action=pending.action;const auto gen=pending.command.value("viewGeneration").toString().toULongLong();m_adminRequests.remove(*peer);adminActionStatus(*peer,action,tr("대상 PC를 새 버전으로 업데이트해야 이 관리 기능을 사용할 수 있습니다."),gen);return;}
     m_targetPasswords[*peer]=pending.password;
     pending.key = AdminAuth::derive(pending.password, QByteArray::fromHex(saltHex));
@@ -200,7 +223,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     } else {
       const auto context=AdminAuth::context(local,*peer,pending.action+"/controller",pending.nonce);
       const auto payload=QByteArray::fromBase64(request.data("adminpayload").toLatin1());
-      const QJsonObject command{{"op",pending.action},{"payloadHash",QString::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex())}};
+      const QJsonObject command{{"securityVersion",2},{"op",pending.action},{"payloadHash",QString::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex())}};
       request.addData("admincontroller",QString::fromLatin1(AdminAuth::seal(pending.key,context,ManagementAccess::envelope(context,command)).toBase64()));
     }
     if(pending.action == "remote") {
@@ -278,7 +301,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     const auto body = AdminAuth::open(pending.key, AdminAuth::context(local, *peer, purpose, pending.nonce),
         QByteArray::fromBase64(message->data("adminsnapshot").toLatin1()));
     const auto snapshot = QJsonDocument::fromJson(body).object();
-    if(snapshot.isEmpty()){m_targetPasswords.remove(*peer);AdminCredentials::forget(*peer);}else if(!snapshot.contains("ok") || snapshot.value("ok").toBool()){const auto secret=m_targetPasswords.value(*peer);if(!secret.isEmpty())AdminCredentials::remember(*peer,secret);}
+    if(snapshot.isEmpty()){m_targetPasswords.remove(*peer);AdminCredentials::forget(*peer);}else if(pending.command.value("op")!="credential-write" && (!snapshot.contains("ok") || snapshot.value("ok").toBool())){const auto secret=m_targetPasswords.value(*peer);if(!secret.isEmpty())AdminCredentials::remember(*peer,secret);}
     if(m_management)m_management->authenticationProgress(*peer,snapshot.isEmpty()?tr("실패: 대상 PC 인증 거부 또는 암호화 응답 검증 실패. 비밀번호·요청 만료·대상 PC 기록을 확인하십시오."):tr("성공: 대상 PC 비밀번호 인증 및 응답 무결성 검증 완료"));
     if(pending.action.startsWith("management-")) {
       if(snapshot.isEmpty())adminActionStatus(*peer,pending.action,tr("관리 인증 또는 응답 검증 실패"),generation);

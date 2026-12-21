@@ -232,6 +232,8 @@ void tst_Security::agentManagerWaitsForVerifiedResultsAndLocks() {
 }
 
 void tst_Security::viewingAddressControlsExpiryAndExport() {
+  qint64 boundedNow=0;AdminViewSession bounded(nullptr,[]{return QStringList{"192.168.10.212"};},[&]{return boundedNow;});
+  bounded.setMaximumDuration(600000);QSignalSpy locked(&bounded,&AdminViewSession::expired);bounded.begin();boundedNow=599999;bounded.refresh();QVERIFY(bounded.canSave());boundedNow=600000;bounded.refresh();QCOMPARE(locked.size(),1);QVERIFY(!bounded.canSave());
   QVERIFY(!AdminViewSession::designatedAddress({"192.168.10.21", "192.168.10.2120", "::ffff:192.168.10.212"}));
   QVERIFY(AdminViewSession::designatedAddress({"10.1.1.1", "192.168.10.212"}));
   QStringList addresses{"192.168.10.211"}; qint64 now = 1000;

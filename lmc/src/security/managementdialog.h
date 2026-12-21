@@ -13,6 +13,7 @@ class QSpinBox;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QTimer;
 class InstalledProgramsView;
 class lmcUserInfoWindow;
 class AgentManagerDialog;
@@ -20,6 +21,7 @@ class ManagementDialog : public QDialog {
   Q_OBJECT
 public:
   explicit ManagementDialog(QWidget* parent = nullptr, AdminViewSession::AddressProvider addresses = {});
+  bool consoleActive() const{return !m_expired;}
   bool pending(const QString& target,quint64 generation) const { return !m_expired && m_waiting && target==m_target && generation==m_generation; }
   lmcUserInfoWindow* diagnosticsView() const { return m_diagnostics; }
   AgentManagerDialog* agentsView() const { return m_agents; }
@@ -33,6 +35,7 @@ public:
     return m_programs;
   }
 signals:
+  void consoleExpired();
   void operationRequested(const QString& target, quint64 generation, const QJsonObject& command);
   void installedProgramsRequested(const QString& target, quint64 generation);
   void diagnosticsRequested(const QString& target, quint64 generation);
@@ -70,6 +73,8 @@ private:
   QLabel* m_status;
   QLabel* m_authStatus;
   QLineEdit* m_targetPassword;
+  QLineEdit* m_setupCode;
+  QTimer* m_secretTimer;
   QLabel* m_credentialStatus;
   QTabWidget* m_tabs;
   QSpinBox* m_delay;
