@@ -51,7 +51,7 @@ void lmcCore::showManagement() {
     return;
   }
   if(!AdminAuth::prepareController())return;
-  if(!AdminAuth::configured())configureLocalAdminPassword(pMainWindow);
+  if(!AdminAuth::configured()){configureLocalAdminPassword(pMainWindow);if(!AdminAuth::configured())return;}
   static QElapsedTimer failed;
   if(failed.isValid() && failed.elapsed() < 30000) {
     QMessageBox::warning(pMainWindow, tr("관리자 인증"), tr("인증 실패 후 30초 뒤 다시 시도하십시오."));
@@ -73,6 +73,7 @@ void lmcCore::showManagement() {
   auto* dialog = new ManagementDialog(pMainWindow);
   m_management = dialog;
   connect(dialog,&QObject::destroyed,this,&lmcCore::clearAdminCredentials);
+  connect(dialog,&QDialog::finished,this,[this]{clearAdminCredentials();});
   connect(dialog,&ManagementDialog::consoleExpired,this,&lmcCore::clearAdminCredentials);
   auto* session=new ResumeMonitor(dialog);connect(session,&ResumeMonitor::sessionLocked,dialog,[this,dialog]{clearAdminCredentials();dialog->close();});session->start();
   connect(dialog,&ManagementDialog::connectionPasswordChanged,this,[this](const QString& peer,const QString& secret){m_targetPasswords[peer]=secret;});
@@ -83,6 +84,8 @@ void lmcCore::showManagement() {
   auto* roster = new QTimer(dialog);
   roster->setInterval(2000);
   connect(roster, &QTimer::timeout, dialog, refresh);
+  lmcSettings current;const auto verifier=current.value("Security/AdminVerifier").toByteArray();
+  connect(roster,&QTimer::timeout,dialog,[this,dialog,verifier]{lmcSettings latest;if(latest.value("Security/AdminVerifier").toByteArray()!=verifier){clearAdminCredentials();dialog->close();}});
   roster->start(); // Existing in-memory contact list only; no remote collection.
   connect(dialog, &ManagementDialog::operationRequested, this, [this](const QString& target, quint64 generation, QJsonObject command) {command["viewGeneration"]=QString::number(generation);beginAdminAction(target,ManagementAccess::readOperation(command.value("op").toString())?"management-read":"management-write",command); });
   connect(dialog,&ManagementDialog::manualScanNotification,this,[this](const QString& text,bool found){showTrayMessage(TM_Connection,text,tr("AI 지금 검사 결과"),found?TMI_Warning:TMI_Info);});

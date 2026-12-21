@@ -20,6 +20,8 @@
 #include <QRegularExpression>
 #include <QCoreApplication>
 #include <QTimer>
+#include <QDateTime>
+#include "core/settings.h"
 #include "adminviewsession.h"
 
 namespace {
@@ -207,5 +209,5 @@ void showInstallationCode(QWidget* parent){
   auto* layout=new QVBoxLayout(dialog);auto* notice=new QLabel(QObject::tr("관리자가 이 코드를 212번의 대상 비밀번호 탭에 최초 1회 입력하십시오. 코드는 30분 동안 유효하며 비밀번호 설정 후 사용할 수 없습니다."),dialog);notice->setWordWrap(true);layout->addWidget(notice);
   auto* field=new QLineEdit(code,dialog);field->setReadOnly(true);field->setObjectName("localInstallationCode");layout->addWidget(field);code.fill(QChar(0));
   auto* buttons=new QDialogButtonBox(QDialogButtonBox::Close,dialog);layout->addWidget(buttons);QObject::connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::reject);
-  auto* timer=new QTimer(dialog);QObject::connect(timer,&QTimer::timeout,dialog,[dialog,field]{if(!AdminAuth::needsProvisioning()){field->clear();dialog->close();}});timer->start(1000);dialog->resize(560,160);dialog->open();
+  auto* timer=new QTimer(dialog);QObject::connect(timer,&QTimer::timeout,dialog,[dialog,field]{lmcSettings state;const auto age=QDateTime::currentMSecsSinceEpoch()-state.value("Security/BootstrapIssuedUtc",0).toLongLong();if(!AdminAuth::needsProvisioning() || age<0 || age>=1800000){field->clear();dialog->close();}});timer->start(1000);dialog->resize(560,160);dialog->open();
 }

@@ -62,6 +62,10 @@ private slots:
     lmcSettings s;s.remove("Security");s.sync();QVERIFY(AdminAuth::initializeManagedPassword(true));QVERIFY(AdminAuth::installationCode()!=code);
 #endif
   }
+  void controllerMigrationRemovesSharedCredentialAndOldCache(){
+    lmcSettings state;const QByteArray salt(16,'x');const auto verifier=AdminAuth::derive("192.168.10.212",salt);state.setValue("Security/AdminSalt",salt.toHex());state.setValue("Security/AdminVerifier",verifier.toHex());state.setValue("Management/TargetPassword/stale","fixture-only");state.sync();
+    QVERIFY(AdminAuth::prepareController());QVERIFY(!AdminAuth::configured());QVERIFY(!state.contains("Management/TargetPassword/stale"));QVERIFY(AdminAuth::setPassword(password));QVERIFY(AdminAuth::prepareController());QVERIFY(AdminAuth::verifyLocalPassword(password));
+  }
   void installedCodeExpiresAndPendingChallengesCanBeInvalidated(){
     QVERIFY(AdminAuth::setPassword(password));qint64 now=1000000;AdminAuth auth([&]{return now;});
     auto c=auth.challenge("peer","target","remote");const auto key=AdminAuth::derive(password,QByteArray::fromHex(c.value("salt").toString().toLatin1()));const auto nonce=c.value("nonce").toString();auth.invalidate();
