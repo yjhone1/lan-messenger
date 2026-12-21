@@ -29,6 +29,7 @@
 #include <QMessageBox>
 #include "gui/widgets/actionhelper.h"
 #include "capture/capturewindow.h"
+#include "security/adminviewsession.h"
 
 const qint64 pauseTime = 5000;
 
@@ -260,6 +261,7 @@ void lmcChatWindow::receiveMessage(MessageType type, QString* lpszUserId, XmlMes
 
 void lmcChatWindow::connectionStateChanged(bool connected) {
   bConnected = connected;
+  pRemoteAction->setVisible(AdminViewSession::isDesignatedPc());
   bConnected ? showStatus(IT_Disconnected, false) : showStatus(IT_Disconnected, true);
 }
 
@@ -576,6 +578,7 @@ void lmcChatWindow::createToolBar(void) {
 
   pRemoteAction = ActionHelper::createAction(pLeftBar, "Remote &Desktop...", this, &lmcChatWindow::btnRemote_clicked,
                                              QIcon(QPixmap(IDR_NETWORKSET, "PNG")));
+  pRemoteAction->setVisible(AdminViewSession::isDesignatedPc());
   pCaptureAction = ActionHelper::createAction(pLeftBar, "Screen &Capture (OpenSourceCapture)...", this,
                                               &lmcChatWindow::btnCapture_clicked,
                                               QIcon(QPixmap(IDR_TOOLS, "PNG")),

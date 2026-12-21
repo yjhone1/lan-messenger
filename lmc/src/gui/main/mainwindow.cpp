@@ -544,6 +544,7 @@ void lmcMainWindow::tvUserList_itemContextMenu(QTreeWidgetItem* pItem, QPoint& p
     pUserMenu->actions()[1]->setEnabled(fileCap);
     bool folderCap = ((pItem->data(0, CapsRole).toUInt() & UC_Folder) == UC_Folder);
     pUserMenu->actions()[2]->setEnabled(folderCap);
+    userRemoteAction->setVisible(AdminViewSession::isDesignatedPc());
     pUserMenu->exec(pos);
   }
 }
