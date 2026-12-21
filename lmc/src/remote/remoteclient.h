@@ -53,6 +53,7 @@ signals:
   void disconnected();
   void connectionError(const QString& errorMessage);
   void initInfoReceived(quint32 screenWidth, quint32 screenHeight, quint8 supportMode);
+  void desktopPaused();
   void frameReceived(const QPixmap& pixmap);
 
 protected:
@@ -72,7 +73,8 @@ private:
   QByteArray m_token;
   QByteArray m_fingerprint;
   QByteArray m_receiveBuffer;
-  QByteArray m_nextJpeg;
+  QByteArray m_nextJpeg, m_pauseId;
+  bool m_resuming = false;
   bool m_decoding = false;
   quint64 m_stream = 0;
   void decodeLatest();

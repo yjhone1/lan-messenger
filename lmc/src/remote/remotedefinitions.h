@@ -30,6 +30,8 @@
 #define DEFAULT_REMOTE_PORT 50005
 constexpr quint32 REMOTE_MAX_PAYLOAD = 16 * 1024 * 1024;
 
+constexpr int REMOTE_DESKTOP_WAIT_MS = 180000;
+
 enum RemotePacketType : quint8 {
   REMOTE_PKT_AUTH = 6,
   REMOTE_PKT_INIT  = 1,
@@ -37,7 +39,10 @@ enum RemotePacketType : quint8 {
   REMOTE_PKT_MOUSE = 3,
   REMOTE_PKT_KEY   = 4,
   REMOTE_PKT_CLOSE = 5,
-  REMOTE_PKT_RELEASE_INPUTS = 7
+  REMOTE_PKT_RELEASE_INPUTS = 7,
+  REMOTE_PKT_PAUSE = 8,
+  REMOTE_PKT_RESUME = 9,
+  REMOTE_PKT_DISPLAYED = 10
 };
 
 enum RemoteMouseEventType : quint8 {

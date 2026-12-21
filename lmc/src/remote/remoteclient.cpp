@@ -104,6 +104,8 @@ void RemoteClient::onConnected() {
 void RemoteClient::onDisconnected() {
   AdminAudit::record("remote", "disconnected", "Remote viewer connection closed");
   ++m_stream;
+  m_pauseId.clear();
+  m_resuming = false;
   m_nextJpeg.clear();
   m_receiveBuffer.clear();
   emit disconnected();
@@ -166,6 +168,7 @@ void RemoteClient::sendKeyEvent(RemoteKeyEventType eventType, quint32 key, Qt::K
 }
 
 void RemoteClient::sendPacket(quint8 type, const QByteArray& payload) {
+  if(!m_pauseId.isEmpty() && type!=REMOTE_PKT_CLOSE && type!=REMOTE_PKT_DISPLAYED) return;
   if(!allowedSocket()) { if(m_socket) m_socket->abort(); return; }
   if(!isConnected())
     return;
@@ -209,7 +212,19 @@ void RemoteClient::onReadyRead() {
 
 void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
   switch(type) {
+  case REMOTE_PKT_PAUSE:
+    if(payload.isEmpty() || payload.size()>20) { m_socket->abort(); return; }
+    ++m_stream;
+    m_nextJpeg.clear();
+    m_pauseId = payload;
+    m_resuming = false;
+    emit desktopPaused();
+    break;
+  case REMOTE_PKT_RESUME:
+    if(!m_pauseId.isEmpty() && payload==m_pauseId) m_resuming = true;
+    break;
   case REMOTE_PKT_INIT:
+    if(!m_pauseId.isEmpty()) return;
     if(payload.size() == 8 || payload.size() == sizeof(RemoteInitPayload)) {
       // Old hosts only supplied the dimensions. Never infer control from video.
       RemoteInitPayload init{};
@@ -219,6 +234,7 @@ void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
     break;
 
   case REMOTE_PKT_FRAME:
+    if(!m_pauseId.isEmpty() && !m_resuming) return;
     if(payload.size() >= (int)sizeof(RemoteFrameHeader)) {
       const RemoteFrameHeader* fHeader = reinterpret_cast<const RemoteFrameHeader*>(payload.constData());
       const char* imgBytes = payload.constData() + sizeof(RemoteFrameHeader);
@@ -232,7 +248,9 @@ void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
     break;
 
   case REMOTE_PKT_CLOSE:
-    if(payload=="input-failed")
+    if(payload=="desktop-timeout")
+      emit connectionError(tr("대상 PC의 권한 확인 대기 시간 3분이 지났습니다."));
+    else if(payload=="input-failed")
       emit connectionError(tr("대상 PC에서 입력을 처리하지 못해 화면 공유가 종료되었습니다."));
     else if(payload=="encoding-failed")
       emit connectionError(tr("대상 PC에서 화면을 전송 형식으로 변환하지 못했습니다."));
@@ -255,7 +273,17 @@ void RemoteClient::decodeLatest() {
     m_decoding = false;
     if(stream==m_stream && isConnected()) {
       const auto image = watcher->result();
-      if(!image.isNull()) emit frameReceived(QPixmap::fromImage(image));
+      if(!image.isNull()) {
+        const auto pixmap = QPixmap::fromImage(image);
+        if(!pixmap.isNull()) {
+          emit frameReceived(pixmap);
+          if(stream==m_stream && m_resuming && isConnected()) {
+            sendPacket(REMOTE_PKT_DISPLAYED,m_pauseId);
+            m_pauseId.clear();
+            m_resuming = false;
+          }
+        }
+      }
     }
     decodeLatest();
   });

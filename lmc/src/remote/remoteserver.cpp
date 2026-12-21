@@ -80,9 +80,9 @@ RemoteServer::RemoteServer(RemoteTlsListener* listener, QObject* parent)
   connect(m_server, &QTcpServer::newConnection, this, &RemoteServer::onNewConnection);
   connect(m_frameTimer, &QTimer::timeout, this, &RemoteServer::captureAndSendFrame);
 
-  auto* monitor = new ResumeMonitor(this);
-  connect(monitor, &ResumeMonitor::sessionInterrupted, this, &RemoteServer::stopServer);
-  monitor->start();
+  m_monitor = new ResumeMonitor(this);
+  connect(m_monitor, &ResumeMonitor::sessionInterrupted, this, &RemoteServer::stopServer);
+  m_monitor->start();
   initInputSimulator();
 }
 
@@ -129,6 +129,7 @@ void RemoteServer::cleanupInputSimulator() {
 bool RemoteServer::startServer(quint16 port) {
   stopServer();
   clickReported = keyReported = false;
+  m_returnedToDesktop = m_inputBlocked = false;
   QByteArray secret(32, 0);
   if(RAND_bytes(reinterpret_cast<unsigned char*>(secret.data()), secret.size()) != 1 ||
      !m_server->createIdentity()) return false;
@@ -146,6 +147,48 @@ void RemoteServer::bindApproval(const RemoteConsent& approval) {
 }
 
 bool RemoteServer::controlAllowed() const {
+  return !m_inputBlocked && m_pauseId.isEmpty() && approvalActive();
+}
+
+// Query only our own GUI thread's desktop. Never open or switch to a protected desktop.
+bool RemoteServer::desktopReady() {
+#ifdef Q_OS_WIN
+  BOOL active = FALSE;
+  DWORD size = 0;
+  if(!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_IO,
+                                &active, sizeof(active), &size) ||
+     (!active && !m_monitor->sessionNotificationsActive())) {
+    stopServer();
+    return false;
+  }
+  return updateDesktop(active != FALSE);
+#else
+  return true;
+#endif
+}
+
+bool RemoteServer::updateDesktop(bool active) {
+  if(!m_pauseId.isEmpty() && m_desktopDeadline.hasExpired()) {
+    m_closeReason = "desktop-timeout";
+    stopServer();
+    return false;
+  }
+  if(!active) {
+    if(m_pauseId.isEmpty() || m_resuming) {
+      if(m_pauseId.isEmpty()) m_desktopDeadline = QDeadlineTimer(REMOTE_DESKTOP_WAIT_MS, Qt::PreciseTimer);
+      m_pauseId = QByteArray::number(++m_pauseNumber);
+      m_resuming = false;
+      // Discard prior presses. Never replay an input across desktop boundaries.
+      m_pressedButtons.clear();
+      m_pressedKeys.clear();
+      sendPacket(REMOTE_PKT_PAUSE,m_pauseId);
+    }
+    return false;
+  }
+  return true;
+}
+
+bool RemoteServer::approvalActive() const {
   return m_approved && m_authenticated && m_clientSocket && m_indicator &&
          m_indicator->isVisible() && !m_indicator->isMinimized() &&
          RemoteAccess::allowedAdministratorConnection(m_clientSocket->localAddress(), m_clientSocket->peerAddress());
@@ -165,6 +208,8 @@ void RemoteServer::endControl() {
 void RemoteServer::stopServer() {
   const bool wasActive = m_server->isListening() || m_clientSocket || !m_token.isEmpty();
   m_frameTimer->stop();
+  m_pauseId.clear();
+  m_resuming = false;
   endControl();
   m_authenticated = false;
   m_token.clear();
@@ -251,11 +296,12 @@ void RemoteServer::captureAndSendFrame() {
   if(!isClientConnected())
     return;
 
-  if (m_approved && (!controlAllowed() || !QGuiApplication::primaryScreen() ||
+  if (m_approved && (!approvalActive() || !QGuiApplication::primaryScreen() ||
                      QGuiApplication::primaryScreen()->size() != m_screenSize)) {
     stopServer();
     return;
   }
+  if(m_approved && !desktopReady()) return;
   // Avoid piling up write buffers if network is slow
   if(m_clientSocket->bytesToWrite() > 1024 * 512)
     return;
@@ -265,7 +311,7 @@ void RemoteServer::captureAndSendFrame() {
     return;
 
   QPixmap pixmap = screen->grabWindow(0);
-  if(pixmap.isNull())
+  if((m_approved && !desktopReady()) || pixmap.isNull())
     return;
 
   QByteArray jpegData;
@@ -289,6 +335,11 @@ void RemoteServer::captureAndSendFrame() {
   memcpy(payload.data(), &frameHeader, sizeof(RemoteFrameHeader));
   memcpy(payload.data() + sizeof(RemoteFrameHeader), jpegData.constData(), jpegData.size());
 
+  if(m_approved && !desktopReady()) return;
+  if(!m_pauseId.isEmpty() && !m_resuming) {
+    m_resuming = true;
+    sendPacket(REMOTE_PKT_RESUME,m_pauseId);
+  }
   sendPacket(REMOTE_PKT_FRAME, payload);
 }
 
@@ -382,6 +433,18 @@ void RemoteServer::processPacket(quint8 type, const QByteArray& payload) {
     } else { stopServer(); return; }
     m_frameTimer->start(m_frameIntervalMs);
     emit clientConnected(m_clientSocket->peerAddress().toString());
+    return;
+  }
+  if(m_approved && type!=REMOTE_PKT_CLOSE) {
+    if(!approvalActive()) { stopServer(); return; }
+    if(!desktopReady()) return;
+  }
+  if(!m_pauseId.isEmpty() && type!=REMOTE_PKT_CLOSE) {
+    if(m_resuming && type==REMOTE_PKT_DISPLAYED && payload==m_pauseId && !m_desktopDeadline.hasExpired()) {
+      m_pauseId.clear();
+      m_resuming = false;
+      m_returnedToDesktop = true;
+    }
     return;
   }
   switch(type) {
@@ -488,6 +551,21 @@ void RemoteServer::releaseInputs() {
   m_pressedKeys.clear();
 }
 
+void RemoteServer::inputFailed(const QString& outcome) {
+  emit inputOutcome(outcome);
+  if(!m_returnedToDesktop) {
+    m_closeReason = "input-failed";
+    stopServer();
+    return;
+  }
+  // An elevated application may still reject input on the normal desktop.
+  // Keep the approved video session only. Do not retry or elevate.
+  m_inputBlocked = true;
+  releaseInputs();
+  RemoteInitPayload view{quint32(m_screenSize.width()),quint32(m_screenSize.height()),ViewOnly};
+  sendPacket(REMOTE_PKT_INIT,QByteArray(reinterpret_cast<const char*>(&view),sizeof(view)));
+}
+
 void RemoteServer::handleMousePacket(const RemoteMousePayload& mouse) {
   if (!controlAllowed() || m_screenSize.isEmpty() ||
       mouse.x >= quint32(m_screenSize.width()) || mouse.y >= quint32(m_screenSize.height())) return;
@@ -508,9 +586,8 @@ void RemoteServer::handleMousePacket(const RemoteMousePayload& mouse) {
     input.mi.mouseData = DWORD(qBound(-1200, int(mouse.delta), 1200));
   } else if (mouse.eventType != REMOTE_MOUSE_MOVE) return;
   if (SendInput(1, &input, sizeof(INPUT)) != 1) {
-    m_closeReason = "input-failed";
-    emit inputOutcome("mouse-failed");
-    stopServer(); return;
+    if(desktopReady()) inputFailed("mouse-failed");
+    return;
   }
   if (up && !clickReported) { clickReported = true; emit inputOutcome("mouse-ok"); }
   if (down) m_pressedButtons.insert(mouse.button);
@@ -551,9 +628,8 @@ void RemoteServer::handleKeyPacket(const RemoteKeyPayload& key) {
   if (!vk || (!down && (key.eventType != REMOTE_KEY_RELEASE || !m_pressedKeys.contains(vk)))) return;
   auto input = keyboardEvent(vk, down);
   if (SendInput(1, &input, sizeof(INPUT)) != 1) {
-    m_closeReason = "input-failed";
-    emit inputOutcome("key-failed");
-    stopServer(); return;
+    if(desktopReady()) inputFailed("key-failed");
+    return;
   }
   if (!down && !keyReported) { keyReported = true; emit inputOutcome("key-ok"); }
   if (down) m_pressedKeys.insert(vk);

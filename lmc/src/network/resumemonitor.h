@@ -12,6 +12,7 @@ public:
   ~ResumeMonitor() override;
   void start(bool nativeNotifications = true);
   void stop();
+  bool sessionNotificationsActive() const { return m_registered; }
   void observe(qint64 nowMs, bool saverKnown, bool saverRunning);
   void resumed();
   void unlocked();
