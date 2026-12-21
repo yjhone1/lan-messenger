@@ -27,7 +27,6 @@
 #include <QMainWindow>
 #include <QMap>
 #include <QPointer>
-#include <QProcess>
 #include <QWidget>
 #include <QScrollArea>
 #include <QLabel>
@@ -51,6 +50,7 @@ public:
   bool isFitToWindow() const { return m_fitToWindow; }
 
 signals:
+  void releaseInputs();
   void mouseMoved(quint32 x, quint32 y);
   void mouseButtonPressed(RemoteMouseEventType type, Qt::MouseButton button, quint32 x, quint32 y);
   void mouseButtonReleased(RemoteMouseEventType type, Qt::MouseButton button, quint32 x, quint32 y);
@@ -64,6 +64,8 @@ protected:
   void mousePressEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
+  bool event(QEvent* event) override;
+  void focusOutEvent(QFocusEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void keyReleaseEvent(QKeyEvent* event) override;
 
@@ -104,11 +106,7 @@ private slots:
 
 private:
   void resetControl();
-  void requestAssistance();
   QAction* m_controlAction;
-  QAction* m_assistanceAction;
-  QPushButton* m_assistance;
-  QProcess* m_assistanceProcess;
   quint8 m_mode = ViewOnly;
   QString m_targetUserId;
   QString m_targetUserName;

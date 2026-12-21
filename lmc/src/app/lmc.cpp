@@ -1126,29 +1126,13 @@ void lmcCore::onAgentProcessBlocked(const QString& agentKey,
       TMI_Warning);
 }
 
-void lmcCore::startApprovedRemote(QString peer, const QString& local, const QString& nonce, const QByteArray& adminKey) {
+void lmcCore::startApprovedRemote(const RemoteConsent& approval, QString peer, const QString& local, const QString& nonce, const QByteArray& adminKey) {
   if(!pRemoteServer){
     pRemoteServer=new RemoteServer(this);
-    connect(pRemoteServer, &RemoteServer::clientConnected, this, [this](const QString& address) {
-      auto* sharing = new QDialog(nullptr, Qt::Dialog | Qt::WindowStaysOnTopHint);
-      sharing->setAttribute(Qt::WA_DeleteOnClose);
-      sharing->setAttribute(Qt::WA_QuitOnClose, false);
-      sharing->setWindowTitle(tr("원격 화면 공유 중"));
-      auto* layout = new QVBoxLayout(sharing);
-      layout->addWidget(new QLabel(tr("관리자 PC (%1)에 화면을 공유 중입니다.").arg(address), sharing));
-#ifdef Q_OS_WIN
-      layout->addWidget(new QLabel(tr("Windows 원격 지원은 별도 창에서 승인하고 종료하십시오."), sharing));
-#endif
-      auto* stop = new QPushButton(tr("메신저 화면 공유 중지"), sharing);
-      layout->addWidget(stop);
-      connect(stop, &QPushButton::clicked, sharing, &QDialog::reject);
-      connect(sharing, &QDialog::finished, pRemoteServer, &RemoteServer::stopServer);
-      connect(pRemoteServer, &RemoteServer::serverStopped, sharing, &QDialog::close);
-      sharing->show();
-    });
     connect(pRemoteServer,&RemoteServer::serverStopped,this,[this]{remoteHostPeer.clear();m_remoteController.clear();});
   }
   if(!pRemoteServer->startServer(0)){XmlMessage denied;denied.addData("adminnonce",nonce);sendMessage(MT_RemoteReject,&peer,&denied);return;}
+  pRemoteServer->bindApproval(approval);
   remoteHostPeer=peer;
   const auto fingerprint=pRemoteServer->fingerprint();
   QTimer::singleShot(30000,pRemoteServer,[this,fingerprint]{if(pRemoteServer && pRemoteServer->fingerprint()==fingerprint && !pRemoteServer->isClientConnected())pRemoteServer->stopServer();});
@@ -1212,7 +1196,7 @@ void lmcCore::processRemoteMessage(MessageType type, QString* lpszUserId, XmlMes
       if (prompt->approved() && remoteHostPeer.isEmpty() && pMessaging->localUser &&
           pMessaging->localUser->id == local && allowedAdminRequester(peer) &&
           AdminAuth::currentVerifier(adminKey)) {
-        startApprovedRemote(peer, local, nonce, adminKey);
+        startApprovedRemote(*prompt, peer, local, nonce, adminKey);
       } else {
         const QString reason = prompt->expired() ? "timeout" : "declined";
         TerminationDiagnostics::activity(prompt->expired() ? "원격제어 승인 시간 초과" : "원격제어 요청 거부 처리");

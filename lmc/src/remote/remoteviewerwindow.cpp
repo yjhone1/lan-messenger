@@ -30,10 +30,6 @@
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QMessageBox>
-#include <QFileInfo>
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#endif
 
 RemoteCanvasWidget::RemoteCanvasWidget(QWidget* parent)
   : QWidget(parent),
@@ -74,6 +70,7 @@ void RemoteCanvasWidget::setFitToWindow(bool fit) {
 }
 
 void RemoteCanvasWidget::setControlEnabled(bool enabled) {
+  if (m_controlEnabled && !enabled) emit releaseInputs();
   m_controlEnabled = enabled;
   if(m_controlEnabled) {
     setCursor(Qt::ArrowCursor);
@@ -86,25 +83,13 @@ bool RemoteCanvasWidget::translateCoordinates(const QPoint& localPos, QPoint& ho
   if(m_pixmap.isNull() || m_remoteScreenSize.isEmpty())
     return false;
 
-  if(m_fitToWindow) {
-    QSize scaledSize = m_pixmap.size().scaled(size(), Qt::KeepAspectRatio);
-    int offsetX = (width() - scaledSize.width()) / 2;
-    int offsetY = (height() - scaledSize.height()) / 2;
-
-    if(localPos.x() < offsetX || localPos.x() > offsetX + scaledSize.width() ||
-       localPos.y() < offsetY || localPos.y() > offsetY + scaledSize.height()) {
-      return false;
-    }
-
-    int hostX = (localPos.x() - offsetX) * m_remoteScreenSize.width() / scaledSize.width();
-    int hostY = (localPos.y() - offsetY) * m_remoteScreenSize.height() / scaledSize.height();
-    hostPos = QPoint(hostX, hostY);
-    return true;
-  } else {
-    hostPos = localPos;
-    return (hostPos.x() >= 0 && hostPos.x() < m_remoteScreenSize.width() &&
-            hostPos.y() >= 0 && hostPos.y() < m_remoteScreenSize.height());
-  }
+  const QSize image = m_fitToWindow ? m_pixmap.size().scaled(size(), Qt::KeepAspectRatio) : m_pixmap.size();
+  const QPoint origin = m_fitToWindow ? QPoint((width() - image.width()) / 2, (height() - image.height()) / 2) : QPoint();
+  if (image.isEmpty() || !QRect(origin, image).contains(localPos)) return false;
+  const auto p = localPos - origin;
+  hostPos = QPoint(int(qint64(p.x()) * m_remoteScreenSize.width() / image.width()),
+                   int(qint64(p.y()) * m_remoteScreenSize.height() / image.height()));
+  return true;
 }
 
 void RemoteCanvasWidget::paintEvent(QPaintEvent* event) {
@@ -157,7 +142,7 @@ void RemoteCanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
   QPoint hostPos;
   if(translateCoordinates(event->pos(), hostPos)) {
     emit mouseButtonReleased(REMOTE_MOUSE_RELEASE, event->button(), hostPos.x(), hostPos.y());
-  }
+  } else emit releaseInputs();
 }
 
 void RemoteCanvasWidget::wheelEvent(QWheelEvent* event) {
@@ -174,6 +159,22 @@ void RemoteCanvasWidget::wheelEvent(QWheelEvent* event) {
   }
 }
 
+void RemoteCanvasWidget::focusOutEvent(QFocusEvent* event) {
+  if (m_controlEnabled) emit releaseInputs();
+  QWidget::focusOutEvent(event);
+}
+
+bool RemoteCanvasWidget::event(QEvent* event) {
+  if (m_controlEnabled && event->type() == QEvent::KeyPress) {
+    auto* key = static_cast<QKeyEvent*>(event);
+    if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
+      keyPressEvent(key);
+      return true;
+    }
+  }
+  return QWidget::event(event);
+}
+
 void RemoteCanvasWidget::keyPressEvent(QKeyEvent* event) {
   if(!m_controlEnabled)
     return;
@@ -186,6 +187,7 @@ void RemoteCanvasWidget::keyReleaseEvent(QKeyEvent* event) {
   if(!m_controlEnabled)
     return;
 
+  if (event->isAutoRepeat()) return;
   emit keyReleased(REMOTE_KEY_RELEASE, event->key(), event->modifiers());
   event->accept();
 }
@@ -214,23 +216,6 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   m_chkControl->setChecked(false);
   m_chkControl->setObjectName("desktopInput");
   m_controlAction = toolBar->addWidget(m_chkControl);
-  m_assistance = new QPushButton(tr("Windows 원격 지원 요청"), this);
-  m_assistance->setObjectName("windowsAssistance");
-  m_assistanceAction = toolBar->addWidget(m_assistance);
-  m_assistanceAction->setVisible(false);
-  m_assistanceProcess = new QProcess(this);
-  connect(m_assistance, &QPushButton::clicked, this, &RemoteViewerWindow::requestAssistance);
-  connect(m_assistanceProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-    if (m_mode != WindowsAssistance) return;
-    m_lblStatus->setText(tr("Windows 원격 지원 실행 실패"));
-    m_assistanceAction->setEnabled(true);
-  });
-  connect(m_assistanceProcess, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
-          this, [this](int, QProcess::ExitStatus) {
-    if (m_mode != WindowsAssistance) return;
-    m_assistanceAction->setEnabled(true);
-    m_lblStatus->setText(tr("화면 보기 중 · Windows 원격 지원 종료"));
-  });
   toolBar->addSeparator();
 
   m_chkFit = new QCheckBox(tr("창에 맞추기"), this);
@@ -260,6 +245,7 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   connect(m_btnDisconnect, &QPushButton::clicked, this, &RemoteViewerWindow::onDisconnectClicked);
 
   // Connect canvas inputs to client
+  connect(m_canvas, &RemoteCanvasWidget::releaseInputs, m_client, &RemoteClient::releaseInputs);
   connect(m_canvas, &RemoteCanvasWidget::mouseMoved, m_client, &RemoteClient::sendMouseMove);
   connect(m_canvas, &RemoteCanvasWidget::mouseButtonPressed, m_client, &RemoteClient::sendMouseButton);
   connect(m_canvas, &RemoteCanvasWidget::mouseButtonReleased, m_client, &RemoteClient::sendMouseButton);
@@ -281,7 +267,6 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
 RemoteViewerWindow::~RemoteViewerWindow() {
   if(m_client) {
     m_client->disconnect(this);
-    m_assistanceProcess->disconnect(this);
     resetControl();
     m_client->disconnectFromHost();
   }
@@ -324,10 +309,7 @@ void RemoteViewerWindow::resetControl() {
   m_chkControl->setChecked(false);
   m_controlAction->setEnabled(false);
   m_canvas->setControlEnabled(false);
-  m_assistanceAction->setEnabled(false);
   m_controlAction->setVisible(false);
-  m_assistanceAction->setVisible(false);
-  if (m_assistanceProcess->state() != QProcess::NotRunning) m_assistanceProcess->terminate();
 }
 
 void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenHeight, quint8 mode) {
@@ -337,43 +319,11 @@ void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenH
   m_mode = mode;
   m_controlAction->setVisible(mode == DesktopInput);
   m_controlAction->setEnabled(mode == DesktopInput);
-  m_assistanceAction->setVisible(mode == WindowsAssistance || mode == WindowsPolicyBlocked);
-  m_assistanceAction->setEnabled(false);
   if (mode == DesktopInput) {
     m_chkControl->setChecked(true);
-  } else if (mode == WindowsPolicyBlocked) {
-    m_lblStatus->setText(tr("화면 보기 전용 · 대상 PC의 Windows 원격 지원 정책 확인 필요"));
-    m_assistance->setToolTip(tr("대상 PC에서 원격 지원 제공과 도우미의 제어 권한을 확인하십시오."));
-  } else if (mode == WindowsAssistance) {
-#ifdef Q_OS_WIN
-    m_assistanceAction->setEnabled(!m_client->assistanceTarget().isNull());
-    m_lblStatus->setText(m_assistance->isEnabled() ? tr("화면 보기 중 · 제어는 Windows에서 별도 승인") :
-                         tr("화면 보기 전용 · 관리자 PC의 연결 주소를 확인하십시오."));
-#else
-    m_lblStatus->setText(tr("Windows 관리자 PC에서 원격 지원을 요청하십시오."));
-#endif
   } else {
-    m_lblStatus->setText(tr("화면 보기 전용 · 대상 PC의 입력 지원 여부를 확인할 수 없습니다."));
+    m_lblStatus->setText(tr("화면 보기 전용 · 양쪽 메신저의 입력 지원 여부를 확인하십시오."));
   }
-}
-
-void RemoteViewerWindow::requestAssistance() {
-#ifdef Q_OS_WIN
-  if (m_mode != WindowsAssistance || m_closing || m_assistanceProcess->state() != QProcess::NotRunning) return;
-  const auto target = m_client->assistanceTarget();
-  if (target.isNull()) return;
-  wchar_t path[MAX_PATH];
-  const auto length = GetSystemDirectoryW(path, MAX_PATH);
-  const auto program = length && length < MAX_PATH
-      ? QString::fromWCharArray(path, int(length)) + QStringLiteral("/msra.exe") : QString();
-  if (!QFileInfo(program).isFile()) {
-    m_lblStatus->setText(tr("관리자 PC에 Windows 원격 지원이 설치되어 있지 않습니다."));
-    return;
-  }
-  m_assistanceAction->setEnabled(false);
-  m_lblStatus->setText(tr("Windows 원격 지원 창에서 제어를 요청하십시오."));
-  m_assistanceProcess->start(program, QStringList{QStringLiteral("/offerra"), target.toString()});
-#endif
 }
 
 void RemoteViewerWindow::onFrameReceived(const QPixmap& pixmap) {

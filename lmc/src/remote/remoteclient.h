@@ -41,7 +41,7 @@ public:
   void connectToHost(const QString& host, quint16 port, const QByteArray& token, const QByteArray& fingerprint);
   void disconnectFromHost();
   bool isConnected() const;
-  QHostAddress assistanceTarget() const;
+  void releaseInputs();
 
   void sendMouseMove(quint32 x, quint32 y);
   void sendMouseButton(RemoteMouseEventType eventType, Qt::MouseButton button, quint32 x, quint32 y);

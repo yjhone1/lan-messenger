@@ -77,6 +77,11 @@ bool ResumeMonitor::nativeEventFilter(const QByteArray&, void* raw, long*) {
 #ifdef Q_OS_WIN
   const auto* message = static_cast<MSG*>(raw);
   if(!m_active || !m_window || message->hwnd != reinterpret_cast<HWND>(m_window->winId())) return false;
+  if ((message->message == WM_POWERBROADCAST && message->wParam == PBT_APMSUSPEND) ||
+      (message->message == WM_WTSSESSION_CHANGE &&
+       (message->wParam == WTS_SESSION_LOCK || message->wParam == WTS_SESSION_LOGOFF ||
+        message->wParam == WTS_CONSOLE_DISCONNECT || message->wParam == WTS_REMOTE_DISCONNECT)))
+    emit sessionInterrupted();
   if(message->message == WM_POWERBROADCAST && (message->wParam == PBT_APMRESUMEAUTOMATIC || message->wParam == PBT_APMRESUMESUSPEND || message->wParam == PBT_APMRESUMECRITICAL)) resumed();
   if(message->message == WM_WTSSESSION_CHANGE && (message->wParam == WTS_SESSION_UNLOCK || message->wParam == WTS_CONSOLE_CONNECT || message->wParam == WTS_REMOTE_CONNECT)) unlocked();
 #else

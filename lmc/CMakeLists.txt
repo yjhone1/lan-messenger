@@ -233,7 +233,7 @@ if(UNIX)
 endif()
 
 if(WIN32)
-    target_link_libraries(lmc_core PUBLIC advapi32 wevtapi psapi wtsapi32 crypt32 shell32 version)
+    target_link_libraries(lmc_core PUBLIC user32 advapi32 wevtapi psapi wtsapi32 crypt32 shell32 version)
 endif()
 
 add_executable(lmc WIN32

@@ -31,6 +31,7 @@ private slots:
   void subnetPolicyFailsClosed();
   void explicitConsentRequired();
   void viewerControlModes();
+  void canvasInputRequiresControl();
   void consecutiveDeclinesWithDelayedReplies();
   void closeViewersWhileCallbacksRemoveEntries();
   void productionClientAndListenerRejectLoopback();
@@ -125,28 +126,57 @@ void TstRemote::consecutiveDeclinesWithDelayedReplies() {
   QCOMPARE(lastClosed.count(), 0);
 }
 
+void TstRemote::canvasInputRequiresControl() {
+  RemoteCanvasWidget canvas;
+  canvas.resize(800, 600);
+  canvas.setRemoteScreenSize(QSize(1600, 900));
+  canvas.setPixmap(QPixmap(3200, 1800));
+  QPoint press;
+  int clicks = 0, keys = 0;
+  connect(&canvas, &RemoteCanvasWidget::mouseButtonPressed, &canvas,
+          [&](RemoteMouseEventType, Qt::MouseButton, quint32 x, quint32 y) { ++clicks; press = QPoint(x, y); });
+  connect(&canvas, &RemoteCanvasWidget::keyPressed, &canvas,
+          [&](RemoteKeyEventType, quint32, Qt::KeyboardModifiers) { ++keys; });
+  QSignalSpy release(&canvas, &RemoteCanvasWidget::releaseInputs);
+  QTest::mouseClick(&canvas, Qt::LeftButton, {}, QPoint(400, 300));
+  QTest::keyClick(&canvas, Qt::Key_A);
+  QCOMPARE(clicks, 0);
+  QCOMPARE(keys, 0);
+  canvas.setControlEnabled(true);
+  QTest::mouseClick(&canvas, Qt::LeftButton, {}, QPoint(400, 300));
+  QCOMPARE(press, QPoint(800, 450));
+  QTest::mouseClick(&canvas, Qt::LeftButton, {}, QPoint(400, 525));
+  QCOMPARE(clicks, 1);
+  QTest::keyClick(&canvas, Qt::Key_A);
+  QTest::keyClick(&canvas, Qt::Key_Tab);
+  QCOMPARE(keys, 2);
+  canvas.setFitToWindow(false);
+  QTest::mouseClick(&canvas, Qt::RightButton, {}, QPoint(800, 600));
+  QCOMPARE(press, QPoint(400, 300));
+  canvas.setControlEnabled(false);
+  QVERIFY(release.count() >= 1);
+}
+
 void TstRemote::viewerControlModes() {
   RemoteViewerWindow viewer("fixture", "Fixture");
   auto* input = viewer.findChild<QCheckBox*>("desktopInput");
-  auto* assistance = viewer.findChild<QPushButton*>("windowsAssistance");
+  QVERIFY(!viewer.findChild<QPushButton*>("windowsAssistance"));
   auto* canvas = viewer.findChild<RemoteCanvasWidget*>();
-  QVERIFY(input && assistance && canvas);
+  QVERIFY(input && canvas);
   auto initMode = [&](quint8 mode) {
     return QMetaObject::invokeMethod(&viewer, "onInitInfoReceived", Qt::DirectConnection,
                                     Q_ARG(quint32, 1024), Q_ARG(quint32, 768), Q_ARG(quint8, mode));
   };
-  QVERIFY(!input->isEnabled() && !assistance->isEnabled());
+  QVERIFY(!input->isEnabled());
   QVERIFY(initMode(DesktopInput));
   QVERIFY(input->isChecked() && canvas->isControlEnabled());
   input->click();
   QVERIFY(!canvas->isControlEnabled());
   input->click();
   QVERIFY(canvas->isControlEnabled());
-  QVERIFY(initMode(WindowsPolicyBlocked));
-  QVERIFY(!input->isEnabled() && !assistance->isEnabled() && !canvas->isControlEnabled());
-  QVERIFY(initMode(WindowsAssistance));
-  QVERIFY(!assistance->isEnabled()); // No authenticated socket in this test.
+  QSignalSpy released(canvas, &RemoteCanvasWidget::releaseInputs);
   QVERIFY(initMode(ViewOnly));
+  QCOMPARE(released.count(), 1);
   QVERIFY(!input->isChecked() && !canvas->isControlEnabled());
   QVERIFY(initMode(DesktopInput));
   QVERIFY(QMetaObject::invokeMethod(&viewer, "onDisconnected", Qt::DirectConnection));
@@ -228,11 +258,13 @@ void TstRemote::authenticatedTlsConnection() {
   client.connectToHost("127.0.0.1", server.serverPort(), server.sessionToken(), server.fingerprint());
   QTRY_COMPARE(accepted.count(), 1);
   QTRY_COMPARE(init.count(), 1);
-  QVERIFY(client.assistanceTarget().isNull()); // Loopback must not launch Windows assistance.
-#ifdef Q_OS_WIN
-  const auto mode = init.at(0).at(2).toUInt();
-  QVERIFY(mode == WindowsAssistance || mode == WindowsPolicyBlocked);
-#endif
+  QCOMPARE(init.at(0).at(2).toUInt(), quint32(ViewOnly));
+  QVERIFY(!server.controlAllowed());
+  client.sendKeyEvent(REMOTE_KEY_PRESS, Qt::Key_A, Qt::NoModifier);
+  client.sendMouseButton(REMOTE_MOUSE_PRESS, Qt::LeftButton, 10, 10);
+  QTest::qWait(30);
+  QVERIFY(server.m_pressedKeys.isEmpty());
+  QVERIFY(server.m_pressedButtons.isEmpty());
   QVERIFY(server.isClientConnected());
   QVERIFY(client.isConnected());
   client.disconnectFromHost();

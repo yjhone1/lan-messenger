@@ -30,6 +30,10 @@
 #include <QTimer>
 #include <QByteArray>
 #include <QLibrary>
+#include <QPointer>
+#include <QDialog>
+#include <QSet>
+class RemoteConsent;
 #include "remotedefinitions.h"
 #include "remotetls.h"
 
@@ -61,6 +65,16 @@ private slots:
 
 private:
   friend class TstRemote;
+  friend class lmcCore;
+  void bindApproval(const RemoteConsent& approval);
+  bool controlAllowed() const;
+  void endControl();
+  void releaseInputs();
+  bool m_approved = false;
+  QPointer<QDialog> m_indicator;
+  QSet<quint32> m_pressedKeys;
+  QSet<quint8> m_pressedButtons;
+  QSize m_screenSize;
   // Private listener injection keeps loopback TLS fixtures out of the production constructor.
   RemoteServer(RemoteTlsListener* listener, QObject* parent);
   bool allowedSocket() const;

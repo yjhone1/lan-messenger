@@ -36,7 +36,8 @@ enum RemotePacketType : quint8 {
   REMOTE_PKT_FRAME = 2,
   REMOTE_PKT_MOUSE = 3,
   REMOTE_PKT_KEY   = 4,
-  REMOTE_PKT_CLOSE = 5
+  REMOTE_PKT_CLOSE = 5,
+  REMOTE_PKT_RELEASE_INPUTS = 7
 };
 
 enum RemoteMouseEventType : quint8 {
@@ -52,7 +53,7 @@ enum RemoteKeyEventType : quint8 {
 };
 
 enum RemoteSupportMode : quint8 {
-  ViewOnly = 0, DesktopInput = 1, WindowsAssistance = 2, WindowsPolicyBlocked = 3
+  ViewOnly = 0, DesktopInput = 1
 };
 
 #pragma pack(push, 1)

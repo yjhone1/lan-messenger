@@ -232,11 +232,8 @@ void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
 bool RemoteClient::allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const {
   return RemoteAccess::allowedConnection(local, peer);
 }
-QHostAddress RemoteClient::assistanceTarget() const {
-  if (!isConnected() ||
-      !RemoteAccess::allowedAdministratorConnection(m_socket->peerAddress(), m_socket->localAddress()))
-    return {};
-  return QHostAddress(m_socket->peerAddress().toIPv4Address());
+void RemoteClient::releaseInputs() {
+  if (isConnected()) sendPacket(REMOTE_PKT_RELEASE_INPUTS, {});
 }
 bool RemoteClient::allowedSocket() const {
   return m_socket && m_socket->state() == QAbstractSocket::ConnectedState &&

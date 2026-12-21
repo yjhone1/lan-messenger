@@ -153,7 +153,7 @@ private:
   QPointer<RemoteServer> pRemoteServer;
   QPointer<QDialog> m_remoteConsent;
   QString m_consentPeer;
-  void startApprovedRemote(QString peer, const QString& local, const QString& nonce, const QByteArray& adminKey);
+  void startApprovedRemote(const RemoteConsent& approval, QString peer, const QString& local, const QString& nonce, const QByteArray& adminKey);
   QString remoteHostPeer;
   QString m_remoteController;
   AdminAuth m_adminAuth;

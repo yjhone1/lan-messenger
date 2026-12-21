@@ -29,7 +29,12 @@
 #include <QPixmap>
 #include <QBuffer>
 #include <QCursor>
-#include <QSettings>
+#include "remoteconsent.h"
+#include "network/resumemonitor.h"
+#include <QApplication>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include <QDebug>
 #include <QCryptographicHash>
 #include <openssl/rand.h>
@@ -75,6 +80,9 @@ RemoteServer::RemoteServer(RemoteTlsListener* listener, QObject* parent)
   connect(m_server, &QTcpServer::newConnection, this, &RemoteServer::onNewConnection);
   connect(m_frameTimer, &QTimer::timeout, this, &RemoteServer::captureAndSendFrame);
 
+  auto* monitor = new ResumeMonitor(this);
+  connect(monitor, &ResumeMonitor::sessionInterrupted, this, &RemoteServer::stopServer);
+  monitor->start();
   initInputSimulator();
 }
 
@@ -132,9 +140,31 @@ bool RemoteServer::startServer(quint16 port) {
   return true;
 }
 
+void RemoteServer::bindApproval(const RemoteConsent& approval) {
+  m_approved = approval.approved() && m_server->isListening() && !m_authenticated;
+}
+
+bool RemoteServer::controlAllowed() const {
+  return m_approved && m_authenticated && m_clientSocket && m_indicator &&
+         m_indicator->isVisible() && !m_indicator->isMinimized() &&
+         RemoteAccess::allowedAdministratorConnection(m_clientSocket->localAddress(), m_clientSocket->peerAddress());
+}
+
+void RemoteServer::endControl() {
+  m_approved = false;
+  releaseInputs();
+  if (m_indicator) {
+    auto* panel = m_indicator.data();
+    m_indicator.clear();
+    panel->disconnect(this);
+    panel->close();
+  }
+}
+
 void RemoteServer::stopServer() {
   const bool wasActive = m_server->isListening() || m_clientSocket || !m_token.isEmpty();
   m_frameTimer->stop();
+  endControl();
   m_authenticated = false;
   m_token.clear();
   m_accessCode.clear();
@@ -193,6 +223,7 @@ void RemoteServer::onNewConnection() {
 void RemoteServer::onClientDisconnected() {
   if(sender() != m_clientSocket) return;
   m_frameTimer->stop();
+  endControl();
   m_authenticated = false;
   m_receiveBuffer.clear();
   if(m_clientSocket) {
@@ -207,6 +238,11 @@ void RemoteServer::captureAndSendFrame() {
   if(!isClientConnected())
     return;
 
+  if (m_approved && (!controlAllowed() || !QGuiApplication::primaryScreen() ||
+                     QGuiApplication::primaryScreen()->size() != m_screenSize)) {
+    stopServer();
+    return;
+  }
   // Avoid piling up write buffers if network is slow
   if(m_clientSocket->bytesToWrite() > 1024 * 512)
     return;
@@ -298,31 +334,50 @@ void RemoteServer::processPacket(quint8 type, const QByteArray& payload) {
     QScreen* screen = QGuiApplication::primaryScreen();
     if(screen) {
       RemoteInitPayload init{quint32(screen->size().width()), quint32(screen->size().height()), ViewOnly};
+      m_screenSize = screen->size();
+      if (m_approved) {
+        auto* panel = new QDialog(nullptr, Qt::Dialog | Qt::WindowStaysOnTopHint);
+        m_indicator = panel;
+        panel->setAttribute(Qt::WA_DeleteOnClose);
+        panel->setAttribute(Qt::WA_QuitOnClose, false);
+        panel->setAttribute(Qt::WA_ShowWithoutActivating);
+        panel->setWindowTitle(tr("원격제어 연결 중"));
+        auto* layout = new QVBoxLayout(panel);
+        layout->addWidget(new QLabel(tr("관리자 PC (%1)와 화면 및 입력 공유 중").arg(m_clientSocket->peerAddress().toString()), panel));
+        auto* stop = new QPushButton(tr("원격제어 즉시 중지"), panel);
+        layout->addWidget(stop);
+        connect(stop, &QPushButton::clicked, panel, &QDialog::reject);
+        connect(panel, &QDialog::finished, this, [this, panel] {
+          if (m_indicator == panel) { m_indicator.clear(); stopServer(); }
+        });
+        panel->move(screen->availableGeometry().topLeft() + QPoint(12, 12));
+        panel->show();
+        if (!controlAllowed()) { stopServer(); return; }
 #ifdef Q_OS_WIN
-      QSettings policy(QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services"),
-                       QSettings::NativeFormat);
-      init.supportMode = policy.value("fAllowUnsolicited").toInt() == 1 &&
-                         policy.value("fAllowUnsolicitedFullControl").toInt() == 1
-                         ? WindowsAssistance : WindowsPolicyBlocked;
+        init.supportMode = DesktopInput;
 #elif defined(Q_OS_LINUX)
-      if (m_x11Available && s_XTestFakeKeyEvent && s_XKeysymToKeycode) init.supportMode = DesktopInput;
+        if (m_x11Available && s_XTestFakeKeyEvent && s_XKeysymToKeycode) init.supportMode = DesktopInput;
 #endif
+      }
       sendPacket(REMOTE_PKT_INIT, QByteArray(reinterpret_cast<const char*>(&init), sizeof(init)));
-    }
+    } else { stopServer(); return; }
     m_frameTimer->start(m_frameIntervalMs);
     emit clientConnected(m_clientSocket->peerAddress().toString());
     return;
   }
   switch(type) {
+  case REMOTE_PKT_RELEASE_INPUTS:
+    if (controlAllowed()) releaseInputs();
+    break;
   case REMOTE_PKT_MOUSE:
-    if(payload.size() >= (int)sizeof(RemoteMousePayload)) {
+    if(controlAllowed() && payload.size() == (int)sizeof(RemoteMousePayload)) {
       const RemoteMousePayload* mouse = reinterpret_cast<const RemoteMousePayload*>(payload.constData());
       handleMousePacket(*mouse);
     }
     break;
 
   case REMOTE_PKT_KEY:
-    if(payload.size() >= (int)sizeof(RemoteKeyPayload)) {
+    if(controlAllowed() && payload.size() == (int)sizeof(RemoteKeyPayload)) {
       const RemoteKeyPayload* key = reinterpret_cast<const RemoteKeyPayload*>(payload.constData());
       handleKeyPacket(*key);
     }
@@ -339,7 +394,104 @@ void RemoteServer::processPacket(quint8 type, const QByteArray& payload) {
   }
 }
 
+#ifdef Q_OS_WIN
+namespace {
+// Translate Qt's logical keys. Never treat a network value as a native key code.
+WORD desktopKey(quint32 key) {
+  if ((key >= Qt::Key_A && key <= Qt::Key_Z) || (key >= Qt::Key_0 && key <= Qt::Key_9))
+    return WORD(key);
+  if (key >= Qt::Key_F1 && key <= Qt::Key_F12) return WORD(VK_F1 + key - Qt::Key_F1);
+  switch (key) {
+    case Qt::Key_Escape: return VK_ESCAPE;
+    case Qt::Key_Tab: case Qt::Key_Backtab: return VK_TAB;
+    case Qt::Key_Backspace: return VK_BACK;
+    case Qt::Key_Return: case Qt::Key_Enter: return VK_RETURN;
+    case Qt::Key_Space: return VK_SPACE;
+    case Qt::Key_Delete: return VK_DELETE;
+    case Qt::Key_Insert: return VK_INSERT;
+    case Qt::Key_Home: return VK_HOME;
+    case Qt::Key_End: return VK_END;
+    case Qt::Key_Left: return VK_LEFT;
+    case Qt::Key_Right: return VK_RIGHT;
+    case Qt::Key_Up: return VK_UP;
+    case Qt::Key_Down: return VK_DOWN;
+    case Qt::Key_PageUp: return VK_PRIOR;
+    case Qt::Key_PageDown: return VK_NEXT;
+    case Qt::Key_Control: return VK_CONTROL;
+    case Qt::Key_Shift: return VK_SHIFT;
+    case Qt::Key_Alt: return VK_MENU;
+    case Qt::Key_Hangul: return VK_HANGUL;
+    case Qt::Key_Hangul_Hanja: return VK_HANJA;
+    default:
+      if (key >= 33 && key <= 126) {
+        const SHORT mapped = VkKeyScanW(WCHAR(key));
+        if (mapped != -1) return LOBYTE(mapped);
+      }
+      return 0;
+  }
+}
+
+INPUT keyboardEvent(WORD key, bool down) {
+  INPUT input{};
+  input.type = INPUT_KEYBOARD;
+  input.ki.wVk = key;
+  input.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+  if ((key >= VK_PRIOR && key <= VK_DOWN) || key == VK_INSERT || key == VK_DELETE)
+    input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+  return input;
+}
+
+DWORD buttonFlag(quint8 button, bool down) {
+  switch (button) {
+    case Qt::LeftButton: return down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
+    case Qt::RightButton: return down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP;
+    case Qt::MiddleButton: return down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP;
+    default: return 0;
+  }
+}
+}
+#endif
+
+void RemoteServer::releaseInputs() {
+#ifdef Q_OS_WIN
+  for (auto button : m_pressedButtons) {
+    INPUT up{};
+    up.type = INPUT_MOUSE;
+    up.mi.dwFlags = buttonFlag(button, false);
+    SendInput(1, &up, sizeof(INPUT));
+  }
+  for (auto key : m_pressedKeys) {
+    auto up = keyboardEvent(WORD(key), false);
+    SendInput(1, &up, sizeof(INPUT));
+  }
+#endif
+  m_pressedButtons.clear();
+  m_pressedKeys.clear();
+}
+
 void RemoteServer::handleMousePacket(const RemoteMousePayload& mouse) {
+  if (!controlAllowed() || m_screenSize.isEmpty() ||
+      mouse.x >= quint32(m_screenSize.width()) || mouse.y >= quint32(m_screenSize.height())) return;
+#ifdef Q_OS_WIN
+  INPUT input{};
+  input.type = INPUT_MOUSE;
+  input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+  input.mi.dx = LONG(quint64(mouse.x) * 65535 / qMax(1, m_screenSize.width() - 1));
+  input.mi.dy = LONG(quint64(mouse.y) * 65535 / qMax(1, m_screenSize.height() - 1));
+  const bool down = mouse.eventType == REMOTE_MOUSE_PRESS;
+  const bool up = mouse.eventType == REMOTE_MOUSE_RELEASE;
+  if (down || up) {
+    const auto flag = buttonFlag(mouse.button, down);
+    if (!flag || (up && !m_pressedButtons.contains(mouse.button))) return;
+    input.mi.dwFlags |= flag;
+  } else if (mouse.eventType == REMOTE_MOUSE_WHEEL) {
+    input.mi.dwFlags |= MOUSEEVENTF_WHEEL;
+    input.mi.mouseData = DWORD(qBound(-1200, int(mouse.delta), 1200));
+  } else if (mouse.eventType != REMOTE_MOUSE_MOVE) return;
+  if (SendInput(1, &input, sizeof(INPUT)) != 1) { stopServer(); return; }
+  if (down) m_pressedButtons.insert(mouse.button);
+  if (up) m_pressedButtons.remove(mouse.button);
+#endif
 #ifdef Q_OS_LINUX
   if(m_x11Available && m_display) {
     if(mouse.eventType == REMOTE_MOUSE_MOVE) {
@@ -368,6 +520,16 @@ void RemoteServer::handleMousePacket(const RemoteMousePayload& mouse) {
 }
 
 void RemoteServer::handleKeyPacket(const RemoteKeyPayload& key) {
+  if (!controlAllowed()) return;
+#ifdef Q_OS_WIN
+  const WORD vk = desktopKey(key.key);
+  const bool down = key.eventType == REMOTE_KEY_PRESS;
+  if (!vk || (!down && (key.eventType != REMOTE_KEY_RELEASE || !m_pressedKeys.contains(vk)))) return;
+  auto input = keyboardEvent(vk, down);
+  if (SendInput(1, &input, sizeof(INPUT)) != 1) { stopServer(); return; }
+  if (down) m_pressedKeys.insert(vk);
+  else m_pressedKeys.remove(vk);
+#endif
 #ifdef Q_OS_LINUX
   if(m_x11Available && m_display && s_XTestFakeKeyEvent && s_XKeysymToKeycode) {
     unsigned long keysym = 0;
