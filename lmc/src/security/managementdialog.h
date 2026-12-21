@@ -21,7 +21,8 @@ class ManagementDialog : public QDialog {
   Q_OBJECT
 public:
   explicit ManagementDialog(QWidget* parent = nullptr, AdminViewSession::AddressProvider addresses = {});
-  bool consoleActive() const{return !m_expired;}
+  void lockConsole(){expireConsole();}
+  bool consoleActive() const;
   bool pending(const QString& target,quint64 generation) const { return !m_expired && m_waiting && target==m_target && generation==m_generation; }
   lmcUserInfoWindow* diagnosticsView() const { return m_diagnostics; }
   AgentManagerDialog* agentsView() const { return m_agents; }

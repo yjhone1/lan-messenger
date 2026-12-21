@@ -138,7 +138,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   power->addStretch();
   auto* updates = page(tr("업데이트"));
   updates->addWidget(new QLabel(tr("1. 승인한 설치 파일 선택·전송 → 대상 사용자가 수신\n2. 수신 완료 목록 조회 → 3. 같은 SHA-256 파일 실행 요청\n대상 PC의 설치 동의와 Windows 권한이 필요합니다. 요청 접수는 업데이트 완료가 아니며, 재접속 후 버전을 확인합니다."), this));
-  button(updates, tr("1. 승인할 설치 파일 선택·전송…"), [this] {if(m_target.isEmpty())return;const auto path=QFileDialog::getOpenFileName(this,tr("승인할 메신저 설치 파일"),{},tr("메신저 설치 파일 (lmc-*-win*.exe)"));if(path.isEmpty())return;if(!ManagedPc::validInstallerName(QFileInfo(path).fileName())){QMessageBox::warning(this,tr("파일 확인"),tr("정식 숫자 버전의 메신저 설치 파일 이름이 필요합니다."));return;}const auto hash=ManagedPc::installerHash(path);if(hash.isEmpty()){QMessageBox::warning(this,tr("파일 확인"),tr("파일 읽기 또는 크기 제한 오류입니다."));return;}if(plainQuestion(this,tr("설치 파일 승인"),tr("대상: %1\n파일: %2\nSHA-256: %3\n이 파일을 전송하시겠습니까?").arg(m_target,QFileInfo(path).fileName(),hash))!=QMessageBox::Yes)return;m_approvedHash=hash;m_approvedName=QFileInfo(path).fileName();emit installerTransferRequested(m_target,path); });
+  button(updates, tr("1. 승인할 설치 파일 선택·전송…"), [this] {if(m_target.isEmpty())return;const auto path=QFileDialog::getOpenFileName(this,tr("승인할 메신저 설치 파일"),{},tr("메신저 설치 파일 (lmc-*-win*.exe)"),nullptr,QFileDialog::DontUseNativeDialog);if(path.isEmpty())return;if(!ManagedPc::validInstallerName(QFileInfo(path).fileName())){QMessageBox::warning(this,tr("파일 확인"),tr("정식 숫자 버전의 메신저 설치 파일 이름이 필요합니다."));return;}const auto hash=ManagedPc::installerHash(path);if(hash.isEmpty()){QMessageBox::warning(this,tr("파일 확인"),tr("파일 읽기 또는 크기 제한 오류입니다."));return;}if(plainQuestion(this,tr("설치 파일 승인"),tr("대상: %1\n파일: %2\nSHA-256: %3\n이 파일을 전송하시겠습니까?").arg(m_target,QFileInfo(path).fileName(),hash))!=QMessageBox::Yes)return;m_approvedHash=hash;m_approvedName=QFileInfo(path).fileName();emit installerTransferRequested(m_target,path); });
   button(updates, tr("2. 대상 PC 수신 완료 설치 파일 조회"), [this] { submit({{"op", "updates"}}); });
   m_updates = table(updates, {tr("설치 파일"), tr("바이트"), tr("SHA-256"), tr("수신 완료 시각")});
   button(updates, tr("3. 승인한 파일의 설치 실행 요청…"), [this] {const auto row=selected(m_updates);if(row.isEmpty() || m_approvedHash.isEmpty() || row.value("sha256").toString()!=m_approvedHash || row.value("name").toString()!=m_approvedName){QMessageBox::warning(this,tr("승인 필요"),tr("먼저 같은 설치 파일을 이 창에서 선택·승인하고 대상 PC가 수신 완료해야 합니다."));return;}submit({{"op","update"},{"candidate",row.value("token")},{"sha256",m_approvedHash}},true); });
@@ -241,6 +241,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   policy->setInterval(1000);
   connect(policy, &QTimer::timeout, this, [this] {if(!m_consoleSession->designated()){expireConsole();} });
   policy->start();
+  for(auto* view:findChildren<AdminViewSession*>())if(view!=m_consoleSession)view->setParentSession(m_consoleSession);
   m_consoleSession->begin();
   refreshDailyReports();
 }
@@ -445,6 +446,7 @@ void ManagementDialog::refreshAuxiliary() {
   if(auto* close=m_agents->findChild<QDialogButtonBox*>()) close->hide();
   m_agentPage->layout()->addWidget(m_agents);
   m_agents->setEnabled(!m_target.isEmpty() && !m_expired);
+  for(auto* view:m_agents->findChildren<AdminViewSession*>())view->setParentSession(m_consoleSession);
   connect(m_agents,&AgentManagerDialog::catalogRequested,this,[this]{m_tabs->setCurrentWidget(m_catalogPage);});
   const auto target=m_target;
   const auto token=m_auxGeneration;
@@ -455,16 +457,19 @@ void ManagementDialog::refreshAuxiliary() {
   });
 }
 
+bool ManagementDialog::consoleActive() const {m_consoleSession->refresh();return !m_expired;}
+
 void ManagementDialog::expireConsole() {
   if(m_expired)
     return;
-  m_expired = true;emit consoleExpired();
+  m_expired = true;for(auto* session:findChildren<AdminViewSession*>())session->clear();
+  if(m_diagnostics)m_diagnostics->adminDiagnosticsStatus(m_target,tr("관리자 세션 만료"));emit consoleExpired();
   updateCatalogControls();
   clearResults();
   m_programs->setTarget({});
   if(m_agents) { m_agents->setStatus(tr("관리자 세션 만료")); m_agents->setEnabled(false); }
   ++m_auxGeneration;
-  m_targetPassword->clear();m_setupCode->clear();m_peers->setRowCount(0);
+  m_targetPassword->clear();m_setupCode->clear();{QSignalBlocker blocked(m_peers);m_peers->setRowCount(0);}
   m_dailyReports->setRowCount(0);
   m_status->setText(tr("관리자 세션이 만료되었거나 내부망 연결이 해제되었습니다. 다시 인증하여 여십시오."));
   auto* pendingClose = new QTimer(this);

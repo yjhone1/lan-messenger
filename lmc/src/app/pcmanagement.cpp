@@ -75,7 +75,7 @@ void lmcCore::showManagement() {
   connect(dialog,&QObject::destroyed,this,&lmcCore::clearAdminCredentials);
   connect(dialog,&QDialog::finished,this,[this]{clearAdminCredentials();});
   connect(dialog,&ManagementDialog::consoleExpired,this,&lmcCore::clearAdminCredentials);
-  auto* session=new ResumeMonitor(dialog);connect(session,&ResumeMonitor::sessionLocked,dialog,[this,dialog]{clearAdminCredentials();dialog->close();});session->start();
+  auto* session=new ResumeMonitor(dialog);connect(session,&ResumeMonitor::sessionLocked,dialog,[dialog]{dialog->lockConsole();});session->start();
   connect(dialog,&ManagementDialog::connectionPasswordChanged,this,[this](const QString& peer,const QString& secret){m_targetPasswords[peer]=secret;});
   connect(dialog,&ManagementDialog::credentialVerified,this,[this](const QString& peer,const QString& secret){if(pMessaging->localUser && peer==pMessaging->localUser->id)m_consolePassword=secret;else{m_targetPasswords[peer]=secret;AdminCredentials::remember(peer,secret);}});
   connect(dialog,&ManagementDialog::cancelInspection,this,[this](const QString& peer,quint64 generation){if(m_adminRequests.contains(peer) && m_adminRequests[peer].command.value("op")=="agent-scan" && m_adminRequests[peer].command.value("viewGeneration").toString().toULongLong()==generation)m_adminRequests.remove(peer);});
@@ -85,7 +85,7 @@ void lmcCore::showManagement() {
   roster->setInterval(2000);
   connect(roster, &QTimer::timeout, dialog, refresh);
   lmcSettings current;const auto verifier=current.value("Security/AdminVerifier").toByteArray();
-  connect(roster,&QTimer::timeout,dialog,[this,dialog,verifier]{lmcSettings latest;if(latest.value("Security/AdminVerifier").toByteArray()!=verifier){clearAdminCredentials();dialog->close();}});
+  connect(roster,&QTimer::timeout,dialog,[dialog,verifier]{lmcSettings latest;if(latest.value("Security/AdminVerifier").toByteArray()!=verifier)dialog->lockConsole();});
   roster->start(); // Existing in-memory contact list only; no remote collection.
   connect(dialog, &ManagementDialog::operationRequested, this, [this](const QString& target, quint64 generation, QJsonObject command) {command["viewGeneration"]=QString::number(generation);beginAdminAction(target,ManagementAccess::readOperation(command.value("op").toString())?"management-read":"management-write",command); });
   connect(dialog,&ManagementDialog::manualScanNotification,this,[this](const QString& text,bool found){showTrayMessage(TM_Connection,text,tr("AI 지금 검사 결과"),found?TMI_Warning:TMI_Info);});
@@ -93,7 +93,7 @@ void lmcCore::showManagement() {
   connect(dialog, &ManagementDialog::remoteRequested, this, [this](QString target) { startRemoteDesktop(&target); });
   connect(dialog, &ManagementDialog::agentOperationRequested, this, [this](const QString& target, quint64 generation, QJsonObject command) {command["viewGeneration"]=QString::number(generation);beginAdminAction(target,command.value("op").toString().isEmpty()?"agents-read":"agents-write",command);});
   connect(dialog, &ManagementDialog::diagnosticsRequested, this, [this](const QString& target, quint64 generation) {beginAdminAction(target,"diagnostics",{{"viewGeneration",QString::number(generation)}});});
-  connect(dialog, &ManagementDialog::installerTransferRequested, this, [this](QString target, const QString& path) {if(!pMessaging->localUser || (target!=pMessaging->localUser->id && !allowedRemotePeer(target)))return;XmlMessage message;message.addData(XN_MODE,FileModeNames[FM_Send]);message.addData(XN_FILETYPE,FileTypeNames[FT_Normal]);message.addData(XN_FILEOP,FileOpNames[FO_Request]);message.addData(XN_FILEPATH,path);sendMessage(MT_File,&target,&message); });
+  connect(dialog, &ManagementDialog::installerTransferRequested, this, [this](QString target, const QString& path) {if(!m_management || !m_management->consoleActive() || m_consolePassword.isEmpty() || !pMessaging->localUser || (target!=pMessaging->localUser->id && !allowedRemotePeer(target)))return;XmlMessage message;message.addData(XN_MODE,FileModeNames[FM_Send]);message.addData(XN_FILETYPE,FileTypeNames[FT_Normal]);message.addData(XN_FILEOP,FileOpNames[FO_Request]);message.addData(XN_FILEPATH,path);sendMessage(MT_File,&target,&message); });
   dialog->show();
 }
 void lmcCore::handleManagement(const QString& peer, const QString& action, const QString& nonce, const QByteArray& proof, const QByteArray& payload, quint64 generation, bool self) {

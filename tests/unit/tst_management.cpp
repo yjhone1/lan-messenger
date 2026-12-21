@@ -37,11 +37,17 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void lockingDoesNotDestroyAViewWithAnOpenModalChild() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});User peer;peer.id="modal-fixture";peer.address="192.168.1.2";dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);
+    QPointer<AgentManagerDialog> view=dialog.agentsView();QVERIFY(view);auto* modal=new QDialog(view);modal->setModal(true);modal->show();
+    dialog.lockConsole();QVERIFY(!dialog.consoleActive());QVERIFY(view);modal->reject();delete modal;
+  }
   void managementExpiryClearsCredentialsAndInvalidatesQueries() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     auto* password=dialog.findChild<QLineEdit*>("targetAdministratorPassword");auto* code=dialog.findChild<QLineEdit*>("targetInstallationCode");QVERIFY(password && code);password->setText("test-only-password");code->setText("test-only-installation-code");
+    for(auto* view:dialog.findChildren<AdminViewSession*>())view->begin();
     QSignalSpy expired(&dialog,&ManagementDialog::consoleExpired);auto* session=dialog.findChild<AdminViewSession*>("managementConsoleSession");QVERIFY(session);
-    QVERIFY(QMetaObject::invokeMethod(session,"expired",Qt::DirectConnection));QCOMPARE(expired.size(),1);QVERIFY(!dialog.consoleActive());QVERIFY(password->text().isEmpty());QVERIFY(code->text().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(session,"expired",Qt::DirectConnection));QCOMPARE(expired.size(),1);QVERIFY(!dialog.consoleActive());QVERIFY(password->text().isEmpty());QVERIFY(code->text().isEmpty());for(auto* view:dialog.findChildren<AdminViewSession*>())QVERIFY(!view->canSave());
   }
   void queriedCredentialClearsAfterDisplayDeadline() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});User peer;peer.id="credential-fixture";peer.name="Fixture";peer.address="192.168.1.2";dialog.setPeers({peer});dialog.findChild<QTableWidget*>("managementPeers")->selectRow(0);

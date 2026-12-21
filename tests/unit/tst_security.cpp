@@ -233,9 +233,11 @@ void tst_Security::agentManagerWaitsForVerifiedResultsAndLocks() {
 
 void tst_Security::viewingAddressControlsExpiryAndExport() {
   qint64 boundedNow=0;AdminViewSession bounded(nullptr,[]{return QStringList{"192.168.10.212"};},[&]{return boundedNow;});
-  bounded.setMaximumDuration(600000);QSignalSpy locked(&bounded,&AdminViewSession::expired);bounded.begin();boundedNow=599999;bounded.refresh();QVERIFY(bounded.canSave());boundedNow=600000;bounded.refresh();QCOMPARE(locked.size(),1);QVERIFY(!bounded.canSave());
+  AdminViewSession child(nullptr,[]{return QStringList{"192.168.10.212"};},[&]{return boundedNow;});child.setParentSession(&bounded);
+  bounded.setMaximumDuration(600000);QSignalSpy locked(&bounded,&AdminViewSession::expired);bounded.begin();child.begin();QVERIFY(child.canSave());boundedNow=599999;bounded.refresh();QVERIFY(bounded.canSave());boundedNow=600000;QVERIFY(!child.canSave());bounded.refresh();QCOMPARE(locked.size(),1);QVERIFY(!bounded.canSave());
   QVERIFY(!AdminViewSession::designatedAddress({"192.168.10.21", "192.168.10.2120", "::ffff:192.168.10.212"}));
   QVERIFY(AdminViewSession::designatedAddress({"10.1.1.1", "192.168.10.212"}));
+  auto* owner=new AdminViewSession(nullptr,[]{return QStringList{"192.168.10.212"};});AdminViewSession orphan(nullptr,[]{return QStringList{"192.168.10.212"};});orphan.setParentSession(owner);owner->begin();orphan.begin();QVERIFY(orphan.canSave());delete owner;QVERIFY(!orphan.canSave());
   QStringList addresses{"192.168.10.211"}; qint64 now = 1000;
   AdminViewSession session(nullptr, [&] { return addresses; }, [&] { return now; });
   QSignalSpy expired(&session, &AdminViewSession::expired);
