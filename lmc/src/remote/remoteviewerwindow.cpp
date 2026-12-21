@@ -213,7 +213,6 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   m_chkControl = new QCheckBox(tr("마우스·키보드 제어"), this);
   m_chkControl->setChecked(false);
   m_chkControl->setObjectName("desktopInput");
-  m_chkControl->setEnabled(false);
   m_controlAction = toolBar->addWidget(m_chkControl);
   m_assistance = new QPushButton(tr("Windows 원격 지원 요청"), this);
   m_assistance->setObjectName("windowsAssistance");
@@ -224,12 +223,12 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   connect(m_assistanceProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
     if (m_mode != WindowsAssistance) return;
     m_lblStatus->setText(tr("Windows 원격 지원 실행 실패"));
-    m_assistance->setEnabled(true);
+    m_assistanceAction->setEnabled(true);
   });
   connect(m_assistanceProcess, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
           this, [this](int, QProcess::ExitStatus) {
     if (m_mode != WindowsAssistance) return;
-    m_assistance->setEnabled(true);
+    m_assistanceAction->setEnabled(true);
     m_lblStatus->setText(tr("화면 보기 중 · Windows 원격 지원 종료"));
   });
   toolBar->addSeparator();
@@ -323,9 +322,9 @@ void RemoteViewerWindow::onConnectionError(const QString& errorMsg) {
 void RemoteViewerWindow::resetControl() {
   m_mode = ViewOnly;
   m_chkControl->setChecked(false);
-  m_chkControl->setEnabled(false);
+  m_controlAction->setEnabled(false);
   m_canvas->setControlEnabled(false);
-  m_assistance->setEnabled(false);
+  m_assistanceAction->setEnabled(false);
   m_controlAction->setVisible(false);
   m_assistanceAction->setVisible(false);
   if (m_assistanceProcess->state() != QProcess::NotRunning) m_assistanceProcess->terminate();
@@ -337,16 +336,17 @@ void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenH
   m_canvas->setRemoteScreenSize(QSize(screenWidth, screenHeight));
   m_mode = mode;
   m_controlAction->setVisible(mode == DesktopInput);
+  m_controlAction->setEnabled(mode == DesktopInput);
   m_assistanceAction->setVisible(mode == WindowsAssistance || mode == WindowsPolicyBlocked);
+  m_assistanceAction->setEnabled(false);
   if (mode == DesktopInput) {
-    m_chkControl->setEnabled(true);
     m_chkControl->setChecked(true);
   } else if (mode == WindowsPolicyBlocked) {
     m_lblStatus->setText(tr("화면 보기 전용 · 대상 PC의 Windows 원격 지원 정책 확인 필요"));
     m_assistance->setToolTip(tr("대상 PC에서 원격 지원 제공과 도우미의 제어 권한을 확인하십시오."));
   } else if (mode == WindowsAssistance) {
 #ifdef Q_OS_WIN
-    m_assistance->setEnabled(!m_client->assistanceTarget().isNull());
+    m_assistanceAction->setEnabled(!m_client->assistanceTarget().isNull());
     m_lblStatus->setText(m_assistance->isEnabled() ? tr("화면 보기 중 · 제어는 Windows에서 별도 승인") :
                          tr("화면 보기 전용 · 관리자 PC의 연결 주소를 확인하십시오."));
 #else
@@ -370,7 +370,7 @@ void RemoteViewerWindow::requestAssistance() {
     m_lblStatus->setText(tr("관리자 PC에 Windows 원격 지원이 설치되어 있지 않습니다."));
     return;
   }
-  m_assistance->setEnabled(false);
+  m_assistanceAction->setEnabled(false);
   m_lblStatus->setText(tr("Windows 원격 지원 창에서 제어를 요청하십시오."));
   m_assistanceProcess->start(program, QStringList{QStringLiteral("/offerra"), target.toString()});
 #endif
