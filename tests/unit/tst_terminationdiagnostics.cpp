@@ -61,6 +61,36 @@ private slots:
     QVERIFY(!old.value("exit").toString().isEmpty());
     finish(0);
   }
+  void pauseChecksAreBoundedAndCorrelated() {
+    using namespace TerminationDiagnostics;
+    start(false);
+    const auto peer=QUuid::createUuid().toString();
+    const QString nonce="private-request";
+    remoteEvent(peer,nonce,"request");
+    remoteEvent(peer,nonce,"approved");
+    for(quint64 i=1;i<=4;++i) {
+      remoteEvent(peer,nonce,"paused",i);
+      remoteEvent(peer,nonce,"paused",i);
+      remoteEvent(peer,nonce,"confirmed",i);
+      remoteEvent(peer,nonce,"timeout",i);
+    }
+    remoteEvent(peer,nonce,"key-failed");
+    remoteEvent(peer,"other","paused",5);
+    remoteEvent(peer,nonce,"ended");
+    remoteEvent(peer,nonce,"paused",6);
+    finish(0);
+    start(false);
+    const auto row=remoteReport(peer).value("rows").toArray().first().toObject();
+    QCOMPARE(row.value("state").toString(),QString("approved"));
+    const auto checks=row.value("desktopChecks").toArray();
+    QCOMPARE(checks.size(),3);
+    QCOMPARE(checks.first().toObject().value("id").toString(),QString("4"));
+    QCOMPARE(checks.last().toObject().value("id").toString(),QString("2"));
+    QCOMPARE(checks.first().toObject().value("result").toString(),QString("confirmed"));
+    QVERIFY(checks.first().toObject().value("inputBlocked").toBool());
+    QVERIFY(!QJsonDocument(row).toJson().contains("private-request"));
+    finish(0);
+  }
   void persistsAnUnfinishedRunAndBoundsActivities() {
     TerminationDiagnostics::start(false);
     for(int i=0;i<30;++i) TerminationDiagnostics::activity(QString("operation-%1").arg(i));

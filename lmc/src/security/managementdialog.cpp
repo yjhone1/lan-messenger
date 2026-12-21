@@ -113,7 +113,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
 
   auto* checks = page(tr("원격제어 점검"));
   auto* checkHelp = new QLabel(tr("직접 두 번 거부하거나 승인 후 메모장에서 클릭과 키 입력을 해 보세요. "
-                             "Windows 입력 처리 결과만 확인하며 실제 앱의 반응은 화면에서 확인하세요."), this);
+                             "권한 확인 등으로 일반 화면이 전환되면 일시정지와 자동 재개 결과를 표시합니다. 선택한 답변은 기록하지 않습니다."), this);
   checkHelp->setWordWrap(true);
   checks->addWidget(checkHelp);
   button(checks, tr("원격제어 요청"), [this] {
@@ -524,6 +524,52 @@ void ManagementDialog::showRemoteReport(const QJsonObject& report) {
   auto input = [&](const QJsonValue& value) {
     return value=="ok" ? tr("처리 성공") : value=="failed" ? tr("처리 실패") : tr("미확인");
   };
+  auto desktopChecks = [&](const QJsonObject& admin, const QJsonObject& host) {
+    QStringList details;
+    QMap<quint64,QJsonObject> viewer, target;
+    auto load = [](const QJsonObject& row, QMap<quint64,QJsonObject>& results) {
+      for(const auto& item : row.value("desktopChecks").toArray()) {
+        const auto check = item.toObject();
+        const auto id = check.value("id").toString().toULongLong();
+        if(id) results.insert(id,check);
+        if(results.size()>=3) break;
+      }
+    };
+    load(admin,viewer);
+    load(host,target);
+    auto ids = viewer;
+    for(auto it=target.cbegin();it!=target.cend();++it) ids.insert(it.key(),it.value());
+    if(ids.isEmpty()) details << tr("권한 확인 등 화면 전환 · 일시정지 기록 없음");
+    for(auto it=ids.cend();it!=ids.cbegin() && details.size()<3;) {
+      const auto id=(--it).key();
+      const auto a=viewer.value(id), b=target.value(id);
+      const auto left=a.value("result").toString(), right=b.value("result").toString();
+      const bool both=!a.isEmpty() && !b.isEmpty();
+      const auto pause=both ? tr("일시정지 성공") : tr("일시정지 한쪽만 확인");
+      QString outcome;
+      if(left=="timeout" || right=="timeout")
+        outcome=tr("자동 재개 실패 · 3분 초과");
+      else if(left=="interrupted" || right=="interrupted")
+        outcome=tr("자동 재개 중단 · 연결 종료");
+      else if(left=="superseded" || right=="superseded")
+        outcome=tr("자동 재개 미확인 · 다시 일시정지");
+      else if((left=="displayed" || left=="view-only") && right=="confirmed") {
+        outcome=tr("자동 재개 성공");
+        if(b.value("inputBlocked").toBool()) outcome+=tr(" · 이후 입력 거부로 보기 전용 전환");
+        else if(left=="view-only") outcome+=tr(" · 보기 전용");
+      } else if(left=="displayed" || left=="view-only")
+        outcome=tr("새 화면 수신 · 대상 PC 확인 미완료");
+      else if(both && left=="paused" && right=="paused" && admin.value("sameRun").toBool()
+              && host.value("sameRun").toBool() && !host.contains("ended"))
+        outcome=tr("자동 재개 대기 중 · 최대 3분");
+      else outcome=tr("자동 재개 미확인");
+      const auto record=b.isEmpty() ? a : b;
+      const auto end=record.value("finish");
+      const auto range=time(record.value("start")) + (end.isString() ? tr(" → %1").arg(time(end)) : QString());
+      details << tr("  %1  /  %2  ·  %3").arg(pause,outcome,range);
+    }
+    return details;
+  };
   QStringList lines{tr("관리자 PC   %1").arg(process(local)),tr("대상 PC       %1").arg(process(report))};
   bool pair = a.size() >= 2 && b.size() >= 2;
   bool alive = pair;
@@ -548,6 +594,8 @@ void ManagementDialog::showRemoteReport(const QJsonObject& report) {
       lines << tr("연결  %1  /  공유 종료  %2").arg(time(y.value("connected")),time(y.value("ended")));
       lines << tr("마우스 클릭  %1  /  키보드  %2").arg(input(y.value("mouse")),input(y.value("key")));
     }
+    if(x.value("state")=="approved" || y.value("state")=="approved")
+      lines << desktopChecks(x,y);
   }
   m_remoteReport->setPlainText(lines.join('\n'));
 }

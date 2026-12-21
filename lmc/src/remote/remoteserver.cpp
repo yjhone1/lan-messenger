@@ -182,6 +182,7 @@ bool RemoteServer::updateDesktop(bool active) {
       m_pressedButtons.clear();
       m_pressedKeys.clear();
       sendPacket(REMOTE_PKT_PAUSE,m_pauseId);
+      emit desktopCheck(m_pauseNumber,"paused");
     }
     return false;
   }
@@ -208,6 +209,8 @@ void RemoteServer::endControl() {
 void RemoteServer::stopServer() {
   const bool wasActive = m_server->isListening() || m_clientSocket || !m_token.isEmpty();
   m_frameTimer->stop();
+  if(!m_pauseId.isEmpty())
+    emit desktopCheck(m_pauseNumber,m_closeReason=="desktop-timeout" || m_desktopDeadline.hasExpired() ? "timeout" : "interrupted");
   m_pauseId.clear();
   m_resuming = false;
   endControl();
@@ -444,6 +447,7 @@ void RemoteServer::processPacket(quint8 type, const QByteArray& payload) {
       m_pauseId.clear();
       m_resuming = false;
       m_returnedToDesktop = true;
+      emit desktopCheck(m_pauseNumber,"confirmed");
     }
     return;
   }

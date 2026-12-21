@@ -92,6 +92,7 @@ public:
 
 signals:
   void retryRequested(const QString& targetUserId);
+  void desktopCheck(quint64 id, const QString& result);
   void viewerClosed(const QString& targetUserId);
 
 protected:
@@ -116,6 +117,8 @@ private:
   void finishSession(const QString& reason);
   bool m_ended = false;
   bool m_initialized = false;
+  quint64 m_checkId = 0;
+  void finishCheck(const QString& result);
   bool m_paused = false;
   bool m_restoreControl = false;
   bool m_restoreFit = true;

@@ -285,6 +285,7 @@ void TstRemote::desktopPauseRoundTrip() {
   LoopbackRemoteClient client;
   QSignalSpy init(&client,&RemoteClient::initInfoReceived);
   QSignalSpy paused(&client,&RemoteClient::desktopPaused);
+  QSignalSpy transitions(&server,&RemoteServer::desktopCheck);
   QSignalSpy frames(&client,&RemoteClient::frameReceived);
   QSignalSpy stopped(&server,&RemoteServer::serverStopped);
   client.connectToHost("127.0.0.1",server.serverPort(),server.sessionToken(),server.fingerprint());
@@ -302,6 +303,9 @@ void TstRemote::desktopPauseRoundTrip() {
   QVERIFY(!server.updateDesktop(false));
   QCOMPARE(server.m_desktopDeadline.deadline(),deadline);
   QTRY_COMPARE(paused.count(),1);
+  QCOMPARE(transitions.count(),1);
+  QCOMPARE(transitions.first()[0].toULongLong(),client.pauseNumber());
+  QCOMPARE(transitions.first()[1].toString(),QString("paused"));
   server.sendPacket(REMOTE_PKT_FRAME,frame);
   server.sendPacket(REMOTE_PKT_RESUME,"wrong");
   server.sendPacket(REMOTE_PKT_FRAME,frame);
@@ -313,6 +317,9 @@ void TstRemote::desktopPauseRoundTrip() {
   server.sendPacket(REMOTE_PKT_FRAME,frame);
   QTRY_COMPARE(frames.count(),1);
   QTRY_VERIFY(server.m_pauseId.isEmpty());
+  QCOMPARE(transitions.count(),2);
+  QCOMPARE(transitions.last()[0],transitions.first()[0]);
+  QCOMPARE(transitions.last()[1].toString(),QString("confirmed"));
   QCOMPARE(init.count(),1);
   QCOMPARE(stopped.count(),0);
   QVERIFY(client.isConnected());
@@ -325,6 +332,10 @@ void TstRemote::desktopPauseRoundTrip() {
   QTRY_COMPARE(paused.count(),2);
   server.m_desktopDeadline=QDeadlineTimer(0);
   QVERIFY(!server.updateDesktop(true));
+  QCOMPARE(transitions.count(),4);
+  QCOMPARE(transitions.last()[1].toString(),QString("timeout"));
+  QCOMPARE(transitions.last()[0],transitions.at(2)[0]);
+  QVERIFY(transitions.last()[0]!=transitions.first()[0]);
   QCOMPARE(stopped.count(),1);
   QVERIFY(!server.isClientConnected());
 }
