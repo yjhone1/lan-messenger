@@ -3,6 +3,7 @@
 #include <QSignalSpy>
 #include <QSslSocket>
 #include "remote/remoteserver.h"
+#include "remote/remoteconsent.h"
 #include "remote/remoteclient.h"
 #include "remote/remoteviewerwindow.h"
 #include <QApplication>
@@ -26,6 +27,7 @@ class TstRemote : public QObject {
 private slots:
   void initTestCase();
   void subnetPolicyFailsClosed();
+  void explicitConsentRequired();
   void productionClientAndListenerRejectLoopback();
   void authenticatedTlsConnection();
   void repeatedFailureAndCloseHaveNoModalDialog();
@@ -42,6 +44,34 @@ void TstRemote::initTestCase() {
                    << "| runtime:" << QSslSocket::sslLibraryVersionString()
                    << "| available:" << available;
   QVERIFY2(available, "Qt TLS backend unavailable. Qt 5.15.2 needs matching x86 OpenSSL 1.1 DLLs; OpenSSL 3 DLLs are not substitutes.");
+}
+
+void TstRemote::explicitConsentRequired() {
+  for (int i = 0; i < 7; ++i) {
+    RemoteConsent dialog("192.168.10.212", i == 5 ? 10 : 30000);
+    QSignalSpy finished(&dialog, &QDialog::finished);
+    dialog.show();
+    QVERIFY(!dialog.approved());
+    QVERIFY(!dialog.testAttribute(Qt::WA_QuitOnClose));
+    auto* buttons = dialog.findChild<QDialogButtonBox*>();
+    QVERIFY(buttons);
+    QPushButton *yes = nullptr, *no = nullptr;
+    for (auto* button : buttons->findChildren<QPushButton*>()) {
+      if (buttons->buttonRole(button) == QDialogButtonBox::AcceptRole) yes = button;
+      if (buttons->buttonRole(button) == QDialogButtonBox::RejectRole) no = button;
+    }
+    QVERIFY(yes && no && no->isDefault() && !yes->isDefault());
+    switch (i) {
+      case 0: case 1: no->click(); break;
+      case 2: dialog.close(); break;
+      case 3: QTest::keyClick(&dialog, Qt::Key_Escape); break;
+      case 4: dialog.accept(); break; // A generic accept is not explicit approval.
+      case 5: QTRY_COMPARE(finished.count(), 1); QVERIFY(dialog.expired()); break;
+      case 6: yes->click(); break;
+    }
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(dialog.approved(), i == 6);
+  }
 }
 
 void TstRemote::subnetPolicyFailsClosed() {
