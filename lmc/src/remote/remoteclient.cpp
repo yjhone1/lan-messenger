@@ -25,6 +25,9 @@
 #include "security/adminaudit.h"
 #include "security/remoteaccess.h"
 #include <QDebug>
+#include <QFutureWatcher>
+#include <QImage>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QTimer>
 #include <QCryptographicHash>
 
@@ -38,7 +41,15 @@ RemoteClient::RemoteClient(QObject* parent)
   policyTimer->start();
   connect(m_socket, &QSslSocket::encrypted, this, &RemoteClient::onConnected);
   connect(m_socket, &QTcpSocket::disconnected, this, &RemoteClient::onDisconnected);
-  connect(m_socket, &QTcpSocket::readyRead, this, &RemoteClient::onReadyRead);
+  // Batch TLS fragments before checking the adapter and parsing the frame.
+  auto* readTimer = new QTimer(this);
+  readTimer->setSingleShot(true);
+  readTimer->setInterval(8);
+  connect(m_socket, &QTcpSocket::readyRead, this, [readTimer] {
+    if(!readTimer->isActive()) readTimer->start();
+  });
+  connect(m_socket, &QTcpSocket::disconnected, readTimer, &QTimer::stop);
+  connect(readTimer, &QTimer::timeout, this, &RemoteClient::onReadyRead);
   connect(m_socket, &QTcpSocket::errorOccurred, this, &RemoteClient::onErrorOccurred);
   m_socket->setReadBufferSize(16 * 1024 * 1024 + 9);
   m_socket->setProtocol(QSsl::TlsV1_2OrLater);
@@ -88,6 +99,8 @@ void RemoteClient::onConnected() {
 
 void RemoteClient::onDisconnected() {
   AdminAudit::record("remote", "disconnected", "Remote viewer connection closed");
+  ++m_stream;
+  m_nextJpeg.clear();
   m_receiveBuffer.clear();
   emit disconnected();
 }
@@ -162,35 +175,28 @@ void RemoteClient::sendPacket(quint8 type, const QByteArray& payload) {
 
 void RemoteClient::onReadyRead() {
   if(!allowedSocket()) { m_socket->abort(); return; }
-  m_receiveBuffer.append(m_socket->readAll());
-  if(m_receiveBuffer.size() > REMOTE_MAX_PAYLOAD + sizeof(RemotePacketHeader)) { m_socket->abort(); return; }
-
-  while(m_receiveBuffer.size() >= (int)sizeof(RemotePacketHeader)) {
-    const RemotePacketHeader* pHeader = reinterpret_cast<const RemotePacketHeader*>(m_receiveBuffer.constData());
-    if(pHeader->magic != REMOTE_MAGIC) {
-      // Find magic
-      int idx = m_receiveBuffer.indexOf("\x54\x4D\x45\x52"); // little endian "REMT"
-      if(idx > 0) {
-        m_receiveBuffer.remove(0, idx);
-      } else {
-        m_receiveBuffer.remove(0, 1);
+  const int limit = int(REMOTE_MAX_PAYLOAD + sizeof(RemotePacketHeader));
+  // A read can straddle two valid packets. Bound each packet separately.
+  while(m_socket->bytesAvailable()>0) {
+    auto bytes = m_socket->read(limit-int(m_receiveBuffer.size()));
+    if(bytes.isEmpty()) break;
+    m_receiveBuffer.append(bytes);
+    while(m_receiveBuffer.size() >= int(sizeof(RemotePacketHeader))) {
+      RemotePacketHeader header{};
+      memcpy(&header,m_receiveBuffer.constData(),sizeof(header));
+      if(header.magic!=REMOTE_MAGIC || header.payloadSize>REMOTE_MAX_PAYLOAD) {
+        m_socket->abort();
+        return;
       }
-      continue;
+      const int total = int(sizeof(header)+header.payloadSize);
+      if(m_receiveBuffer.size()<total) break;
+      auto payload = m_receiveBuffer.mid(sizeof(header),header.payloadSize);
+      m_receiveBuffer.remove(0,total);
+      processPacket(header.type,payload);
+      if(m_socket->state()!=QAbstractSocket::ConnectedState) return;
     }
-
-    if(pHeader->payloadSize > REMOTE_MAX_PAYLOAD) { m_socket->abort(); return; }
-    int totalSize = sizeof(RemotePacketHeader) + pHeader->payloadSize;
-    if(m_receiveBuffer.size() < totalSize) {
-      // Waiting for remaining bytes
-      break;
-    }
-
-    quint8 type = pHeader->type;
-    QByteArray payload = m_receiveBuffer.mid(sizeof(RemotePacketHeader), pHeader->payloadSize);
-    m_receiveBuffer.remove(0, totalSize);
-
-    processPacket(type, payload);
   }
+  decodeLatest();
 }
 
 void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
@@ -212,10 +218,7 @@ void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
       int imgSize = int(fHeader->imageSize);
 
       if(payload.size() >= (int)(sizeof(RemoteFrameHeader) + imgSize)) {
-        QPixmap pixmap;
-        if(pixmap.loadFromData(reinterpret_cast<const uchar*>(imgBytes), imgSize, "JPG")) {
-          emit frameReceived(pixmap);
-        }
+        m_nextJpeg = QByteArray(imgBytes,imgSize);
       }
     }
     break;
@@ -227,6 +230,25 @@ void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
   default:
     break;
   }
+}
+
+void RemoteClient::decodeLatest() {
+  if(m_decoding || m_nextJpeg.isEmpty()) return;
+  m_decoding = true;
+  QByteArray jpeg;
+  jpeg.swap(m_nextJpeg);
+  auto* watcher = new QFutureWatcher<QImage>(this);
+  connect(watcher,&QFutureWatcher<QImage>::finished,this,[this,watcher,stream=m_stream] {
+    watcher->deleteLater();
+    m_decoding = false;
+    if(stream==m_stream && isConnected()) {
+      const auto image = watcher->result();
+      if(!image.isNull()) emit frameReceived(QPixmap::fromImage(image));
+    }
+    decodeLatest();
+  });
+  // Only the worker's frame and the newest waiting frame are retained.
+  watcher->setFuture(QtConcurrent::run([jpeg] { return QImage::fromData(jpeg,"JPG"); }));
 }
 
 bool RemoteClient::allowedEndpoint(const QHostAddress& local, const QHostAddress& peer) const {

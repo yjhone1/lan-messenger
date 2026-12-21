@@ -38,7 +38,25 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
       return;
     }
   }
-  if(!m_management || m_consolePassword.isEmpty()){adminActionStatus(target,action,tr("212 관리자 PC 관리 창에서 먼저 로그인하십시오."),generation);return;}
+  if(!m_management || m_consolePassword.isEmpty()) {
+    if(action!="remote" || target==local) {
+      adminActionStatus(target,action,tr("212 관리자 PC 관리 창에서 먼저 로그인하십시오."),generation);
+      return;
+    }
+    // A standalone request authorizes only this attempt. No console or cached login.
+    if(!authenticateAdministrator(false)) return;
+    // Re-check discovery after the modal prompt. The challenge can establish
+    // the transport, whose actual endpoints are checked on receipt.
+    QString id=target;
+    const auto* user=pMessaging->getUser(&id);
+    if(!pMessaging->localUser || pMessaging->localUser->id!=local ||
+       !AdminViewSession::isDesignatedPc() || !RemoteAccess::hasLocalNetwork() ||
+       !user || !RemoteAccess::allowedAddress(QHostAddress(user->address)) ||
+       m_adminRequests.contains(target) || pendingRemoteRequests.contains(target)) {
+      adminActionStatus(target,action,tr("연결 상태가 변경되었거나 요청이 진행 중입니다. 다시 확인하세요."));
+      return;
+    }
+  }
   QString password=target==local?m_consolePassword:m_targetPasswords.value(target);
   if(password.isEmpty() && target!=local)password=AdminCredentials::recall(target);
   if(password.isEmpty() && target!=local)password=AdminAuth::defaultManagedPassword();
@@ -162,7 +180,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       else if(error == "random-failed") reason = tr("인증 준비 실패: 대상 PC에서 보안 난수 생성에 실패했습니다.");
       adminActionStatus(*peer, action, reason, generation);
       AdminAudit::record("admin-auth", "challenge-failed", error.isEmpty() ? "invalid-or-legacy-reply" : error);
-      QMessageBox::warning(m_management ? static_cast<QWidget*>(m_management.data()) : pMainWindow, tr("관리자 인증"), reason);
+      if(action!="remote" || m_management) QMessageBox::warning(m_management ? static_cast<QWidget*>(m_management.data()) : pMainWindow, tr("관리자 인증"), reason);
       return;
     }
     if(challenge.value("authorization").toString() != "password-source212-v1") {
@@ -181,7 +199,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       return;
     }
     if((pending.command.value("op").toString().startsWith("credential-") || pending.action=="remote") && !challenge.value("features").toArray().contains(pending.action=="remote"?"remote-consent-v1":"managed-credentials-v1")){const auto action=pending.action;const auto gen=pending.command.value("viewGeneration").toString().toULongLong();m_adminRequests.remove(*peer);adminActionStatus(*peer,action,action == "remote" ? tr("대상 PC에 원격제어 승인 기능이 있는 설치본을 설치하십시오.") : tr("대상 PC를 새 버전으로 업데이트해야 이 관리 기능을 사용할 수 있습니다."),gen);return;}
-    m_targetPasswords[*peer]=pending.password;
+    if(m_management) m_targetPasswords[*peer]=pending.password;
     pending.key = AdminAuth::derive(pending.password, QByteArray::fromHex(saltHex));
     pending.password.fill(QChar(0)); pending.password.clear();
     pending.nonce = QString::fromLatin1(nonceHex);
@@ -314,7 +332,10 @@ void lmcCore::adminActionStatus(const QString& target, const QString& action, co
   if(generation && (action=="diagnostics" || action.startsWith("agents-")) && !adminViewCurrent(target,action,generation))return;
   if(m_management)m_management->authenticationProgress(target,text);
   // A remote denial is not a diagnostics refresh or a report-session reset.
-  if(action == "remote") return;
+  if(action == "remote") {
+    if(!m_management) showTrayMessage(TM_Connection,text,tr("원격제어"),TMI_Warning);
+    return;
+  }
   if(action == "installed-programs") {
     if(m_management)m_management->programsView()->status(target,generation,text);
   } else if(action.startsWith("management-")) {
