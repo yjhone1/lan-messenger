@@ -100,6 +100,7 @@ protected:
 
 private slots:
   void onFrameTimeout();
+  void onDesktopPaused();
   void onConnected();
   void onDisconnected();
   void onConnectionError(const QString& errorMsg);
@@ -115,6 +116,9 @@ private:
   void finishSession(const QString& reason);
   bool m_ended = false;
   bool m_initialized = false;
+  bool m_paused = false;
+  bool m_restoreControl = false;
+  bool m_restoreFit = true;
   QTimer m_frameTimeout;
   quint8 m_mode = ViewOnly;
   QString m_targetUserId;

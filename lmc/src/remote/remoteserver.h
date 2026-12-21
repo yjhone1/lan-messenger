@@ -28,6 +28,8 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QDeadlineTimer>
+class ResumeMonitor;
 #include <QByteArray>
 #include <QLibrary>
 #include <QPointer>
@@ -73,6 +75,17 @@ private:
   friend class lmcCore;
   void bindApproval(const RemoteConsent& approval);
   bool controlAllowed() const;
+  bool approvalActive() const;
+  bool desktopReady();
+  bool updateDesktop(bool active);
+  ResumeMonitor* m_monitor = nullptr;
+  QDeadlineTimer m_desktopDeadline;
+  QByteArray m_pauseId;
+  bool m_resuming = false;
+  bool m_returnedToDesktop = false;
+  bool m_inputBlocked = false;
+  void inputFailed(const QString& outcome);
+  quint64 m_pauseNumber = 0;
   void endControl();
   void releaseInputs();
   bool m_approved = false;

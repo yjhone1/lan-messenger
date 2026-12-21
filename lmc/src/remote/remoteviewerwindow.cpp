@@ -261,6 +261,7 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   m_frameTimeout.setObjectName("remoteFrameTimeout");
   m_lblStatus->setObjectName("remoteStatus");
   m_frameTimeout.setSingleShot(true);
+  m_frameTimeout.setTimerType(Qt::PreciseTimer);
   m_frameTimeout.setInterval(10000);
   connect(&m_frameTimeout,&QTimer::timeout,this,&RemoteViewerWindow::onFrameTimeout);
 
@@ -283,6 +284,7 @@ RemoteViewerWindow::RemoteViewerWindow(const QString& targetUserId, const QStrin
   connect(m_client, &RemoteClient::disconnected, this, &RemoteViewerWindow::onDisconnected);
   connect(m_client, &RemoteClient::connectionError, this, &RemoteViewerWindow::onConnectionError);
   connect(m_client, &RemoteClient::initInfoReceived, this, &RemoteViewerWindow::onInitInfoReceived);
+  connect(m_client, &RemoteClient::desktopPaused, this, &RemoteViewerWindow::onDesktopPaused);
   connect(m_client, &RemoteClient::frameReceived, this, &RemoteViewerWindow::onFrameReceived);
 
   resetControl();
@@ -328,9 +330,26 @@ void RemoteViewerWindow::onConnected() {
   m_lblStatus->setText(tr("연결됨 · 화면 정보 확인 중"));
 }
 
+void RemoteViewerWindow::onDesktopPaused() {
+  if(!m_initialized || m_paused || m_ended || m_closing) return;
+  m_paused = true;
+  m_restoreControl = m_mode==DesktopInput && m_chkControl->isChecked();
+  m_restoreFit = m_chkFit->isChecked();
+  m_chkControl->setChecked(false);
+  m_chkControl->setEnabled(false);
+  m_chkFit->setChecked(true);
+  m_chkFit->setEnabled(false);
+  m_lblStatus->setText(tr("화면 및 입력 일시 정지 · 최대 3분"));
+  m_canvas->showMessage(tr("대상 PC의 일반 화면으로 돌아오기를 기다리고 있습니다.\n"
+                           "권한 확인 창이 표시되면 대상 PC에서 직접 선택하세요.\n"
+                           "3분 이내에 일반 화면으로 돌아오면 자동으로 재개됩니다."));
+  m_frameTimeout.start(REMOTE_DESKTOP_WAIT_MS);
+}
+
 void RemoteViewerWindow::onFrameTimeout() {
   if(m_closing || m_ended) return;
-  finishSession(!m_initialized ? tr("10초 동안 화면 정보를 받지 못했습니다.") :
+  finishSession(m_paused ? tr("대상 PC의 권한 확인 대기 시간 3분이 지났습니다.") :
+                !m_initialized ? tr("10초 동안 화면 정보를 받지 못했습니다.") :
                 m_frameCount == 0 ? tr("10초 동안 첫 화면을 받지 못했습니다.") :
                 tr("10초 동안 새 화면이 도착하지 않아 공유를 종료했습니다."));
   m_client->disconnectFromHost();
@@ -366,8 +385,9 @@ void RemoteViewerWindow::resetControl() {
 }
 
 void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenHeight, quint8 mode) {
+  if(m_ended || m_closing || m_paused) return;
+  const bool lostInput = m_initialized && m_mode==DesktopInput && mode==ViewOnly;
   resetControl();
-  if(m_ended || m_closing) return;
   if(!screenWidth || !screenHeight) {
     finishSession(tr("대상 PC의 화면 크기 정보가 올바르지 않습니다."));
     m_client->disconnectFromHost();
@@ -381,19 +401,28 @@ void RemoteViewerWindow::onInitInfoReceived(quint32 screenWidth, quint32 screenH
   if (mode == DesktopInput) {
     m_chkControl->setChecked(true);
   } else {
-    m_lblStatus->setText(tr("화면 보기 전용 · 양쪽 메신저의 입력 지원 여부를 확인하십시오."));
+    m_lblStatus->setText(lostInput ? tr("보기 전용 · 대상 PC에서 입력을 거부했습니다.") :
+                                   tr("화면 보기 전용 · 양쪽 메신저의 입력 지원 여부를 확인하십시오."));
   }
 }
 
 void RemoteViewerWindow::onFrameReceived(const QPixmap& pixmap) {
   if(!m_initialized || m_ended || m_closing || !m_frameTimeout.isActive() || pixmap.isNull()) return;
-  m_frameTimeout.start();
+  if(m_paused) {
+    m_paused = false;
+    m_chkFit->setEnabled(true);
+    m_chkFit->setChecked(m_restoreFit || isMaximized());
+    m_chkControl->setEnabled(m_mode==DesktopInput);
+    m_chkControl->setChecked(m_restoreControl && m_mode==DesktopInput);
+    if(!m_chkControl->isChecked()) m_lblStatus->setText(tr("화면 보기 전용"));
+  }
+  m_frameTimeout.start(10000);
   m_frames->setText(tr("수신 %1장").arg(++m_frameCount));
   m_canvas->setPixmap(pixmap);
 }
 
 void RemoteViewerWindow::onControlToggled(bool checked) {
-  const bool active = checked && m_mode == DesktopInput && !m_closing;
+  const bool active = checked && m_mode == DesktopInput && !m_paused && !m_ended && !m_closing;
   m_canvas->setControlEnabled(active);
   if (active) m_canvas->setFocus();
   if (m_mode == DesktopInput) m_lblStatus->setText(active ? tr("제어 중") : tr("화면 보기 전용"));

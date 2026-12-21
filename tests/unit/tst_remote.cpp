@@ -32,6 +32,9 @@ private slots:
   void subnetPolicyFailsClosed();
   void explicitConsentRequired();
   void viewerControlModes();
+  void desktopPauseRestoresOnlyPreviousMode();
+  void desktopPauseTimeoutAndDisconnect();
+  void desktopPauseRoundTrip();
   void endedViewerRequiresExplicitRetry();
   void authenticatedDisconnectReleasesSession();
   void remoteInputFailureNotice();
@@ -229,6 +232,101 @@ void TstRemote::authenticatedDisconnectReleasesSession() {
     server.stopServer();
     QCOMPARE(stopped.count(),i+1);
   }
+}
+
+void TstRemote::desktopPauseRestoresOnlyPreviousMode() {
+  QCOMPARE(REMOTE_DESKTOP_WAIT_MS,180000);
+  for(int scenario=0;scenario<3;++scenario) {
+    RemoteViewerWindow viewer("peer","Test");
+    auto* control=viewer.findChild<QCheckBox*>("desktopInput");
+    auto* canvas=viewer.findChild<RemoteCanvasWidget*>();
+    auto* status=viewer.findChild<QLabel*>("remoteStatus");
+    QVERIFY(control && canvas && status);
+    const quint8 mode=scenario==2 ? ViewOnly : DesktopInput;
+    QVERIFY(QMetaObject::invokeMethod(&viewer,"onInitInfoReceived",Qt::DirectConnection,
+        Q_ARG(quint32,800),Q_ARG(quint32,600),Q_ARG(quint8,mode)));
+    if(scenario==1) control->click();
+    QSignalSpy requests(&viewer,&RemoteViewerWindow::retryRequested);
+    for(int i=0;i<2;++i) {
+      QVERIFY(QMetaObject::invokeMethod(&viewer,"onDesktopPaused",Qt::DirectConnection));
+      QVERIFY(!canvas->isControlEnabled() && !control->isEnabled());
+      QVERIFY(status->text().contains("3분"));
+      QPixmap frame(320,180);
+      frame.fill(Qt::green);
+      QVERIFY(QMetaObject::invokeMethod(&viewer,"onFrameReceived",Qt::DirectConnection,Q_ARG(QPixmap,frame)));
+      QCOMPARE(canvas->isControlEnabled(),scenario==0);
+      QCOMPARE(control->isEnabled(),mode==DesktopInput);
+      QVERIFY(!viewer.sessionEnded());
+      QCOMPARE(requests.count(),0);
+    }
+  }
+}
+
+void TstRemote::desktopPauseTimeoutAndDisconnect() {
+  for(int i=0;i<2;++i) {
+    RemoteViewerWindow viewer("peer","Test");
+    QVERIFY(QMetaObject::invokeMethod(&viewer,"onInitInfoReceived",Qt::DirectConnection,
+        Q_ARG(quint32,800),Q_ARG(quint32,600),Q_ARG(quint8,DesktopInput)));
+    QVERIFY(QMetaObject::invokeMethod(&viewer,"onDesktopPaused",Qt::DirectConnection));
+    QVERIFY(QMetaObject::invokeMethod(&viewer,i ? "onDisconnected":"onFrameTimeout",Qt::DirectConnection));
+    QPixmap late(40,40);
+    late.fill(Qt::blue);
+    QVERIFY(QMetaObject::invokeMethod(&viewer,"onFrameReceived",Qt::DirectConnection,Q_ARG(QPixmap,late)));
+    QVERIFY(viewer.sessionEnded());
+    QVERIFY(!viewer.findChild<RemoteCanvasWidget*>()->isControlEnabled());
+    if(!i) QVERIFY(viewer.findChild<QLabel*>("remoteStatus")->text().contains("3분"));
+  }
+}
+
+void TstRemote::desktopPauseRoundTrip() {
+  RemoteServer server(new LoopbackTlsListener,nullptr);
+  QVERIFY(server.startServer());
+  connect(&server,&RemoteServer::clientConnected,&server,[&server]{server.m_frameTimer->stop();});
+  LoopbackRemoteClient client;
+  QSignalSpy init(&client,&RemoteClient::initInfoReceived);
+  QSignalSpy paused(&client,&RemoteClient::desktopPaused);
+  QSignalSpy frames(&client,&RemoteClient::frameReceived);
+  QSignalSpy stopped(&server,&RemoteServer::serverStopped);
+  client.connectToHost("127.0.0.1",server.serverPort(),server.sessionToken(),server.fingerprint());
+  QTRY_COMPARE(init.count(),1);
+  QImage image(64,64,QImage::Format_RGB32);
+  image.fill(Qt::green);
+  QByteArray jpeg;
+  QBuffer buffer(&jpeg);
+  QVERIFY(buffer.open(QIODevice::WriteOnly));
+  QVERIFY(image.save(&buffer,"JPG"));
+  RemoteFrameHeader header{64,64,quint32(jpeg.size())};
+  auto frame=QByteArray(reinterpret_cast<const char*>(&header),sizeof(header))+jpeg;
+  QVERIFY(!server.updateDesktop(false));
+  const auto deadline=server.m_desktopDeadline.deadline();
+  QVERIFY(!server.updateDesktop(false));
+  QCOMPARE(server.m_desktopDeadline.deadline(),deadline);
+  QTRY_COMPARE(paused.count(),1);
+  server.sendPacket(REMOTE_PKT_FRAME,frame);
+  server.sendPacket(REMOTE_PKT_RESUME,"wrong");
+  server.sendPacket(REMOTE_PKT_FRAME,frame);
+  QTest::qWait(100);
+  QCOMPARE(frames.count(),0);
+  QVERIFY(server.updateDesktop(true));
+  server.m_resuming=true;
+  server.sendPacket(REMOTE_PKT_RESUME,server.m_pauseId);
+  server.sendPacket(REMOTE_PKT_FRAME,frame);
+  QTRY_COMPARE(frames.count(),1);
+  QTRY_VERIFY(server.m_pauseId.isEmpty());
+  QCOMPARE(init.count(),1);
+  QCOMPARE(stopped.count(),0);
+  QVERIFY(client.isConnected());
+  QVERIFY(server.m_returnedToDesktop);
+  server.inputFailed("mouse-failed");
+  QTRY_COMPARE(init.count(),2);
+  QCOMPARE(init.last().at(2).toUInt(),quint32(ViewOnly));
+  QVERIFY(server.m_inputBlocked && client.isConnected());
+  QVERIFY(!server.updateDesktop(false));
+  QTRY_COMPARE(paused.count(),2);
+  server.m_desktopDeadline=QDeadlineTimer(0);
+  QVERIFY(!server.updateDesktop(true));
+  QCOMPARE(stopped.count(),1);
+  QVERIFY(!server.isClientConnected());
 }
 
 void TstRemote::viewerControlModes() {
