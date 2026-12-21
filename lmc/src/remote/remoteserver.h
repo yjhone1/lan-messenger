@@ -59,6 +59,7 @@ signals:
   void inputOutcome(const QString& outcome);
 
 private:
+  QByteArray m_closeReason;
   bool clickReported = false, keyReported = false;
 
 private slots:

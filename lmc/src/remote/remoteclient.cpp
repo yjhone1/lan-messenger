@@ -45,8 +45,12 @@ RemoteClient::RemoteClient(QObject* parent)
   auto* readTimer = new QTimer(this);
   readTimer->setSingleShot(true);
   readTimer->setInterval(8);
-  connect(m_socket, &QTcpSocket::readyRead, this, [readTimer] {
-    if(!readTimer->isActive()) readTimer->start();
+  connect(m_socket, &QTcpSocket::readyRead, this, [this,readTimer] {
+    // Tiny standalone control packets can be followed immediately by a TLS close.
+    if(m_receiveBuffer.isEmpty() && m_socket->bytesAvailable()<=256) {
+      readTimer->stop();
+      onReadyRead();
+    } else if(!readTimer->isActive()) readTimer->start();
   });
   connect(m_socket, &QTcpSocket::disconnected, readTimer, &QTimer::stop);
   connect(readTimer, &QTimer::timeout, this, &RemoteClient::onReadyRead);
@@ -107,7 +111,11 @@ void RemoteClient::onDisconnected() {
 
 void RemoteClient::onErrorOccurred(QAbstractSocket::SocketError socketError) {
   AdminAudit::record("remote", "error", m_socket->errorString());
-  Q_UNUSED(socketError);
+  if(socketError==QAbstractSocket::RemoteHostClosedError) {
+    // The TLS peer may close before the batched read timer handles its last packet.
+    if(m_socket->bytesAvailable() && allowedSocket()) onReadyRead();
+    return;
+  }
   emit connectionError(m_socket->errorString());
 }
 
@@ -224,7 +232,11 @@ void RemoteClient::processPacket(quint8 type, const QByteArray& payload) {
     break;
 
   case REMOTE_PKT_CLOSE:
-    disconnectFromHost();
+    if(payload=="input-failed")
+      emit connectionError(tr("대상 PC에서 입력을 처리하지 못해 화면 공유가 종료되었습니다."));
+    else if(payload=="encoding-failed")
+      emit connectionError(tr("대상 PC에서 화면을 전송 형식으로 변환하지 못했습니다."));
+    if(m_socket->state()==QAbstractSocket::ConnectedState) m_socket->disconnectFromHost();
     break;
 
   default:
