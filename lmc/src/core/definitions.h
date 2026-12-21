@@ -35,16 +35,16 @@
 #define IDA_COMPANY "lmc"
 #endif
 //	Canonical release version synchronized across CMake, NSIS, and C++ runtime.
-#define LMC_APP_VERSION "1.4.0.20"
+#define LMC_APP_VERSION "1.4.0.21"
 #ifndef LMC_FILE_VERSION
-#define LMC_FILE_VERSION 1,4,0,20
+#define LMC_FILE_VERSION 1,4,0,21
 #endif
 #ifndef IDA_VERSION
 #define IDA_VERSION LMC_APP_VERSION
 #endif
 #define IDA_DESCRIPTION "LAN Messenger is a free peer-to-peer messaging application for intra-network communication " \
                         "and does not require a server.\n"                                                            \
-                        "Version 1.4.0.20 adds Remote Desktop (password authentication, 192.168.0.0/16 only) under System Info, "   \
+                        "Version 1.4.0.21 adds Remote Desktop (password authentication and user approval, 192.168.0.0/16 only), "   \
                         "always-active OpenSourceCapture, and Peer-Only Utility Tab with 11 AI Agent Process Blockers (including OpenCode)."
 #define IDA_COPYRIGHT "Copyright (C) 2010-2016 Qualia Digital Solutions."
 #define IDA_CONTACT "lanmsngr@gmail.com"
