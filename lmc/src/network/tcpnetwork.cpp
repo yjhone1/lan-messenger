@@ -91,14 +91,12 @@ void lmcTcpNetwork::start(void) {
   lmcTrace::write("Starting TCP server");
   if(server->isListening()) return;
   int targetPort = requestedPort();
-  isRunning = server->listen(QHostAddress::AnyIPv4, targetPort);
-  if(!isRunning)
-    isRunning = server->listen(QHostAddress::Any, targetPort);
-  if(!isRunning && tcpPort == 0 && server->serverError() == QAbstractSocket::AddressInUseError) {
-    isRunning = server->listen(QHostAddress::AnyIPv4, 0);
-    if(!isRunning)
-      isRunning = server->listen(QHostAddress::Any, 0);
-  }
+  // A successful IPv6 bind cannot recover an occupied IPv4 listener.
+  const auto address = ipAddress.protocol() == QAbstractSocket::IPv6Protocol
+      ? QHostAddress::Any : QHostAddress::AnyIPv4;
+  isRunning = server->listen(address, targetPort);
+  if(!isRunning && tcpPort == 0 && server->serverError() == QAbstractSocket::AddressInUseError)
+    isRunning = server->listen(address, 0);
   if(isRunning) {
     int actualPort = server->serverPort();
     lmcTrace::write("TCP server listening on port " + QString::number(actualPort));
