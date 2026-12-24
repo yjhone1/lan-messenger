@@ -23,6 +23,11 @@
 
 
 #include <QDesktopServices>
+#include <QListWidget>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QVBoxLayout>
+#include "app/rosterrecovery.h"
 #include <QJsonObject>
 #include <QSet>
 #include <QTimer>
@@ -218,6 +223,101 @@ QJsonObject lmcMainWindow::rosterDiagnostics(const QList<User>& contacts) const 
   return {{"목록 불일치",mismatch},{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
           {"그룹에 없는 인원",int((discovered-listed).size())},
           {"목록 점검",mismatch ? "목록 복구 권장" : total==0 ? "표시 대상 없음 · 통신 상태 확인" : visible<total ? "접힌 그룹 확인" : "일치"}};
+}
+
+void lmcMainWindow::openRosterDialog(std::function<QList<User>()> getContacts,
+                                     std::function<QJsonObject()> network) {
+  if(auto* existing=findChild<QDialog*>("rosterDialog")) {
+    existing->showNormal();
+    existing->raise();
+    existing->activateWindow();
+    return;
+  }
+  auto* dialog=new QDialog(this);
+  dialog->setObjectName("rosterDialog");
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowTitle(tr("목록 복구"));
+  dialog->resize(480,480);
+  auto* layout=new QVBoxLayout(dialog);
+  auto* summary=new QLabel(dialog);
+  summary->setWordWrap(true);
+  layout->addWidget(summary);
+  auto* search=new QLineEdit(dialog);
+  search->setPlaceholderText(tr("이름 또는 IP 검색"));
+  search->setClearButtonEnabled(true);
+  layout->addWidget(search);
+  auto* list=new QListWidget(dialog);
+  layout->addWidget(list,1);
+  auto* empty=new QLabel(dialog);
+  empty->setObjectName("rosterEmpty");
+  empty->setTextFormat(Qt::PlainText);
+  empty->setWordWrap(true);
+  empty->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  layout->addWidget(empty,1);
+  auto* result=new QLabel(dialog);
+  result->setObjectName("rosterResult");
+  result->setWordWrap(true);
+  result->hide();
+  layout->addWidget(result);
+  auto* repair=new QPushButton(tr("목록 복구 및 다시 검색"),dialog);
+  repair->setAutoDefault(false);
+  layout->addWidget(repair);
+  const auto refresh=[this,summary,list,search,empty,getContacts,network,result,repair] {
+    const auto contacts=getContacts();
+    const auto stats=rosterDiagnostics(contacts);
+    if(repair->isEnabled() && (result->property("discovered").toInt()!=contacts.size() ||
+       result->property("placed").toInt()!=stats.value("그룹 배치 인원").toInt() ||
+       result->property("mismatch").toBool()!=stats.value("목록 불일치").toBool())) result->hide();
+    summary->setText(tr("발견 %1명 · 그룹 배치 %2명 · 펼친 목록 %3명\n%4")
+        .arg(contacts.size()).arg(stats.value("그룹 배치 인원").toInt())
+        .arg(stats.value("현재 펼친 목록 인원").toInt()).arg(stats.value("목록 점검").toString()));
+    const auto selected=list->currentItem()?list->currentItem()->data(Qt::UserRole).toString():QString();
+    const int scroll=list->verticalScrollBar()->value();
+    list->clear();
+    for(const auto& user:contacts) {
+      const auto text=user.name+"    "+user.address;
+      if(!text.contains(search->text().trimmed(),Qt::CaseInsensitive)) continue;
+      auto* row=new QListWidgetItem(text,list);
+      row->setData(Qt::UserRole,user.id);
+      if(user.id==selected) list->setCurrentItem(row);
+    }
+    list->verticalScrollBar()->setValue(scroll);
+    list->setVisible(list->count()>0);
+    empty->setVisible(list->count()==0);
+    if(contacts.isEmpty()) empty->setText(RosterRecovery::emptyDetails(network()));
+    else if(!list->count()) empty->setText(tr("검색 조건에 맞는 사용자가 없습니다. 이름이나 IP 검색어를 지워 보세요."));
+  };
+  connect(list,&QListWidget::itemActivated,dialog,[this,getContacts](QListWidgetItem* row) {
+    QString id=row->data(Qt::UserRole).toString();
+    for(const auto& user:getContacts())
+      if(user.id==id) { emit chatStarting(&id); return; }
+  });
+  connect(repair,&QPushButton::clicked,dialog,[this,dialog,repair,search,refresh,getContacts,result] {
+    repair->setEnabled(false);
+    result->setText(tr("목록을 복구하고 대화 상대를 다시 검색하고 있습니다."));
+    result->show();
+    search->clear();
+    emit recoverContacts();
+    refresh();
+    QTimer::singleShot(2000,dialog,[this,repair,refresh,getContacts,result] {
+      refresh();
+      const auto contacts=getContacts();
+      const auto stats=rosterDiagnostics(contacts);
+      result->setProperty("discovered",int(contacts.size()));
+      result->setProperty("placed",stats.value("그룹 배치 인원").toInt());
+      result->setProperty("mismatch",stats.value("목록 불일치").toBool());
+      result->setText(contacts.isEmpty() ? tr("재검색 결과 · 현재 발견된 사용자가 없습니다.") :
+          stats.value("목록 불일치").toBool() ? tr("복구 후에도 사용자 목록이 일치하지 않습니다.") :
+          tr("복구 후 확인 · 발견 %1명과 그룹 배치가 일치합니다.").arg(contacts.size()));
+      repair->setEnabled(true);
+    });
+  });
+  connect(search,&QLineEdit::textChanged,dialog,refresh);
+  auto* timer=new QTimer(dialog);
+  connect(timer,&QTimer::timeout,dialog,refresh);
+  timer->start(2000);
+  refresh();
+  dialog->show();
 }
 
 void lmcMainWindow::addUser(User* pUser,bool silent) {
@@ -799,8 +899,7 @@ void lmcMainWindow::createMainMenu(void) {
                                               QKeySequence(static_cast<int>(Qt::CTRL) | static_cast<int>(Qt::Key_J)));
 #endif
   pToolsMenu->addSeparator();
-  pToolsMenu->addAction(tr("전체 사용자 보기 · 목록 점검…"),this,&lmcMainWindow::showAllContacts);
-  pToolsMenu->addAction(tr("목록 복구 및 다시 검색"),this,&lmcMainWindow::recoverContacts);
+  pToolsMenu->addAction(tr("목록 복구"),this,&lmcMainWindow::showAllContacts);
   pToolsMenu->addSeparator();
   settingsAction = ActionHelper::createAction(pToolsMenu, "&Preferences", this,
                                               &lmcMainWindow::traySettingsAction_triggered,

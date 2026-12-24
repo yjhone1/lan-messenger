@@ -34,6 +34,7 @@
 #include "security/aiagentblocker.h"
 #include "security/agentcatalog.h"
 #include <QLineEdit>
+#include <QListWidget>
 #include <QDialogButtonBox>
 #include "core/settings.h"
 #include "core/stdlocation.h"
@@ -577,6 +578,53 @@ private slots:
     for(int i=0;i<10;++i) poll(true);
     QCOMPARE(runs,2);
     QCOMPARE(AdminAudit::recent().last().toObject().value("result").toString(),QString("failure"));
+  }
+  void unifiedRosterDialogExplainsEmptyAndFilteredLists() {
+    lmcMainWindow window;
+    QList<User> users;
+    QJsonObject network{{"현재어댑터","Test adapter"},{"현재IP","192.168.1.20"},
+                        {"실제TCP수신포트",50000},{"실제UDP",QJsonObject{{"수신소켓바인딩",false}}},
+                        {"UDP포트점검",QJsonObject{{"현재 상태","자동 재시도 중"},{"오류 구분","접근 거부"},{"오류 포트",50123}}}};
+    QSignalSpy repairs(&window,&lmcMainWindow::recoverContacts);
+    auto open=[&]{window.openRosterDialog([&]{return users;},[&]{return network;});};
+    open();
+    open();
+    QCOMPARE(window.findChildren<QDialog*>("rosterDialog").size(),1);
+    auto* dialog=window.findChild<QDialog*>("rosterDialog");
+    QVERIFY(dialog);
+    QCOMPARE(dialog->windowTitle(),QString("목록 복구"));
+    auto* info=dialog->findChild<QLabel*>("rosterEmpty");
+    auto* result=dialog->findChild<QLabel*>("rosterResult");
+    auto* search=dialog->findChild<QLineEdit*>();
+    auto* list=dialog->findChild<QListWidget*>();
+    auto* repair=dialog->findChild<QPushButton*>();
+    QVERIFY(info && result && search && list && repair);
+    QCOMPARE(repairs.count(),0);
+    QVERIFY(!info->isHidden() && list->isHidden());
+    QVERIFY(info->text().contains("UDP 수신 불가"));
+    QVERIFY(info->text().contains("50123번 · 접근 거부"));
+    QVERIFY(info->text().contains("Test adapter"));
+    QVERIFY(info->text().contains("192.168.1.20"));
+    network["실제UDP"]=QJsonObject{{"수신소켓바인딩",true},{"수신소켓포트",50000}};
+    QTRY_VERIFY(info->text().contains("정확한 미발견 원인은 확인되지 않았습니다"));
+    QVERIFY(!info->text().contains("접근 거부"));
+    repair->click();
+    QCOMPARE(repairs.count(),1);
+    QTRY_VERIFY(result->text().contains("발견된 사용자가 없습니다"));
+    QVERIFY(!result->text().contains("일치합니다"));
+    users.append(User("one","","192.168.1.21","Sales",statusCode[0],GRP_DEFAULT_ID,-1,"","","0"));
+    window.rebuildContacts({Group(GRP_DEFAULT_ID,GRP_DEFAULT)},users);
+    search->setText("missing");
+    QVERIFY(info->text().contains("검색 조건"));
+    QVERIFY(!info->text().contains("통신 점검"));
+    QVERIFY(result->isHidden());
+    repair->click();
+    QCOMPARE(repairs.count(),2);
+    QVERIFY(search->text().isEmpty());
+    QCOMPARE(list->count(),1);
+    QVERIFY(!list->isHidden() && info->isHidden());
+    QTRY_VERIFY(result->text().contains("발견 1명과 그룹 배치가 일치합니다"));
+    dialog->close();
   }
   void zeroContactsChecksConnectivityAndRateLimitsRediscovery() {
     lmcSettings settings;

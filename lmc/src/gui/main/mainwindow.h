@@ -26,6 +26,7 @@
 #define MAINWINDOW_H
 
 #include <QWidget>
+#include <functional>
 #include <QSystemTrayIcon>
 #include <QMenuBar>
 #include <QMenu>
@@ -63,6 +64,7 @@ public:
   void addUser(User* pUser,bool silent=false);
   void rebuildContacts(QList<Group> groups,QList<User> contacts,bool expand=true);
   QJsonObject rosterDiagnostics(const QList<User>& contacts) const;
+  void openRosterDialog(std::function<QList<User>()> contacts,std::function<QJsonObject()> network);
   void updateUser(User* pUser);
   void removeUser(QString* lpszUserId);
   void receiveMessage(MessageType type, QString* lpszUserId, XmlMessage* pMessage);

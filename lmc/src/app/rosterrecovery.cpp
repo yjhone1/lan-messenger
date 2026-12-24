@@ -62,6 +62,37 @@ QString RosterRecovery::emptyStatus(const QJsonObject& network) {
       : "수신 포트 열림 · 최근 1분 검색 신호 없음, 상대 실행 및 네트워크 확인";
 }
 
+QString RosterRecovery::emptyDetails(const QJsonObject& network) {
+  const auto adapter=network.value("현재어댑터").toString();
+  const auto ip=network.value("현재IP").toString();
+  const auto udp=network.value("실제UDP").toObject();
+  const int tcp=network.value("실제TCP수신포트").toInt();
+  const bool bound=udp.value("수신소켓바인딩").toBool();
+  const auto last=QDateTime::fromString(network.value("마지막검색신호_UTC").toString(),Qt::ISODate);
+  QStringList lines;
+  lines << "통신 점검" << emptyStatus(network) << "";
+  lines << "네트워크 어댑터 · "+(adapter.isEmpty()?QStringLiteral("미확인"):adapter)
+        << "IP 주소 · "+(ip.isEmpty()?QStringLiteral("미확인"):ip);
+  for(const auto& protocol:QStringList{"UDP","TCP"}) {
+    const bool listening=protocol=="UDP"?bound:tcp>0;
+    const auto info=network.value(protocol+"포트점검").toObject();
+    if(listening) {
+      const int port=protocol=="UDP"?udp.value("수신소켓포트").toInt():tcp;
+      lines << protocol+" · 수신 중"+(port>0?QString(" (%1)").arg(port):QString());
+    } else {
+      lines << protocol+" · "+info.value("현재 상태").toString("수신 불가");
+      if(info.value("현재 상태").toString()=="자동 재시도 중" && !info.contains("복구 UTC") && info.contains("오류 구분"))
+        lines << QString("  %1번 · %2").arg(info.value("오류 포트").toInt()).arg(info.value("오류 구분").toString());
+    }
+  }
+  lines << "마지막 검색 신호 · "+(last.isValid()?last.toLocalTime().toString("yyyy-MM-dd HH:mm:ss"):QStringLiteral("이번 실행 중 수신 기록 없음")) << "";
+  if(adapter.isEmpty() || ip.isEmpty()) lines << "유선 또는 Wi-Fi 연결과 IP 할당 상태를 확인하세요.";
+  else if(!bound || !tcp) lines << "수신 포트 상태를 확인하세요. 메신저가 자동으로 다시 연결을 시도합니다.";
+  else if(network.value("인식한사용자수").toInt()>0) lines << "오프라인 상태의 사용자는 이 목록에 표시되지 않습니다.";
+  else lines << "정확한 미발견 원인은 확인되지 않았습니다. 상대 PC의 메신저 실행 여부와 양쪽의 네트워크 및 UDP 포트 설정을 확인하세요.";
+  return lines.join('\n');
+}
+
 void RosterRecovery::saveEmpty() {
   if(m_mode==Mode::Simulation) return;
   lmcSettings settings;

@@ -10,6 +10,7 @@ public:
   enum class Mode { Live, Simulation };
   explicit RosterRecovery(Mode mode=Mode::Live);
   static QString emptyStatus(const QJsonObject& network);
+  static QString emptyDetails(const QJsonObject& network);
   void monitorEmpty(bool empty,const QJsonObject& network,const std::function<void()>& rediscover);
   QJsonObject diagnostics() const;
   void check(const QJsonObject& stats, bool connected, const std::function<void()>& repair);
