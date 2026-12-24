@@ -351,6 +351,13 @@ void ManagementDialog::showDiagnostics(const QString& target,const QJsonObject& 
   const auto repair=connection.value("목록 자동 복구").toObject();
   data["rosterSummary"]=connection.contains("목록 자동 복구")
       ? repair.value("결과").toString(tr("자동 복구 기록 없음")) : tr("점검 자료 없음");
+  const auto totals=connection.value("목록 복구 통계").toObject();
+  if(!totals.isEmpty()) {
+    const auto prefix=connection.value("표시 대상 인원").toInt(-1)==0 && connection.value("그룹 배치 인원").toInt(-1)==0
+        ? tr("0명 · ")+connection.value("목록 점검").toString() : data.value("rosterSummary").toString();
+    data["rosterSummary"]=prefix+tr(" · 성공 %1 / 실패 %2 / 중단 %3").arg(totals.value("성공").toInt())
+        .arg(totals.value("실패").toInt()).arg(totals.value("중단").toInt());
+  }
   data["portSummary"]=!available ? tr("점검 자료 없음") : issues.isEmpty() ? tr("포트 오류 기록 없음") : issues.join(" / ");
   data["verifiedUtc"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
   m_observations[target]=data;

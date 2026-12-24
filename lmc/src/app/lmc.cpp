@@ -96,12 +96,16 @@ lmcCore::lmcCore(void) {
   connect(pMainWindow, &lmcMainWindow::remoteStarting, this, &lmcCore::startRemoteDesktop);
   connect(pMainWindow,&lmcMainWindow::recoverContacts,this,&lmcCore::rebuildRoster);
   connect(&m_rosterTimer,&QTimer::timeout,this,[this] {
-    if(!pMessaging->isConnected()) { m_rosterRecovery.interrupt(); return; }
     // Do not invalidate tree items during a drag or a nested group editor.
     if(QApplication::mouseButtons()!=Qt::NoButton || QApplication::activePopupWidget() ||
        QApplication::activeModalWidget()) return;
     const auto stats=pMainWindow->rosterDiagnostics(pMessaging->visibleContacts());
-    m_rosterRecovery.check(stats,true,[this]{ rebuildRoster(); });
+    const bool empty=stats.value("표시 대상 인원").toInt()==0 && stats.value("그룹 배치 인원").toInt()==0;
+    if(empty || stats.value("표시 대상 인원").toInt()>0)
+      m_rosterRecovery.monitorEmpty(empty,empty?pMessaging->connectionDiagnostics():QJsonObject{},[this] {
+        if(pMessaging->isConnected()) pMessaging->update();
+      });
+    m_rosterRecovery.check(stats,pMessaging->isConnected(),[this]{ rebuildRoster(); });
   });
   connect(pMainWindow,&lmcMainWindow::showAllContacts,this,&lmcCore::showAllContacts);
   connect(pMainWindow, &lmcMainWindow::groupUpdated, this, &lmcCore::updateGroup);
