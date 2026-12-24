@@ -23,6 +23,8 @@
 
 
 #include "userinfowindow.h"
+#include "app/rosterrecovery.h"
+#include "gui/main/mainwindow.h"
 #include "capture/capturewindow.h"
 #include <QFrame>
 #include <QTextCursor>
@@ -33,6 +35,7 @@
 #include <QMessageBox>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
 #include "security/terminationdiagnostics.h"
 
 namespace {
@@ -41,6 +44,68 @@ QString reportTime(const QString& text) {
   if(!date.isValid() || date.timeSpec() == Qt::LocalTime) return text.isEmpty() ? QStringLiteral("정보 없음") : text;
   return date.toOffsetFromUtc(9 * 3600).toString("yyyy-MM-dd HH:mm:ss 'KST'");
 }
+QString rosterReport(const QJsonObject& snapshot,const QString& name) {
+  const auto c=snapshot.value("목록연결설정점검").toObject();
+  const auto d=c.value("목록 복구 통계").toObject();
+  const auto latest=c.value("목록 자동 복구").toObject();
+  const auto empty=d.value("최근 0명 점검").toObject();
+  QString html="<h2>대화 상대 목록 점검</h2><p>"+name.toHtmlEscaped()+" · "+
+      reportTime(snapshot.value("조회시각_UTC").toString()).toHtmlEscaped()+"</p>";
+  const QString table="<table border='1' cellspacing='0' cellpadding='5' width='100%'>";
+  html+=table;
+  const auto row=[&](const QString& label,const QString& value) {
+    html+="<tr><th align='left'>"+label.toHtmlEscaped()+"</th><td>"+value.toHtmlEscaped()+"</td></tr>";
+  };
+  for(const auto& key:QStringList{"목록 점검","표시 대상 인원","그룹 배치 인원","현재 펼친 목록 인원","그룹에 없는 인원"})
+    row(key,c.value(key).toVariant().toString());
+  row("어댑터 / IP",c.value("현재어댑터").toString()+" / "+c.value("현재IP").toString());
+  for(const auto& protocol:QStringList{"UDP","TCP"}) {
+    const auto info=c.value(protocol+"포트점검").toObject();
+    row(protocol+" 수신",info.value("현재 상태").toString("정보 없음")+" "+info.value("현재 수신 포트").toVariant().toString());
+  }
+  row("검색 신호 수신 횟수",c.value("검색신호수신횟수").toVariant().toString());
+  row("마지막 검색 신호",reportTime(c.value("마지막검색신호_UTC").toString()));
+  row("최근 자동 복구",latest.value("결과").toString(c.contains("목록 자동 복구")?"기록 없음":"자료 없음"));
+  if(d.isEmpty()) return html+"</table><p>통계와 0명 점검 자료가 없습니다. 대상 PC의 버전을 확인하세요.</p>";
+  if(!empty.isEmpty()) {
+    row("최근 0명 점검",reportTime(empty.value("점검 UTC").toString())+" · "+empty.value("진단").toString());
+    if(empty.contains("재검색 UTC")) row("자동 재검색",reportTime(empty.value("재검색 UTC").toString()));
+    if(empty.contains("재발견 UTC")) row("다시 발견한 시각",reportTime(empty.value("재발견 UTC").toString()));
+  }
+  html+="</table><p>수신 포트가 열려 있어도 다른 PC와 통신되는지는 확정할 수 없습니다.</p>";
+  html+=QString("<h3>자동 복구 누적 · 성공 %1건 / 실패 %2건 / 중단 %3건</h3>")
+      .arg(d.value("성공").toInt()).arg(d.value("실패").toInt()).arg(d.value("중단").toInt());
+  html+="<p>통계 기능 적용 이후의 실제 자동 복구만 집계합니다. 모의시험과 0명 재검색은 제외합니다.</p>";
+  html+="<h3>복구 이력 · 최근 20건</h3>";
+  const auto history=d.value("이력").toArray();
+  if(history.isEmpty()) return html+"완료된 복구 이력이 없습니다.";
+  html+=table+"<tr><th>오류 시각 / 구분</th><th>복구 전</th><th>복구 후</th><th>결과 / 재점검 시각</th></tr>";
+  for(const auto& item:history) {
+    const auto h=item.toObject();
+    const auto field=[&](const QString& key){return h.value(key).toString("—").toHtmlEscaped();};
+    html+="<tr><td>"+reportTime(h.value("오류 UTC").toString()).toHtmlEscaped()+"<br>"+field("오류 구분")+
+        "</td><td>"+field("복구 전")+"</td><td>"+field("복구 후")+"</td><td>"+field("결과")+"<br>"+
+        reportTime(h.value("점검 UTC").toString()).toHtmlEscaped()+"</td></tr>";
+  }
+  return html+"</table>";
+}
+
+QString simulateRoster() {
+  // A separate, hidden tree exercises the same comparison, repair and verification paths.
+  lmcMainWindow tree;
+  RosterRecovery trial(RosterRecovery::Mode::Simulation);
+  const QList<Group> groups{Group(GRP_DEFAULT_ID,GRP_DEFAULT)};
+  QList<User> users;
+  for(int i=1;i<=3;++i)
+    users.append(User(QString::number(i),"","","Test",statusCode[0],GRP_DEFAULT_ID,-1,"","","0"));
+  tree.rebuildContacts(groups,users.mid(0,2));
+  for(int i=0;i<3;++i)
+    trial.check(tree.rosterDiagnostics(users),true,[&]{ tree.rebuildContacts(groups,users); });
+  const auto result=trial.report();
+  return QString("관리자 PC 모의시험 · %1\n%2 → %3").arg(result.value("결과").toString("판정 불가"),
+      result.value("복구 전").toString(),result.value("복구 후").toString());
+}
+
 QString reportLabel(const QString& value) {
   static const QMap<QString, QString> labels = {
     {"agent-daily", "AI 일일 검사"}, {"agent-enforcement", "AI 주기 차단"}, {"checked", "검사 완료"}, {"received", "알림 수신"}, {"delivered", "알림 전달 확인"}, {"enabled", "켜짐"}, {"disabled", "꺼짐"}, {"admin-auth", "관리자 인증"}, {"verified", "검증 성공"}, {"rejected", "인증 거부"}, {"challenge-failed", "인증 준비 실패"}, {"source-denied", "요청 주소 거부"}, {"network", "통신"}, {"admin", "관리자"}, {"agent", "AI 에이전트"}, {"agents", "AI 에이전트"},
@@ -328,12 +393,35 @@ void lmcUserInfoWindow::init(bool adminPages) {
       QTextDocument document;
       QTextCursor cursor(&document);
       cursor.insertHtml(m_adminReport->toHtml()); cursor.insertBlock();
+      cursor.insertHtml(m_rosterReport->toHtml()); cursor.insertBlock();
       cursor.insertHtml(m_terminationReport->toHtml());
       saveAdminView(parentWidget() ? parentWidget() : this, m_reportSession, document.toHtml(), m_savedSnapshot);
     });
   };
   addSave(adminLayout, adminTab, "adminDiagnosticsSave");
   ui.tabWidget->addTab(adminTab, tr("관리자 상태 조회"));
+  auto* rosterTab=new QWidget(ui.tabWidget);
+  auto* rosterLayout=new QVBoxLayout(rosterTab);
+  auto* actions=new QHBoxLayout();
+  auto* inspect=new QPushButton(tr("지금 목록 점검"),rosterTab);
+  inspect->setObjectName("rosterCheckNow");
+  auto* simulate=new QPushButton(tr("목록 복구 모의시험"),rosterTab);
+  simulate->setObjectName("rosterSimulate");
+  actions->addWidget(inspect);
+  actions->addWidget(simulate);
+  rosterLayout->addLayout(actions);
+  auto* trial=new QLabel(tr("지금 점검은 선택한 PC를 인증 조회합니다. 모의시험은 관리자 PC에서 가상 사용자로만 실행합니다."),rosterTab);
+  trial->setObjectName("rosterTrialResult");
+  trial->setWordWrap(true);
+  trial->setTextFormat(Qt::PlainText);
+  rosterLayout->addWidget(trial);
+  connect(simulate,&QPushButton::clicked,this,[trial]{trial->setText(simulateRoster());});
+  m_rosterReport=new QTextBrowser(rosterTab);
+  m_rosterReport->setObjectName("rosterReport");
+  m_rosterReport->setOpenLinks(false);
+  m_rosterReport->setOpenExternalLinks(false);
+  rosterLayout->addWidget(m_rosterReport);
+  ui.tabWidget->addTab(rosterTab,tr("목록 점검"));
   auto* terminationTab = new QWidget(ui.tabWidget);
   auto* terminationLayout = new QVBoxLayout(terminationTab);
   auto* terminationRefresh = new QPushButton(tr("관리자 인증 후 종료 점검 기록 조회 / 새로고침"), terminationTab);
@@ -351,6 +439,10 @@ void lmcUserInfoWindow::init(bool adminPages) {
     emit adminDiagnosticsRequested(&m_targetUserId);
   };
   connect(m_adminRefresh, &QPushButton::clicked, this, requestDiagnostics);
+  connect(inspect,&QPushButton::clicked,this,[this,requestDiagnostics] {
+    if(m_targetUserId.isEmpty()) { m_rosterReport->setPlainText(tr("온라인 PC를 먼저 선택하십시오.")); return; }
+    requestDiagnostics();
+  });
   connect(terminationRefresh, &QPushButton::clicked, this, requestDiagnostics);
   setUIText();
 }
@@ -443,6 +535,7 @@ void lmcUserInfoWindow::showAdminDiagnostics(const QString& target, const QJsonO
   if(target != m_targetUserId || !m_adminDetails) return;
   m_adminDetails->setPlainText(QString::fromUtf8(QJsonDocument(snapshot).toJson(QJsonDocument::Indented)));
   m_adminReport->setHtml(diagnosticReport(snapshot, userInfo));
+  m_rosterReport->setHtml(rosterReport(snapshot,userInfo.data(XN_NAME)));
   m_terminationReport->setHtml(terminationReport(snapshot));
   m_adminViews->setCurrentIndex(0);
   if(width() < 900) resize(900, qMax(height(), 640));
@@ -461,13 +554,14 @@ void lmcUserInfoWindow::clearAdminDiagnostics(const QString& text) {
   m_savedSnapshot = {};
   if(m_adminDetails) m_adminDetails->setPlainText(text);
   if(m_adminReport) m_adminReport->setPlainText(text);
+  if(m_rosterReport) m_rosterReport->setPlainText(text);
   if(m_terminationReport) m_terminationReport->setPlainText(text);
   if(m_adminViews) m_adminViews->setCurrentIndex(0);
 }
 
 void lmcUserInfoWindow::moveAdminPages(QTabWidget* destination) {
   // The existing report renderer remains the owner of authentication/session state.
-  // Only the two report pages are reparented into the administrator console.
+  // Only the report pages are reparented into the administrator console.
   auto* agents = findChild<QPushButton*>("agentManagementButton");
   if(agents) agents->hide();
   if(auto* duplicateSave=findChild<QPushButton*>("terminationDiagnosticsSave")) duplicateSave->hide();

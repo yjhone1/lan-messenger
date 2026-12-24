@@ -121,6 +121,9 @@ QJsonObject lmcCore::adminSnapshot() const {
   connection["목록 자동 복구"]=m_rosterRecovery.report();
   const auto roster=pMainWindow->rosterDiagnostics(pMessaging->visibleContacts());
   for(auto it=roster.begin();it!=roster.end();++it) connection.insert(it.key(),it.value());
+  connection["목록 복구 통계"]=m_rosterRecovery.diagnostics();
+  if(roster.value("표시 대상 인원").toInt()==0 && roster.value("그룹 배치 인원").toInt()==0)
+    connection["목록 점검"]=RosterRecovery::emptyStatus(connection);
   return {{"조회시각_UTC", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
       {"메신저연결", pMessaging->isConnected()}, {"수신가능", pMessaging->canReceive()},
       {"에이전트감시동작", AiAgentBlocker::instance()->monitoring()},

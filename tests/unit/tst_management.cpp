@@ -34,6 +34,7 @@
 #include "security/aiagentblocker.h"
 #include "security/agentcatalog.h"
 #include <QLineEdit>
+#include <QListWidget>
 #include <QDialogButtonBox>
 #include "core/settings.h"
 #include "core/stdlocation.h"
@@ -577,6 +578,145 @@ private slots:
     for(int i=0;i<10;++i) poll(true);
     QCOMPARE(runs,2);
     QCOMPARE(AdminAudit::recent().last().toObject().value("result").toString(),QString("failure"));
+  }
+  void unifiedRosterDialogExplainsEmptyAndFilteredLists() {
+    lmcMainWindow window;
+    QList<User> users;
+    QJsonObject network{{"현재어댑터","Test adapter"},{"현재IP","192.168.1.20"},
+                        {"실제TCP수신포트",50000},{"실제UDP",QJsonObject{{"수신소켓바인딩",false}}},
+                        {"UDP포트점검",QJsonObject{{"현재 상태","자동 재시도 중"},{"오류 구분","접근 거부"},{"오류 포트",50123}}}};
+    QSignalSpy repairs(&window,&lmcMainWindow::recoverContacts);
+    auto open=[&]{window.openRosterDialog([&]{return users;},[&]{return network;});};
+    open();
+    open();
+    QCOMPARE(window.findChildren<QDialog*>("rosterDialog").size(),1);
+    auto* dialog=window.findChild<QDialog*>("rosterDialog");
+    QVERIFY(dialog);
+    QCOMPARE(dialog->windowTitle(),QString("목록 복구"));
+    auto* info=dialog->findChild<QLabel*>("rosterEmpty");
+    auto* result=dialog->findChild<QLabel*>("rosterResult");
+    auto* search=dialog->findChild<QLineEdit*>();
+    auto* list=dialog->findChild<QListWidget*>();
+    auto* repair=dialog->findChild<QPushButton*>();
+    QVERIFY(info && result && search && list && repair);
+    QCOMPARE(repairs.count(),0);
+    QVERIFY(!info->isHidden() && list->isHidden());
+    QVERIFY(info->text().contains("UDP 수신 불가"));
+    QVERIFY(info->text().contains("50123번 · 접근 거부"));
+    QVERIFY(info->text().contains("Test adapter"));
+    QVERIFY(info->text().contains("192.168.1.20"));
+    network["실제UDP"]=QJsonObject{{"수신소켓바인딩",true},{"수신소켓포트",50000}};
+    QTRY_VERIFY(info->text().contains("정확한 미발견 원인은 확인되지 않았습니다"));
+    QVERIFY(!info->text().contains("접근 거부"));
+    repair->click();
+    QCOMPARE(repairs.count(),1);
+    QTRY_VERIFY(result->text().contains("발견된 사용자가 없습니다"));
+    QVERIFY(!result->text().contains("일치합니다"));
+    users.append(User("one","","192.168.1.21","Sales",statusCode[0],GRP_DEFAULT_ID,-1,"","","0"));
+    window.rebuildContacts({Group(GRP_DEFAULT_ID,GRP_DEFAULT)},users);
+    search->setText("missing");
+    QVERIFY(info->text().contains("검색 조건"));
+    QVERIFY(!info->text().contains("통신 점검"));
+    QVERIFY(result->isHidden());
+    repair->click();
+    QCOMPARE(repairs.count(),2);
+    QVERIFY(search->text().isEmpty());
+    QCOMPARE(list->count(),1);
+    QVERIFY(!list->isHidden() && info->isHidden());
+    QTRY_VERIFY(result->text().contains("발견 1명과 그룹 배치가 일치합니다"));
+    dialog->close();
+  }
+  void zeroContactsChecksConnectivityAndRateLimitsRediscovery() {
+    lmcSettings settings;
+    settings.remove("EmptyRoster");
+    RosterRecovery monitor;
+    int searches=0;
+    QJsonObject network;
+    const auto poll=[&]{monitor.monitorEmpty(true,network,[&]{++searches;});};
+    const auto last=[&]{return monitor.diagnostics().value("최근 0명 점검").toObject();};
+    poll();
+    QVERIFY(last().value("진단").toString().contains("어댑터"));
+    network["현재IP"]="192.168.10.21";
+    network["현재어댑터"]="LAN";
+    network["실제TCP수신포트"]=50000;
+    poll();
+    QVERIFY(last().value("진단").toString().contains("UDP 수신 불가"));
+    network["실제TCP수신포트"]=0;
+    network["실제UDP"]=QJsonObject{{"수신소켓바인딩",true}};
+    poll();
+    QVERIFY(last().value("진단").toString().contains("TCP 수신 불가"));
+    network["실제TCP수신포트"]=50000;
+    QVERIFY(RosterRecovery::emptyStatus(network).contains("검색 신호 없음"));
+    network["마지막검색신호_UTC"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    QVERIFY(RosterRecovery::emptyStatus(network).contains("검색 신호 수신"));
+    poll();
+    QCOMPARE(searches,0);
+    QTRY_VERIFY_WITH_TIMEOUT((poll(),searches==1),13000);
+    poll(); poll();
+    QCOMPARE(searches,1);
+    QVERIFY(last().contains("재검색 UTC"));
+    monitor.monitorEmpty(false,{},[]{});
+    QVERIFY(last().contains("재발견 UTC"));
+    QCOMPARE(RosterRecovery().diagnostics().value("최근 0명 점검").toObject(),last());
+  }
+  void rosterHistoryIsBoundedAndTotalsPersist() {
+    lmcSettings settings;
+    settings.remove("RosterRecovery");
+    RosterRecovery monitor;
+    const QJsonObject broken{{"목록 불일치",true},{"표시 대상 인원",3},{"그룹 배치 인원",2}};
+    const QJsonObject fixed{{"목록 불일치",false},{"표시 대상 인원",3},{"그룹 배치 인원",3}};
+    const auto attempt=[&](QJsonObject after) {
+      monitor.check(broken,true,[]{});
+      monitor.check(broken,true,[]{});
+      monitor.check(after,true,[]{});
+    };
+    for(int i=0;i<21;++i) attempt(fixed);
+    attempt({{"표시 대상 인원",0},{"그룹 배치 인원",0}});
+    attempt(broken);
+    const auto saved=RosterRecovery().diagnostics();
+    QCOMPARE(saved.value("성공").toInt(),21);
+    QCOMPARE(saved.value("실패").toInt(),1);
+    QCOMPARE(saved.value("중단").toInt(),1);
+    const auto history=saved.value("이력").toArray();
+    QCOMPARE(history.size(),20);
+    QVERIFY(history.first().toObject().value("결과").toString().contains("실패"));
+    QVERIFY(history.at(1).toObject().value("결과").toString().contains("중단"));
+  }
+  void rosterConsoleSeparatesSimulationAndAuthenticatedInspection() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    auto* trial=dialog.findChild<QPushButton*>("rosterSimulate");
+    auto* inspect=dialog.findChild<QPushButton*>("rosterCheckNow");
+    auto* result=dialog.findChild<QLabel*>("rosterTrialResult");
+    auto* report=dialog.findChild<QTextBrowser*>("rosterReport");
+    QVERIFY(trial && inspect && result && report);
+    QSignalSpy requests(&dialog,&ManagementDialog::diagnosticsRequested);
+    const auto saved=RosterRecovery().diagnostics();
+    const auto before=AdminAudit::recent();
+    trial->click();
+    QVERIFY(result->text().contains("성공"));
+    QVERIFY(result->text().contains("그룹 배치 2명"));
+    QVERIFY(result->text().contains("그룹 배치 3명"));
+    QCOMPARE(RosterRecovery().diagnostics(),saved);
+    QCOMPARE(AdminAudit::recent(),before);
+    inspect->click();
+    QCOMPARE(requests.count(),0);
+    User peer; peer.id="roster-peer"; peer.name="Sample"; peer.address="192.168.10.53";
+    dialog.setPeers({peer});
+    auto* table=dialog.findChild<QTableWidget*>("managementPeers");
+    table->selectRow(0);
+    inspect->click();
+    QCOMPARE(requests.count(),1);
+    QCOMPARE(requests.first().first().toString(),peer.id);
+    const QJsonObject event{{"결과","<audit-test>"},{"복구 전","3/2"},{"복구 후","3/3"}};
+    const QJsonObject totals{{"성공",12},{"실패",2},{"중단",1},{"이력",QJsonArray{event}}};
+    const QJsonObject network{{"목록 복구 통계",totals},{"표시 대상 인원",0},{"그룹 배치 인원",0},{"목록 점검","UDP 수신 불가"}};
+    dialog.showDiagnostics(peer.id,{{"목록연결설정점검",network}});
+    QVERIFY(report->toPlainText().contains("성공 12건"));
+    QVERIFY(report->toPlainText().contains("<audit-test>"));
+    QVERIFY(report->toPlainText().contains("UDP 수신 불가"));
+    QVERIFY(table->item(0,8)->text().contains("실패 2"));
+    dialog.setPeers({});
+    QVERIFY(!report->toPlainText().contains("성공 12건"));
   }
   void automaticRosterNeedsNoRegistrationAndRetainsDepartedPeers() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
