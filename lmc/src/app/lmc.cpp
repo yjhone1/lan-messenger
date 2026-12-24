@@ -53,6 +53,9 @@ lmcCore::lmcCore(void) {
   connect(dailyDelivery,&QTimer::timeout,this,&lmcCore::flushAgentDailyReports);
   dailyDelivery->start();
   connect(pMessaging, &lmcMessaging::messageReceived, this, &lmcCore::receiveMessage);
+  connect(pMessaging, &lmcMessaging::portNotice, this, [this](const QString& message, bool recovered) {
+    showTrayMessage(TM_Connection,message,tr("LAN Messenger 포트 점검"),recovered ? TMI_Info : TMI_Warning);
+  }, Qt::QueuedConnection);
   connect(pMessaging, &lmcMessaging::connectionStateChanged, this, &lmcCore::connectionStateChanged);
   connect(pMessaging,&lmcMessaging::receivedFileComplete,this,[this](const QString& sender,const QString& path,const QString& name){
     if(!allowedRemotePeer(sender) || !ManagedPc::validInstallerName(name))return;
@@ -150,15 +153,8 @@ void lmcCore::init(const QString& szCommandArgs) {
 bool lmcCore::start(void) {
   lmcTrace::write("Application started");
   pMessaging->start();
-
-  if(pMessaging->isConnected() && !pMessaging->canReceive()) {
-    showPortConflictMessage();
-    //	stop the application
-    stop();
-    return false;
-  }
-
   pMainWindow->start();
+  if(!pMessaging->isConnected()) pMainWindow->connectionStateChanged(false);
 
   pTimer = new QTimer(this);
   connect(pTimer, &QTimer::timeout, this, &lmcCore::timer_timeout);
@@ -507,10 +503,6 @@ void lmcCore::connectionStateChanged(void) {
   if(pBroadcastWindow)
     pBroadcastWindow->connectionStateChanged(connected);
 
-  if(pMessaging->isConnected() && !pMessaging->canReceive()) {
-    showPortConflictMessage();
-    exitApp();
-  }
 }
 
 void lmcCore::showTransfers(void) {
@@ -1089,20 +1081,6 @@ QStringList lmcCore::showSelectContacts(QWidget* parent, uint caps, QStringList*
   return selectedContacts;
 }
 
-void lmcCore::showPortConflictMessage(void) {
-  lmcTrace::write("Startup: port conflict detected, showing message and stopping");
-  //	show message box
-  QMessageBox msgBox;
-  msgBox.setWindowTitle(lmcStrings::appName());
-  msgBox.setWindowIcon(QIcon(IDR_APPICON));
-  msgBox.setIcon(QMessageBox::Critical);
-  QString msg = tr("A port address conflict has been detected. %1 will close now.");
-  msgBox.setText(msg.arg(lmcStrings::appName()));
-  QString detail = tr("%1 cannot start because another application is using the port "
-                      "configured for use with %2.");
-  msgBox.setDetailedText(detail.arg(lmcStrings::appName(), lmcStrings::appName()));
-  msgBox.exec();
-}
 
 void lmcCore::startRemoteDesktop(QString* id) {
   if(!id || id->isEmpty())return;

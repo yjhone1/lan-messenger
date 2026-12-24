@@ -191,6 +191,85 @@ private slots:
     QCOMPARE(network.findChildren<MsgStream*>().size(),0);
     network.stop();
   }
+  void excludedPortRangesAreOnlyReportedForMatchingPorts() {
+    const QString ranges="   50000  50059   *\r\n  51000  51020\r\n";
+    QCOMPARE(PortDiagnostics::excludedRange(ranges,50000),QString("50000–50059"));
+    QCOMPARE(PortDiagnostics::excludedRange(ranges,50059),QString("50000–50059"));
+    QCOMPARE(PortDiagnostics::excludedRange(ranges,50060),QString("해당 없음"));
+    QCOMPARE(PortDiagnostics::excludedRange("error",50000),QString("확인 불가"));
+  }
+  void udpConflictRecoversWithoutRestartingTcp() {
+    QUdpSocket blocker;
+    QVERIFY(blocker.bind(QHostAddress(QHostAddress::AnyIPv4),quint16(0),QAbstractSocket::DontShareAddress));
+    const int port=blocker.localPort();
+    XmlMessage init;
+    QString value=QString::number(port);
+    init.addData(XN_ARGUDPPORT,value);
+    lmcSettings local;
+    const auto previous=local.value(IDS_TCPPORT);
+    local.setValue(IDS_TCPPORT,QString::number(freePort())); local.sync();
+    lmcNetwork network; network.init(&init);
+    if(previous.isValid()) local.setValue(IDS_TCPPORT,previous);
+    else local.remove(IDS_TCPPORT);
+    local.sync();
+    if(!network.isConnected) QSKIP("No network adapter");
+    QSignalSpy notices(&network,&lmcNetwork::portNotice);
+    QSignalSpy changes(&network,&lmcNetwork::connectionStateChanged);
+    network.start();
+    QVERIFY(network.isConnected);
+    QVERIFY(!network.canReceive);
+    const auto tcp=network.tcpServerPort();
+    QVERIFY(tcp>0);
+    const auto report=[&network]{return network.diagnostics().value("UDP포트점검").toObject();};
+    QCOMPARE(report().value("오류 포트").toInt(),port);
+    QCOMPARE(report().value("현재 상태").toString(),QString("자동 재시도 중"));
+    QCOMPARE(notices.count(),1);
+    blocker.close();
+    QTRY_VERIFY_WITH_TIMEOUT(network.canReceive,10000);
+    QCOMPARE(network.tcpServerPort(),tcp);
+    QCOMPARE(changes.count(),1);
+    QCOMPARE(notices.count(),2);
+    QCOMPARE(report().value("재시도 횟수").toInt(),1);
+    QCOMPARE(report().value("현재 수신 포트").toInt(),port);
+    QVERIFY(report().contains("복구 UTC"));
+    network.stop();
+    PortDiagnostics history("UDP");
+    QCOMPARE(history.report(0,false).value("오류 포트").toInt(),port);
+    QVERIFY(history.report(0,false).contains("복구 UTC"));
+  }
+  void fixedTcpConflictRecoversWhileUdpRemainsBound() {
+    QTcpServer blocker;
+    QVERIFY(blocker.listen(QHostAddress::AnyIPv4,0));
+    const int port=blocker.serverPort();
+    QUdpSocket reservation;
+    QVERIFY(reservation.bind(QHostAddress(QHostAddress::AnyIPv4),quint16(0)));
+    QString udp=QString::number(reservation.localPort());
+    reservation.close();
+    XmlMessage init;
+    init.addData(XN_ARGUDPPORT,udp);
+    lmcSettings local;
+    const auto previous=local.value(IDS_TCPPORT);
+    local.setValue(IDS_TCPPORT,QString::number(port)); local.sync();
+    lmcNetwork network; network.init(&init);
+    if(previous.isValid()) local.setValue(IDS_TCPPORT,previous);
+    else local.remove(IDS_TCPPORT);
+    local.sync();
+    if(!network.isConnected) QSKIP("No network adapter");
+    QSignalSpy notices(&network,&lmcNetwork::portNotice);
+    network.start();
+    QVERIFY(network.canReceive);
+    QVERIFY(!network.isConnected);
+    QCOMPARE(network.diagnostics().value("TCP포트점검").toObject().value("오류 포트").toInt(),port);
+    QTRY_VERIFY_WITH_TIMEOUT(network.diagnostics().value("TCP포트점검").toObject().value("재시도 횟수").toInt()>0,10000);
+    QCOMPARE(notices.count(),1);
+    QVERIFY(network.canReceive);
+    blocker.close();
+    QTRY_VERIFY_WITH_TIMEOUT(network.isConnected,10000);
+    QCOMPARE(network.tcpServerPort(),port);
+    QVERIFY(network.canReceive);
+    QCOMPARE(notices.count(),2);
+    network.stop();
+  }
   void recoveryRequestsAreCoalescedAndStoppedNetworksStayStopped() {
     lmcSettings local;
     QUdpSocket reservation;

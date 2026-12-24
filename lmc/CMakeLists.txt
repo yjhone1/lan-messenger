@@ -71,6 +71,7 @@ add_library(lmc_core STATIC
     src/messaging/messagingproc.cpp
     src/network/netstreamer.cpp
     src/network/network.cpp
+    src/network/portdiagnostics.cpp
     src/network/resumemonitor.cpp
     src/network/resumemonitor.h
     src/gui/widgets/qmessagebrowser.cpp
@@ -161,6 +162,7 @@ add_library(lmc_core STATIC
     src/messaging/messaging.h
     src/network/netstreamer.h
     src/network/network.h
+    src/network/portdiagnostics.h
     src/gui/widgets/qmessagebrowser.h
     src/app/resource.h
     src/core/settings.h
@@ -233,7 +235,7 @@ if(UNIX)
 endif()
 
 if(WIN32)
-    target_link_libraries(lmc_core PUBLIC user32 advapi32 wevtapi psapi wtsapi32 crypt32 shell32 version)
+    target_link_libraries(lmc_core PUBLIC user32 advapi32 wevtapi psapi wtsapi32 iphlpapi crypt32 shell32 version)
 endif()
 
 add_executable(lmc WIN32

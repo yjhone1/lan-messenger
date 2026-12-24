@@ -133,7 +133,6 @@ private:
   void showChatRoomWindow(lmcChatRoomWindow* chatRoomWindow, bool show, bool alert = false, bool add = false);
   void showPublicChatWindow(bool show, bool alert = false, bool open = false);
   QStringList showSelectContacts(QWidget* parent, uint caps, QStringList* excludeList);
-  void showPortConflictMessage(void);
 
   lmcSettings* pSettings;
   QTimer* pTimer;

@@ -89,7 +89,8 @@ void lmcTcpNetwork::init(int nPort) {
 
 void lmcTcpNetwork::start(void) {
   lmcTrace::write("Starting TCP server");
-  int targetPort = tcpPort > 0 ? tcpPort : IDS_TCPPORT_LEGACY_VAL;
+  if(server->isListening()) return;
+  int targetPort = requestedPort();
   isRunning = server->listen(QHostAddress::AnyIPv4, targetPort);
   if(!isRunning)
     isRunning = server->listen(QHostAddress::Any, targetPort);
@@ -101,9 +102,8 @@ void lmcTcpNetwork::start(void) {
   if(isRunning) {
     int actualPort = server->serverPort();
     lmcTrace::write("TCP server listening on port " + QString::number(actualPort));
-  } else {
-    lmcTrace::write("TCP server listening failed " + server->errorString());
   }
+  // PortDiagnostics records failures once per incident.
 }
 
 void lmcTcpNetwork::stop(void) {
@@ -313,7 +313,7 @@ void lmcTcpNetwork::setIPAddress(const QString& szAddress) {
 }
 
 int lmcTcpNetwork::serverPort(void) const {
-  if(!isRunning)
+  if(!isRunning || !server->isListening())
     return 0;
   int actualPort = server->serverPort();
   return actualPort > 0 ? actualPort : tcpPort;

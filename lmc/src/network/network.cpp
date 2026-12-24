@@ -50,6 +50,8 @@ lmcNetwork::lmcNetwork(QObject* parent)
   m_resumeMonitor = new ResumeMonitor(this);
   m_recoveryTimer = new QTimer(this);
   m_recoveryTimer->setSingleShot(true);
+  m_portRetry.setSingleShot(true);
+  connect(&m_portRetry,&QTimer::timeout,this,&lmcNetwork::retryListeners);
   connect(m_resumeMonitor, &ResumeMonitor::recoveryRequested, this, &lmcNetwork::requestRecovery);
   connect(m_recoveryTimer, &QTimer::timeout, this, &lmcNetwork::rebuildConnection);
 }
@@ -65,7 +67,7 @@ void lmcNetwork::init(XmlMessage* pInitParams) {
   lmcTrace::write("Network initialized");
 
   pSettings = new lmcSettings();
-  isConnected = getIPAddress();
+  m_adapterReady = isConnected = getIPAddress();
 
   lmcTrace::write("Network interface selected: " + (networkInterface.isValid() ? networkInterface.humanReadableName() : "None") +
                   "\nIP address obtained: " + (ipAddress.isEmpty() ? "NULL" : ipAddress) +
@@ -100,19 +102,49 @@ void lmcNetwork::start(void) {
 
   pUdpNetwork->setCrypto(pCrypto);
   pTcpNetwork->setCrypto(pCrypto);
-  if(isConnected) {
+  if(m_adapterReady) {
     pUdpNetwork->setMulticastInterface(networkInterface);
     pUdpNetwork->setIPAddress(ipAddress, subnetMask);
-    pUdpNetwork->start();
     pTcpNetwork->setIPAddress(ipAddress);
-    pTcpNetwork->start();
-    canReceive = pUdpNetwork->canReceive;
+    startListeners();
   }
   m_resumeMonitor->start();
 }
 
+void lmcNetwork::startListeners() {
+  // Preserve working streams, transfers and discovery while repairing only failed listeners.
+  auto notify=[this](const QString& message,bool recovered) {
+    if(!message.isEmpty()) emit portNotice(message,recovered);
+  };
+  if(!pUdpNetwork->listening()) {
+    pUdpNetwork->start();
+    const int port=pUdpNetwork->receivePort();
+    if(pUdpNetwork->canReceive) notify(m_udpStatus.recovered(port),true);
+    else notify(m_udpStatus.failure(port,pUdpNetwork->receiveError(),pUdpNetwork->receiveErrorText()),false);
+  }
+  if(!pTcpNetwork->serverPort()) {
+    pTcpNetwork->start();
+    const int actual=pTcpNetwork->serverPort();
+    if(actual) notify(m_tcpStatus.recovered(actual),true);
+    else notify(m_tcpStatus.failure(pTcpNetwork->requestedPort(),pTcpNetwork->listenError(),pTcpNetwork->listenErrorText()),false);
+  }
+  canReceive = pUdpNetwork->listening();
+  // With only UDP reception down, outbound announcements can still elicit TCP replies.
+  isConnected = pTcpNetwork->serverPort()>0;
+  if(!canReceive || !isConnected) m_portRetry.start(5000);
+  else m_portRetry.stop();
+}
+
+void lmcNetwork::retryListeners() {
+  if(!m_running || m_rebuilding || !m_adapterReady || m_recoveryTimer->isActive()) return;
+  const bool online=isConnected, receiving=canReceive;
+  startListeners();
+  if(online!=isConnected || (isConnected && !receiving && canReceive)) emit connectionStateChanged();
+}
+
 void lmcNetwork::stop(void) {
   m_running = false;
+  m_portRetry.stop();
   m_recoveryTimer->stop();
   m_resumeMonitor->stop();
   if(pTimer) pTimer->stop();
@@ -199,8 +231,9 @@ void lmcNetwork::timer_timeout(void) {
   const QString previous = interfaceName + "/" + ipAddress + "/" + subnetMask;
   const bool adapterReady = getIPAddress(false);
   const bool changed = previous != interfaceName + "/" + ipAddress + "/" + subnetMask;
-  const bool needsRepair = changed || adapterReady != isConnected || (adapterReady && (!canReceive || pTcpNetwork->serverPort() == 0));
-  if(needsRepair && (changed || QDateTime::currentMSecsSinceEpoch() - m_lastRepair >= 5000)) rebuildConnection();
+  if(changed || adapterReady!=m_adapterReady) rebuildConnection();
+  else if(adapterReady && !m_portRetry.isActive() &&
+          (!pUdpNetwork->listening() || !pTcpNetwork->serverPort())) retryListeners();
 }
 
 void lmcNetwork::requestRecovery(const QString& reason) {
@@ -213,6 +246,7 @@ void lmcNetwork::requestRecovery(const QString& reason) {
 void lmcNetwork::rebuildConnection() {
   if(!m_running || m_rebuilding) return;
   m_rebuilding = true;
+  m_portRetry.stop();
   m_lastRepair = QDateTime::currentMSecsSinceEpoch();
   const bool wasConnected = isConnected;
   isConnected = false; canReceive = false;
@@ -220,16 +254,15 @@ void lmcNetwork::rebuildConnection() {
   pUdpNetwork->stop();
   pTcpNetwork->stop();
   pCrypto->clearSessions();
-  if(getIPAddress(false)) {
+  m_adapterReady = getIPAddress(false);
+  if(m_adapterReady) {
     pUdpNetwork->setMulticastInterface(networkInterface);
     pUdpNetwork->setIPAddress(ipAddress, subnetMask);
     pUdpNetwork->settingsChanged(); // Rebuild subnet broadcast targets, not accumulated old addresses.
-    pUdpNetwork->start();
-    pTcpNetwork->setIPAddress(ipAddress); pTcpNetwork->start();
-    canReceive = pUdpNetwork->canReceive;
-    isConnected = canReceive && pTcpNetwork->serverPort() > 0;
+    pTcpNetwork->setIPAddress(ipAddress);
+    startListeners();
   }
-  AdminAudit::record("network", isConnected ? "recovered" : "retry", isConnected ? "통신 소켓 재생성 완료. 상대방 재검색 시작" : "네트워크 준비 대기. 자동 재시도 예정");
+  AdminAudit::record("network", isConnected && canReceive ? "recovered" : "retry", isConnected && canReceive ? "통신 소켓 재생성 완료. 상대방 재검색 시작" : "네트워크 준비 대기. 자동 재시도 예정");
   if(isConnected) emit connectionStateChanged();
   m_rebuilding = false;
 }
@@ -483,6 +516,8 @@ QJsonObject lmcNetwork::diagnostics() const {
       {"저장설정", saved}, {"실제프로토콜", pCrypto->isLegacyCompatibility() ? "Legacy v1.0" : "Strict v3.0"},
       {"실제TCP수신포트", pTcpNetwork->serverPort()},
       {"실제UDP", pUdpNetwork->diagnostics()},
+      {"UDP포트점검",m_udpStatus.report(pUdpNetwork->listening()?pUdpNetwork->receivePort():0,m_running && m_adapterReady)},
+      {"TCP포트점검",m_tcpStatus.report(pTcpNetwork->serverPort(),m_running && m_adapterReady)},
       {"현재IP", ipAddress}, {"현재서브넷", subnetMask},
       {"현재어댑터", networkInterface.humanReadableName()},
       {"검색신호수신횟수", double(m_discoveryCount)}, {"마지막검색신호_UTC", m_lastDiscoveryUtc},

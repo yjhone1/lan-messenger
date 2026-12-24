@@ -57,8 +57,8 @@ void lmcUdpNetwork::init(int nPort) {
 }
 
 void lmcUdpNetwork::start(void) {
-  //	start receiving datagrams
-  canReceive = startReceiving();
+  if(!listening()) pUdpReceiver->close();
+  canReceive = listening() || startReceiving();
   isRunning = true;
 }
 
@@ -191,7 +191,7 @@ bool lmcUdpNetwork::startReceiving(void) {
     return true;
   }
 
-  lmcTrace::write("Failed");
+  lmcTrace::write("Failed: " + pUdpReceiver->errorString());
   return false;
 }
 

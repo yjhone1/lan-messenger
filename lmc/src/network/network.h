@@ -36,6 +36,7 @@
 #include "core/settings.h"
 #include "messaging/xmlmessage.h"
 #include "resumemonitor.h"
+#include "portdiagnostics.h"
 #include <QJsonObject>
 
 class lmcNetwork : public QObject {
@@ -74,6 +75,7 @@ public:
 
 signals:
   void connectionStateChanged(void);
+  void portNotice(const QString& message, bool recovered);
   void broadcastReceived(DatagramHeader* pHeader, QString* lpszData);
   void newConnection(QString* lpszUserId, QString* lpszAddress);
   void connectionLost(QString* lpszUserId);
@@ -92,6 +94,11 @@ private slots:
 
 private:
   void rebuildConnection();
+  void startListeners();
+  void retryListeners();
+  QTimer m_portRetry;
+  bool m_adapterReady = false;
+  PortDiagnostics m_udpStatus{"UDP"}, m_tcpStatus{"TCP"};
   bool getIPAddress(bool verbose = true);
   bool getIPAddress(QNetworkInterface* pNetworkInterface, QNetworkAddressEntry* pAddressEntry);
   bool getNetworkInterface(QNetworkInterface* pNetworkInterface);

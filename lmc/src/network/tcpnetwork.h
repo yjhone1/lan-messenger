@@ -29,6 +29,7 @@
 #include <QTcpSocket>
 #include <QTcpServer>
 #include "core/shared.h"
+#include "core/settings.h"
 #include "netstreamer.h"
 #include "core/crypto.h"
 
@@ -53,6 +54,9 @@ public:
   void settingsChanged(void);
   void setIPAddress(const QString& szAddress);
   int serverPort(void) const;
+  int requestedPort() const { return tcpPort > 0 ? tcpPort : IDS_TCPPORT_LEGACY_VAL; }
+  QAbstractSocket::SocketError listenError() const { return server->serverError(); }
+  QString listenErrorText() const { return server->errorString(); }
   QHostAddress connectedLocalAddress(const QString& peer) const;
   QHostAddress connectedPeerAddress(const QString& peer) const;
 
