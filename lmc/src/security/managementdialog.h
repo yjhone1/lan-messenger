@@ -3,8 +3,10 @@
 #include <QDialog>
 #include <QJsonObject>
 #include <QMap>
+#include <QSet>
 #include "core/shared.h"
 #include "adminviewsession.h"
+#include "peerhistory.h"
 class QTableWidget;
 class QLabel;
 class QTextBrowser;
@@ -29,6 +31,8 @@ public:
   void scheduleRemoteCheck(const QString& peer);
   void remotePending(const QString& peer);
   void setPeers(const QList<User>& peers);
+  void restorePeers(const PeerHistory& history) { m_history=history; }
+  void showDiagnostics(const QString& target,const QJsonObject& snapshot);
   void result(const QString& target, quint64 generation, const QJsonObject& data);
   void status(const QString& target, quint64 generation, const QString& text);
   InstalledProgramsView* programsView() const {
@@ -78,6 +82,9 @@ private:
   QLabel* m_credentialStatus;
   QTabWidget* m_tabs;
   QSpinBox* m_delay;
+  PeerHistory m_history;
+  QLineEdit* m_search;
+  QSet<QString> m_returned;
   QMap<QString, User> m_online;
   QJsonObject m_observations; // Per-window authenticated results; never used to populate the roster.
   QString m_target, m_approvedHash, m_approvedName;

@@ -86,7 +86,7 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
       else agentManagementResult(target, result);
     } else if(m_adminAuth.authorize(local, local, action, nonce,
         AdminAuth::proof(key, AdminAuth::context(local, local, action, nonce)))) {
-      if(m_management && action == "diagnostics") m_management->diagnosticsView()->showAdminDiagnostics(target, adminSnapshot());
+      if(m_management && action == "diagnostics") m_management->showDiagnostics(target, adminSnapshot());
     } else if(m_management) {
       m_management->diagnosticsView()->adminDiagnosticsStatus(target, tr("인증 실패: 로컬 관리자 비밀번호 설정을 확인하십시오."));
     }
@@ -117,6 +117,9 @@ QJsonObject lmcCore::adminSnapshot() const {
   const auto map = AiAgentBlocker::instance()->policy();
   for(auto it = map.constBegin(); it != map.constEnd(); ++it)
     policy[it.key()] = it.value() ? "허용" : "차단";
+  auto connection=pMessaging->connectionDiagnostics();
+  const auto roster=pMainWindow->rosterDiagnostics(pMessaging->visibleContacts());
+  for(auto it=roster.begin();it!=roster.end();++it) connection.insert(it.key(),it.value());
   return {{"조회시각_UTC", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
       {"메신저연결", pMessaging->isConnected()}, {"수신가능", pMessaging->canReceive()},
       {"에이전트감시동작", AiAgentBlocker::instance()->monitoring()},
@@ -126,7 +129,7 @@ QJsonObject lmcCore::adminSnapshot() const {
       {"현재에이전트정책_종료성공과는별개", policy},
       {"최근운영기록_최대200개", AdminAudit::recent()},
       {"종료원인점검", TerminationDiagnostics::snapshot()},
-      {"목록연결설정점검", pMessaging->connectionDiagnostics()},
+      {"목록연결설정점검", connection},
       {"암호화라이브러리점검", cryptoDiagnostics()},
       {"안내", "읽기 전용입니다. 차단 성공/실패와 오류는 category/result/detail을 확인하십시오. Linux의 차단 성공은 SIGTERM 전달 성공이며 실제 종료와는 다를 수 있습니다."}};
 }
@@ -323,7 +326,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(m_management && adminViewCurrent(*peer,pending.action,generation)) {
       if(snapshot.isEmpty()) m_management->diagnosticsView()->adminDiagnosticsStatus(*peer,
           tr("인증 실패 또는 응답 검증 실패: 대상 PC의 관리자 비밀번호 및 상대방 설정을 확인하십시오."));
-      else m_management->diagnosticsView()->showAdminDiagnostics(*peer, snapshot);
+      else m_management->showDiagnostics(*peer, snapshot);
     }
   }
 }

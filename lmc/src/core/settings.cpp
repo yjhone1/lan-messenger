@@ -410,29 +410,41 @@ bool lmcSettings::migrateSettings(const QString& configFile) {
     settings.endArray();
 
     QSettings groupSettings(StdLocation::groupFile(), QSettings::IniFormat);
-    groupSettings.beginWriteArray(IDS_GROUPHDR);
-    QHashIterator<QString, QString> it(groupIdHash);
-    int count = 0;
-    while(it.hasNext()) {
-      groupSettings.setArrayIndex(count);
-      it.next();
-      groupSettings.setValue(IDS_GROUP, it.key());
-      groupSettings.setValue(IDS_GROUPNAME, it.value());
-      count++;
+    // A reinstall may leave group.cfg intact but recreate preferences without a version.
+    // A valid, separate roster takes precedence over the legacy preferences.
+    const int stored=groupSettings.beginReadArray(IDS_GROUPHDR);
+    bool hasGroups=false;
+    for(int index=0;index<stored && !hasGroups;++index) {
+      groupSettings.setArrayIndex(index);
+      hasGroups=!groupSettings.value(IDS_GROUP).toString().trimmed().isEmpty() &&
+                !groupSettings.value(IDS_GROUPNAME).toString().trimmed().isEmpty();
     }
     groupSettings.endArray();
+    if(!hasGroups) {
+      groupSettings.beginWriteArray(IDS_GROUPHDR);
+      QHashIterator<QString, QString> it(groupIdHash);
+      int count = 0;
+      while(it.hasNext()) {
+        groupSettings.setArrayIndex(count);
+        it.next();
+        groupSettings.setValue(IDS_GROUP, it.key());
+        groupSettings.setValue(IDS_GROUPNAME, it.value());
+        count++;
+      }
+      groupSettings.endArray();
 
-    groupSettings.beginWriteArray(IDS_GROUPMAPHDR);
-    QMapIterator<QString, QString> i(userGroupMap);
-    count = 0;
-    while(i.hasNext()) {
-      groupSettings.setArrayIndex(count);
-      i.next();
-      groupSettings.setValue(IDS_USER, i.key());
-      groupSettings.setValue(IDS_GROUP, i.value());
-      count++;
+      groupSettings.beginWriteArray(IDS_GROUPMAPHDR);
+      QMapIterator<QString, QString> i(userGroupMap);
+      count = 0;
+      while(i.hasNext()) {
+        groupSettings.setArrayIndex(count);
+        i.next();
+        groupSettings.setValue(IDS_USER, i.key());
+        groupSettings.setValue(IDS_GROUP, i.value());
+        count++;
+      }
+      groupSettings.endArray();
     }
-    groupSettings.endArray();
   }
   //	End of migration to 1.2.25
 

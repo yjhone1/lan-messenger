@@ -2,6 +2,8 @@
 #include "managementdialog.h"
 #include "terminationdiagnostics.h"
 #include <QDateTime>
+#include <QTextDocument>
+#include <QScrollBar>
 #include "gui/contacts/userinfowindow.h"
 #include "agentmanagerdialog.h"
 #include "agentdailymonitor.h"
@@ -88,11 +90,15 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   auto* left = new QWidget(split);
   auto* leftLayout = new QVBoxLayout(left);
   auto* search = new QLineEdit(left);
+  m_search=search;
   search->setPlaceholderText(tr("이름·IP 검색"));
   leftLayout->addWidget(search);
-  m_peers = new QTableWidget(0, 6, left);
+  m_peers = new QTableWidget(0, 8, left);
   m_peers->setObjectName("managementPeers");
-  m_peers->setHorizontalHeaderLabels({tr("대화명 / PC명"), tr("IP"), tr("버전"), tr("목록 상태"), tr("마지막 인증 조회"), tr("업데이트 확인")});
+  m_peers->setHorizontalHeaderLabels({tr("대화명 / PC명"), tr("IP"), tr("버전"), tr("목록 상태"), tr("마지막 인증 조회"), tr("업데이트 확인"),tr("마지막 발견 (현지 시각)"),tr("최근 포트 오류 (인증 조회)")});
+  m_peers->setColumnWidth(3,165);
+  m_peers->setColumnWidth(6,165);
+  m_peers->setColumnWidth(7,310);
   m_peers->setSelectionBehavior(QAbstractItemView::SelectRows);
   m_peers->setSelectionMode(QAbstractItemView::SingleSelection);
   m_peers->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -179,7 +185,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   button(discoveries,tr("선택한 발견 PC의 AI 설정 열기"),[this]{
     const int row=m_dailyReports->currentRow();if(row<0||!m_dailyReports->item(row,0))return;
     const auto id=m_dailyReports->item(row,0)->data(Qt::UserRole).toString();
-    for(int i=0;i<m_peers->rowCount();++i)if(m_peers->item(i,0)->data(Qt::UserRole).toString()==id){m_peers->selectRow(i);m_tabs->setCurrentWidget(m_agentPage);m_status->setText(tr("대상 PC를 선택했습니다. AI 설정에서 비밀번호로 조회한 뒤 차단을 지정하십시오."));return;}
+    for(int i=0;i<m_peers->rowCount();++i)if(m_online.contains(id) && m_peers->item(i,0)->data(Qt::UserRole).toString()==id){m_peers->selectRow(i);m_tabs->setCurrentWidget(m_agentPage);m_status->setText(tr("대상 PC를 선택했습니다. AI 설정에서 비밀번호로 조회한 뒤 차단을 지정하십시오."));return;}
     m_status->setText(tr("현재 대화 상대 목록에 없는 PC입니다. 대상 PC가 연결된 뒤 다시 선택하십시오."));
   });
   auto* credentials=page(tr("대상 비밀번호"));
@@ -259,48 +265,97 @@ void ManagementDialog::setPeers(const QList<User>& peers) {
   if(m_expired)
     return;
   refreshDailyReports();
+  const auto previous=m_online;
+  const auto known=m_history.rows();
+  QSet<QString> moved;
   m_online.clear();
-  for(const auto& user : peers)
-    if(RemoteAccess::allowedAddress(QHostAddress(user.address)))
-      m_online[user.id] = user;
-  renderPeers();
-  if(!m_target.isEmpty() && !m_online.contains(m_target)) {
+  for(const auto& user : peers) {
+    if(!PeerHistory::visible(user)) continue;
+    if(previous.contains(user.id) && previous.value(user.id).address!=user.address) moved.insert(user.id);
+    if(moved.contains(user.id)) m_returned.insert(user.id);
+    m_online[user.id]=user;
+    m_history.remember(user);
+  }
+  for(const auto& id:known.keys()) if(!m_online.contains(id)) m_returned.insert(id);
+  for(auto it=previous.cbegin();it!=previous.cend();++it)
+    if(!m_online.contains(it.key()) || moved.contains(it.key())) m_observations.remove(it.key());
+  if(!m_target.isEmpty() && (!m_online.contains(m_target) || moved.contains(m_target))) {
     // Discovery can change during a modal editor. Invalidate results without deleting its parent.
     m_diagnostics->adminDiagnosticsStatus(m_target,tr("대상이 대화 상대 목록에서 사라졌습니다. 다시 발견된 뒤 조회하십시오."));
     if(m_agents) { m_agents->setStatus(tr("대상 PC 연결 끊김")); m_agents->setEnabled(false); }
     ++m_auxGeneration;
     m_target.clear();
+    m_targetPassword->clear(); m_credentialStatus->clear();
+    m_authStatus->setText(tr("연결 끊김 · 재연결 후 인증 필요"));
     clearResults();
     m_programs->setTarget({});
     XmlMessage empty; m_diagnostics->setInfo(&empty);
-    m_status->setText(tr("대상 PC 연결 끊김 · 종료 여부 확인 불가. 다시 발견되면 선택하여 점검하세요."));
+    m_status->setText(tr("연결이 끊겼거나 주소가 변경되었습니다. 재연결 후 대상을 다시 선택하여 인증하세요."));
   }
+  renderPeers();
 }
 void ManagementDialog::renderPeers() {
   const auto previous = m_target;
   QSignalBlocker block(m_peers);
-  const QStringList ids = m_online.keys();
+  m_peers->setCurrentCell(-1,-1);
+  const int scroll=m_peers->verticalScrollBar()->value();
+  const auto history=m_history.rows();
+  QStringList ids = m_online.keys();
+  for(const auto& id:history.keys()) if(!m_online.contains(id)) ids.append(id);
   m_peers->setRowCount(ids.size());
   int selectedRow = -1;
   for(int r = 0; r < ids.size(); ++r) {
     const auto id = ids[r];
     const auto stored = m_observations.value(id).toObject();
-    const auto user = m_online.value(id);
-    QStringList values{user.name, user.address, user.version, tr("대화 상대 목록에 있음"), stored.value("verifiedUtc").toString(), stored.value("updateState").toString()};
+    const auto row=history.value(id).toObject();
+    const bool online=m_online.contains(id);
+    const auto seen=QDateTime::fromString(row.value("seen").toString(),Qt::ISODate).toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
+    const auto state=!online ? tr("오프라인 · 원인 미확인") :
+        m_returned.contains(id) ? tr("재발견 · 인증 조회 필요") : tr("대화 상대 목록에 있음");
+    QStringList values{row.value("name").toString(),row.value("ip").toString(),row.value("version").toString(),
+        state,stored.value("verifiedUtc").toString(),stored.value("updateState").toString(),seen,
+        online ? stored.value("portSummary").toString(tr("관리자 상태 조회에서 확인")) : tr("재연결 후 확인")};
+    const auto query=m_search->text();
+    m_peers->setRowHidden(r,!values[0].contains(query,Qt::CaseInsensitive) && !values[1].contains(query,Qt::CaseInsensitive));
     for(int c = 0; c < values.size(); ++c) {
       auto* item = new QTableWidgetItem(values[c]);
       item->setData(Qt::UserRole, id);
+      item->setToolTip(Qt::convertFromPlainText(values[c]));
+      if(!online) item->setFlags(Qt::NoItemFlags);
       m_peers->setItem(r, c, item);
     }
-    if(id == previous)
+    if(online && id == previous)
       selectedRow = r;
   }
   if(selectedRow >= 0)
     m_peers->selectRow(selectedRow);
+  m_peers->verticalScrollBar()->setValue(scroll);
+}
+void ManagementDialog::showDiagnostics(const QString& target,const QJsonObject& snapshot) {
+  if(m_expired || target!=m_target || !m_online.contains(target)) return;
+  m_diagnostics->showAdminDiagnostics(target,snapshot);
+  const auto connection=snapshot.value("목록연결설정점검").toObject();
+  QStringList issues;
+  bool available=false;
+  for(const auto& protocol:QStringList{"UDP","TCP"}) {
+    const auto info=connection.value(protocol+"포트점검").toObject();
+    if(info.isEmpty()) continue;
+    available=true;
+    if(info.contains("오류 포트"))
+      issues.append(QString("%1 %2 · %3 · %4").arg(protocol).arg(info.value("오류 포트").toInt())
+          .arg(info.value("오류 구분").toString(),info.contains("복구 UTC") ? tr("복구 기록 있음") : tr("복구 기록 없음")));
+  }
+  auto data=m_observations.value(target).toObject();
+  data["portSummary"]=!available ? tr("점검 자료 없음") : issues.isEmpty() ? tr("포트 오류 기록 없음") : issues.join(" / ");
+  data["verifiedUtc"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+  m_observations[target]=data;
+  m_returned.remove(target);
+  renderPeers();
 }
 void ManagementDialog::choose() {
   const int row = m_peers->currentRow();
   const auto target = row >= 0 && m_peers->item(row, 0) ? m_peers->item(row, 0)->data(Qt::UserRole).toString() : QString();
+  if(!target.isEmpty() && !m_online.contains(target)) return;
   if(target == m_target)
     return;
   m_target = target;
@@ -609,6 +664,7 @@ void ManagementDialog::expireConsole() {
   m_programs->setTarget({});
   if(m_agents) { m_agents->setStatus(tr("관리자 세션 만료")); m_agents->setEnabled(false); }
   ++m_auxGeneration;
+  m_observations={};
   m_targetPassword->clear();m_peers->setRowCount(0);
   m_dailyReports->setRowCount(0);
   m_status->setText(tr("관리자 세션이 만료되었거나 내부망 연결이 해제되었습니다. 다시 인증하여 여십시오."));

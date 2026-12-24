@@ -24,6 +24,7 @@
 
 #include "messaging.h"
 #include "core/stdlocation.h"
+#include <QSet>
 #include "core/trace.h"
 #include "security/aiagentblocker.h"
 
@@ -181,12 +182,14 @@ void lmcMessaging::updateGroup(GroupOp op, QVariant value1, QVariant value2) {
   case GO_Move:
     for(int index = 0; index < groupList.count(); index++) {
       if(groupList[index].id.compare(value1.toString()) == 0) {
-        groupList.move(index, value2.toInt());
+        if(value2.toInt()>=0 && value2.toInt()<groupList.size()) groupList.move(index, value2.toInt());
         break;
       }
     }
     break;
   case GO_Delete:
+    if(value1.toString()==GRP_DEFAULT_ID) return;
+    updateGroupMap(value1.toString(),GRP_DEFAULT_ID);
     for(int index = 0; index < groupList.count(); index++) {
       if(groupList[index].id.compare(value1.toString()) == 0) {
         groupList.removeAt(index);
@@ -202,12 +205,9 @@ void lmcMessaging::updateGroup(GroupOp op, QVariant value1, QVariant value2) {
 }
 
 void lmcMessaging::updateGroupMap(QString oldGroup, QString newGroup) {
-  QMap<QString, QString>::const_iterator index = userGroupMap.constBegin();
-  while(index != userGroupMap.constEnd()) {
-    if(((QString)index.value()).compare(oldGroup) == 0)
-      userGroupMap.insert(index.key(), newGroup);
-    ++index;
-  }
+  for(auto it=userGroupMap.begin();it!=userGroupMap.end();++it)
+    if(it.value()==oldGroup) it.value()=newGroup;
+  for(auto& user:userList) if(user.group==oldGroup) user.group=newGroup;
 }
 
 //	save groups and group mapping
@@ -285,7 +285,8 @@ QString lmcMessaging::getUserName(void) {
 }
 
 void lmcMessaging::loadGroups(void) {
-  bool defaultFound = false;
+  groupList.clear();
+  userGroupMap.clear();
 
   QSettings groupSettings(StdLocation::groupFile(), QSettings::IniFormat);
   int size = groupSettings.beginReadArray(IDS_GROUPHDR);
@@ -294,23 +295,54 @@ void lmcMessaging::loadGroups(void) {
     QString groupId = groupSettings.value(IDS_GROUP).toString();
     QString group = groupSettings.value(IDS_GROUPNAME).toString();
     groupList.append(Group(groupId, group));
-    // check if the default group is present in the group list
-    if(groupId.compare(GRP_DEFAULT_ID) == 0)
-      defaultFound = true;
   }
   groupSettings.endArray();
-
-  if(groupList.count() == 0 || !defaultFound)
-    groupList.append(Group(GRP_DEFAULT_ID, GRP_DEFAULT));
-
   size = groupSettings.beginReadArray(IDS_GROUPMAPHDR);
   for(int index = 0; index < size; index++) {
     groupSettings.setArrayIndex(index);
     QString user = groupSettings.value(IDS_USER).toString();
     QString group = groupSettings.value(IDS_GROUP).toString();
-    userGroupMap.insert(user, group);
+    if(!user.isEmpty()) userGroupMap.insert(user, group);
   }
   groupSettings.endArray();
+  repairGroups();
+}
+
+void lmcMessaging::repairGroups() {
+  QSet<QString> ids;
+  QList<Group> valid;
+  for(const auto& group:groupList) {
+    if(group.id.trimmed().isEmpty() || group.name.trimmed().isEmpty() || ids.contains(group.id)) {
+      ++m_groupRepairs;
+      continue;
+    }
+    ids.insert(group.id);
+    valid.append(group);
+  }
+  if(!ids.contains(GRP_DEFAULT_ID)) {
+    valid.append(Group(GRP_DEFAULT_ID,GRP_DEFAULT));
+    ids.insert(GRP_DEFAULT_ID);
+    if(!groupList.isEmpty() || !userGroupMap.isEmpty()) ++m_groupRepairs;
+  }
+  groupList=valid;
+  for(auto it=userGroupMap.begin();it!=userGroupMap.end();++it) {
+    if(ids.contains(it.value())) continue;
+    it.value()=GRP_DEFAULT_ID;
+    ++m_groupRepairs;
+  }
+  for(auto& user:userList) {
+    user.group=userGroupMap.value(user.id,ids.contains(user.group)?user.group:QString(GRP_DEFAULT_ID));
+    userGroupMap[user.id]=user.group;
+  }
+}
+
+QList<User> lmcMessaging::visibleContacts() const {
+  QList<User> contacts;
+  for(const auto& user:userList) {
+    const int index=Helper::statusIndexFromCode(user.status);
+    if(index<0 || statusType[index]!=StatusTypeOffline) contacts.append(user);
+  }
+  return contacts;
 }
 
 void lmcMessaging::getUserInfo(XmlMessage* pMessage) {
@@ -366,7 +398,7 @@ bool lmcMessaging::addUser(QString szUserId, QString szVersion, QString szAddres
     //	send a status message to app layer, this is different from announce message
     emit messageReceived(MT_Status, &szUserId, &xmlMessage);
     int statusIndex = Helper::statusIndexFromCode(szStatus);
-    if(statusType[statusIndex] == StatusTypeOffline) // offline status
+    if(statusIndex>=0 && statusType[statusIndex] == StatusTypeOffline) // offline status
       return false;                                  //	no need to send a new user message to app layer
   }
 
@@ -387,14 +419,14 @@ void lmcMessaging::updateUser(MessageType type, QString szUserId, QString szUser
       pUser->status = szUserData;
 
       int statusIndex = Helper::statusIndexFromCode(oldStatus);
-      if(statusType[statusIndex] == StatusTypeOffline) // old status is offline
+      if(statusIndex>=0 && statusType[statusIndex] == StatusTypeOffline) // old status is offline
         emit messageReceived(MT_Announce, &szUserId, NULL);
 
       updateMsg.addData(XN_STATUS, pUser->status);
       emit messageReceived(MT_Status, &szUserId, &updateMsg);
 
       statusIndex = Helper::statusIndexFromCode(pUser->status);
-      if(statusType[statusIndex] == StatusTypeOffline) { // new status is offline
+      if(statusIndex>=0 && statusType[statusIndex] == StatusTypeOffline) { // new status is offline
         // Send a dummy xml message. A non null xml message implies that the
         // user is only in offline status, and not actually offline.
         XmlMessage xmlMessage;
@@ -417,7 +449,7 @@ void lmcMessaging::updateUser(MessageType type, QString szUserId, QString szUser
     }
     break;
   case MT_Group:
-    pUser->group = szUserData;
+    pUser->group = groupList.contains(Group(szUserData)) ? szUserData : QString(GRP_DEFAULT_ID);
     userGroupMap.insert(pUser->id, pUser->group);
     saveGroups();
     break;
@@ -519,6 +551,7 @@ void lmcMessaging::resendMessage(MessageType type, qint64 msgId, QString* lpszUs
 
 QJsonObject lmcMessaging::connectionDiagnostics() const {
   auto result = pNetwork->diagnostics();
+  result["그룹 설정 복구 건수"] = m_groupRepairs;
   result["인식한사용자수"] = int(userList.size());
   return result;
 }

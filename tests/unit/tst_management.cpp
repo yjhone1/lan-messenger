@@ -16,6 +16,8 @@
 #include <windows.h>
 #endif
 #include "security/managementaccess.h"
+#include "gui/main/mainwindow.h"
+#include "messaging/messaging.h"
 #include "security/remoteaccess.h"
 #include "security/agentmanagerdialog.h"
 #include "security/agentdailymonitor.h"
@@ -33,6 +35,7 @@
 #include <QLineEdit>
 #include <QDialogButtonBox>
 #include "core/settings.h"
+#include "core/stdlocation.h"
 class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
@@ -378,7 +381,107 @@ private slots:
     QVERIFY(view->toPlainText().isEmpty());
     finish(0);
   }
-  void automaticRosterNeedsNoRegistrationAndDropsDepartedPeers() {
+  void rosterHistorySurvivesRestartWithoutStoringSensitiveContent() {
+    const auto path=settings.filePath("peers.json");
+    PeerHistory first;
+    first.load(path);
+    User peer; peer.id="stable"; peer.name="Computer"; peer.address="192.168.1.43";
+    peer.note="private-note-sentinel";
+    first.remember(peer);
+    User outside=peer; outside.id="outside"; outside.address="10.0.0.7";
+    first.remember(outside);
+    QVERIFY(first.save());
+    QFile file(path); QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(!file.readAll().contains("private-note-sentinel"));
+    PeerHistory restored;
+    restored.load(path);
+    QCOMPARE(restored.rows().size(),1);
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    dialog.restorePeers(restored);
+    dialog.setPeers({});
+    auto* table=dialog.findChild<QTableWidget*>("managementPeers");
+    QCOMPARE(table->rowCount(),1);
+    QVERIFY(table->item(0,3)->text().contains("오프라인"));
+    QVERIFY(!table->item(0,6)->text().isEmpty());
+    peer.address="192.168.1.44";
+    dialog.setPeers({peer});
+    QCOMPARE(table->rowCount(),1);
+    QCOMPARE(table->item(0,1)->text(),peer.address);
+    QVERIFY(table->item(0,3)->text().contains("재발견"));
+    table->selectRow(0);
+    dialog.showDiagnostics(peer.id,{{"목록연결설정점검",QJsonObject{{"UDP포트점검",QJsonObject{
+        {"오류 포트",50000},{"오류 구분","주소 사용 중"},{"복구 UTC","2026-12-24T02:00:00Z"}}}}}});
+    QVERIFY(table->item(0,7)->text().contains("UDP 50000"));
+    QVERIFY(table->item(0,7)->text().contains("복구 기록 있음"));
+    dialog.setPeers({});
+    QVERIFY(!table->item(0,7)->text().contains("50000"));
+  }
+  void reinstallWithMissingVersionPreservesGroupFile() {
+    const auto path=StdLocation::groupFile();
+    QSettings groups(path,QSettings::IniFormat);
+    groups.clear();
+    groups.beginWriteArray(IDS_GROUPHDR);
+    groups.setArrayIndex(0);
+    groups.setValue(IDS_GROUP,"kept");
+    groups.setValue(IDS_GROUPNAME,"Sales");
+    groups.endArray();
+    groups.beginWriteArray(IDS_GROUPMAPHDR);
+    groups.setArrayIndex(0);
+    groups.setValue(IDS_USER,"existing");
+    groups.setValue(IDS_GROUP,"kept");
+    groups.endArray();
+    groups.sync();
+    lmcSettings prefs;
+    prefs.remove(IDS_VERSION);
+    prefs.setValue("Test/Keep","unrelated");
+    QVERIFY(prefs.migrateSettings());
+    groups.sync();
+    QCOMPARE(groups.beginReadArray(IDS_GROUPHDR),1);
+    groups.setArrayIndex(0);
+    QCOMPARE(groups.value(IDS_GROUP).toString(),QString("kept"));
+    groups.endArray();
+    QCOMPARE(groups.beginReadArray(IDS_GROUPMAPHDR),1);
+    groups.setArrayIndex(0);
+    QCOMPARE(groups.value(IDS_GROUP).toString(),QString("kept"));
+    groups.endArray();
+    QCOMPARE(prefs.value("Test/Keep").toString(),QString("unrelated"));
+    groups.clear();
+    prefs.remove("Test/Keep");
+  }
+  void reinstallRestoresGroupsByIdAndRepairsOrphans() {
+    lmcSettings prefs;
+    prefs.beginWriteArray(IDS_GROUPEXPHDR);
+    prefs.setArrayIndex(0); prefs.setValue(IDS_GROUP,false);
+    prefs.setArrayIndex(1); prefs.setValue("GroupId","kept"); prefs.setValue(IDS_GROUP,false);
+    prefs.endArray(); prefs.sync();
+    lmcMessaging model;
+    model.groupList={Group("kept","Sales"),Group("kept","Duplicate"),Group("","bad"),Group("lost"," ")};
+    User member; member.caps=0; member.avatar=-1; member.id="one"; member.group="kept"; member.name="First"; member.status=statusCode[0];
+    User orphan=member; orphan.id="two"; orphan.group="lost"; orphan.name="Second";
+    User absent=member; absent.id="offline"; absent.status=statusCode[ST_COUNT-1];
+    model.userList={member,orphan,absent};
+    model.repairGroups();
+    QCOMPARE(model.groupList.size(),2);
+    QCOMPARE(model.userList.at(0).group,QString("kept"));
+    QCOMPARE(model.userList.at(1).group,QString(GRP_DEFAULT_ID));
+    const auto contacts=model.visibleContacts();
+    QCOMPARE(contacts.size(),2);
+    lmcMainWindow window;
+    window.rebuildContacts(model.groupList,contacts,false);
+    auto* tree=window.findChild<QTreeWidget*>("tvUserList");
+    QVERIFY(tree);
+    QVERIFY(!tree->topLevelItem(0)->isExpanded());
+    QVERIFY(tree->topLevelItem(1)->isExpanded());
+    QCOMPARE(window.rosterDiagnostics(contacts).value("현재 펼친 목록 인원").toInt(),1);
+    delete tree->topLevelItem(1)->takeChild(0);
+    QCOMPARE(window.rosterDiagnostics(contacts).value("그룹에 없는 인원").toInt(),1);
+    window.rebuildContacts(model.groupList,contacts);
+    QCOMPARE(window.rosterDiagnostics(contacts).value("현재 펼친 목록 인원").toInt(),2);
+    window.addUser(&orphan,true);
+    QCOMPARE(window.rosterDiagnostics(contacts).value("그룹 배치 인원").toInt(),2);
+    prefs.remove(IDS_GROUPEXPHDR);
+  }
+  void automaticRosterNeedsNoRegistrationAndRetainsDepartedPeers() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     QVERIFY(dialog.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
     QVERIFY(dialog.windowFlags().testFlag(Qt::WindowMinimizeButtonHint));
@@ -388,7 +491,7 @@ private slots:
     User peer; peer.id="auto-peer"; peer.name="Auto"; peer.address="192.168.10.20";
     dialog.setPeers({peer});
     auto* rows=dialog.findChild<QTableWidget*>("managementPeers");
-    QCOMPARE(rows->rowCount(),1); QCOMPARE(rows->columnCount(),6);
+    QCOMPARE(rows->rowCount(),1); QCOMPARE(rows->columnCount(),8);
     rows->selectRow(0);
     QSignalSpy queries(&dialog,&ManagementDialog::operationRequested);
     for(auto* button: dialog.findChildren<QPushButton*>()) if(button->text()==QString::fromUtf8("대상 PC 관리자 인증 후 종합 점검"))button->click();
@@ -398,11 +501,15 @@ private slots:
     dialog.result(peer.id,generation,{{"ok",true},{"op","health"},{"deviceId","auto-device"},{"collectedUtc","2026-12-14T00:00:00Z"}});
     QCOMPARE(rows->item(0,4)->text(),QString("2026-12-14T00:00:00Z"));
     dialog.setPeers({});
-    QCOMPARE(rows->rowCount(),0);
+    QCOMPARE(rows->rowCount(),1);
+    QVERIFY(rows->item(0,3)->text().contains("오프라인"));
+    QVERIFY(!(rows->item(0,0)->flags() & Qt::ItemIsEnabled));
+    for(auto* button: dialog.findChildren<QPushButton*>()) if(button->text()==QString::fromUtf8("대상 PC 관리자 인증 후 종합 점검"))button->click();
+    QCOMPARE(queries.size(),1);
     QVERIFY(dialog.findChild<QTextBrowser*>("managementHealth")->toPlainText().isEmpty());
     QVERIFY(!dialog.pending(peer.id,generation));
     User outside=peer;outside.address="10.0.0.20";
-    dialog.setPeers({outside}); QCOMPARE(rows->rowCount(),0);
+    dialog.setPeers({outside}); QCOMPARE(rows->rowCount(),1); QCOMPARE(rows->item(0,1)->text(),peer.address);
     dialog.setPeers({peer}); QCOMPARE(rows->rowCount(),1);
   }
   void administratorSourceAndReportPlacement() {
