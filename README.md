@@ -1,6 +1,6 @@
 # LAN Messenger 1.4.0.32
 
-개인용 내부망 메신저입니다. C++17 / Qt 5·6 기반 Windows 앱과 React 웹 시뮬레이터를 포함합니다.
+개인용 내부망 메신저입니다. C++17 / Qt 5·6 기반 Windows 앱입니다.
 
 ## 주요 기능
 
@@ -23,7 +23,6 @@ Windows 32비트·64비트 설치 파일을 제공합니다. 양쪽 PC를 같은
 | 폴더 | 역할 |
 |---|---|
 | `lmc/src/capture/` | 네이티브 캡처 창·정의 |
-| `src/capture/` | 웹 캡처 UI·엔진·타입·테스트 |
 | `lmc/src/remote/` | 원격 화면 TLS·서버·클라이언트·뷰어 |
 | `lmc/src/security/` | 로컬 유틸리티 설정·프로세스 감시 |
 | `lmc/src/core/`, `network/`, `messaging/` | 암호화·통신·메시징 |
@@ -41,19 +40,6 @@ ctest --test-dir build --output-on-failure
 ```
 
 Windows 실행 파일은 `build/lmc/lmc.exe`, Linux는 `build/lmc/lan-messenger`입니다.
-
-웹 프리뷰:
-
-```sh
-npm ci
-npm run dev
-npm run build
-npm test
-```
-
-**웹의 암호화·원격 화면·AI 에이전트 정책은 시뮬레이션입니다.**
-실제 OpenSSL 호환성이나 OS 프로세스 차단의 검증 결과를 의미하지 않습니다.
-실제 암호화와 TLS 동작은 Qt 테스트로 검증합니다.
 
 ## 라이선스
 

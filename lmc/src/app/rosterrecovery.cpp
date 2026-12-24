@@ -99,6 +99,8 @@ void RosterRecovery::saveEmpty() {
   settings.beginGroup("EmptyRoster");
   settings.remove("");
   for(auto it=m_empty.begin();it!=m_empty.end();++it) settings.setValue(it.key(),it.value().toString());
+  settings.endGroup();
+  settings.sync();
 }
 
 void RosterRecovery::monitorEmpty(bool empty,const QJsonObject& network,const std::function<void()>& rediscover) {
