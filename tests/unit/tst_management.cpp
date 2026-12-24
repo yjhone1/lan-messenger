@@ -17,6 +17,7 @@
 #endif
 #include "security/managementaccess.h"
 #include "gui/main/mainwindow.h"
+#include "gui/contacts/usertreewidget.h"
 #include "messaging/messaging.h"
 #include "security/remoteaccess.h"
 #include "security/agentmanagerdialog.h"
@@ -447,6 +448,32 @@ private slots:
     QCOMPARE(prefs.value("Test/Keep").toString(),QString("unrelated"));
     groups.clear();
     prefs.remove("Test/Keep");
+  }
+  void groupNameDoubleClickExpandsAndCollapses() {
+    lmcUserTreeWidget tree(nullptr);
+    tree.setIndentation(0);
+    tree.setHeaderHidden(true);
+    auto* group=new lmcUserTreeWidgetGroupItem;
+    group->setData(0,TypeRole,"Group");
+    group->setText(0,"Sales");
+    tree.addTopLevelItem(group);
+    auto* user=new lmcUserTreeWidgetUserItem;
+    user->setData(0,TypeRole,"User");
+    user->setData(0,StatusRole,0);
+    user->setText(0,"Example");
+    group->addChild(user);
+    tree.show();
+    QCoreApplication::processEvents();
+    const QPoint name(30,tree.visualItemRect(group).center().y());
+    const auto toggle=[&] {
+      QTest::mouseClick(tree.viewport(),Qt::LeftButton,Qt::NoModifier,name);
+      QTest::mouseDClick(tree.viewport(),Qt::LeftButton,Qt::NoModifier,name);
+    };
+    QVERIFY(!group->isExpanded());
+    toggle();
+    QTRY_VERIFY(group->isExpanded());
+    toggle();
+    QTRY_VERIFY(!group->isExpanded());
   }
   void reinstallRestoresGroupsByIdAndRepairsOrphans() {
     lmcSettings prefs;

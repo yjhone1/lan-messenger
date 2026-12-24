@@ -81,7 +81,6 @@ void lmcUserTreeWidgetDelegate::paint(QPainter* painter, const QStyleOptionViewI
   int padding = 2;
 
   if(type == "Group") {
-    name += QString(" (%1)").arg(pItem->childCount());
     //	fill the entire item area with window background color (usually white)
     painter->fillRect(itemRect, palette.window());
 
@@ -209,6 +208,7 @@ lmcUserTreeWidget::lmcUserTreeWidget(QWidget* parent)
     : QTreeWidget(parent) {
   itemDelegate = new lmcUserTreeWidgetDelegate();
   setItemDelegate(itemDelegate);
+  setExpandsOnDoubleClick(true);
 
   isCheckable = false;
   viewType = ULV_Detailed;

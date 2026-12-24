@@ -107,12 +107,6 @@ void lmcMainWindow::init(User* pLocalUser, QList<Group>* pGroupList, bool connec
   settingsChanged(true);
   setUIText();
 
-  auto* rosterTools=new QToolBar(this);
-  rosterTools->setToolButtonStyle(Qt::ToolButtonTextOnly);
-  rosterTools->addAction(tr("전체 사용자"),this,&lmcMainWindow::showAllContacts);
-  rosterTools->addAction(tr("모두 펼치기"),ui.tvUserList,&QTreeWidget::expandAll);
-  rosterTools->addAction(tr("모두 접기"),ui.tvUserList,&QTreeWidget::collapseAll);
-  ui.verticalLayout_2->insertWidget(ui.verticalLayout_2->indexOf(ui.tvUserList),rosterTools);
   rebuildContacts(*pGroupList,{},false);
 
   new QShortcut(QKeySequence(Qt::Key_Print), this, SLOT(captureAction_triggered()));
@@ -760,10 +754,6 @@ void lmcMainWindow::createMainMenu(void) {
   refreshAction = ActionHelper::createAction(pFileMenu, "&Refresh contacts list", this,
                                              &lmcMainWindow::refreshAction_triggered,
                                              QIcon(QPixmap(IDR_REFRESH, "PNG")), QKeySequence::Refresh);
-  pFileMenu->addAction(tr("전체 사용자 보기 · 목록 점검…"),this,&lmcMainWindow::showAllContacts);
-  pFileMenu->addAction(tr("그룹 전체 펼치기"),ui.tvUserList,&QTreeWidget::expandAll);
-  pFileMenu->addAction(tr("그룹 전체 접기"),ui.tvUserList,&QTreeWidget::collapseAll);
-  pFileMenu->addAction(tr("대화 상대 목록 복구"),this,&lmcMainWindow::recoverContacts);
   pFileMenu->addSeparator();
   exitAction = ActionHelper::createAction(pFileMenu, "E&xit", this, &lmcMainWindow::trayExitAction_triggered,
                                           QIcon(QPixmap(IDR_CLOSE, "PNG")));
@@ -807,6 +797,9 @@ void lmcMainWindow::createMainMenu(void) {
                                               QIcon(QPixmap(IDR_TRANSFER, "PNG")),
                                               QKeySequence(static_cast<int>(Qt::CTRL) | static_cast<int>(Qt::Key_J)));
 #endif
+  pToolsMenu->addSeparator();
+  pToolsMenu->addAction(tr("전체 사용자 보기 · 목록 점검…"),this,&lmcMainWindow::showAllContacts);
+  pToolsMenu->addAction(tr("목록 복구 및 다시 검색"),this,&lmcMainWindow::recoverContacts);
   pToolsMenu->addSeparator();
   settingsAction = ActionHelper::createAction(pToolsMenu, "&Preferences", this,
                                               &lmcMainWindow::traySettingsAction_triggered,
