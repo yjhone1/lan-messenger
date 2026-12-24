@@ -36,6 +36,7 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include "security/terminationdiagnostics.h"
 
 namespace {
@@ -90,7 +91,7 @@ QString rosterReport(const QJsonObject& snapshot,const QString& name) {
   return html+"</table>";
 }
 
-QString simulateRoster() {
+QString simulateRoster(bool repair) {
   // A separate, hidden tree exercises the same comparison, repair and verification paths.
   lmcMainWindow tree;
   RosterRecovery trial(RosterRecovery::Mode::Simulation);
@@ -100,10 +101,31 @@ QString simulateRoster() {
     users.append(User(QString::number(i),"","","Test",statusCode[0],GRP_DEFAULT_ID,-1,"","","0"));
   tree.rebuildContacts(groups,users.mid(0,2));
   for(int i=0;i<3;++i)
-    trial.check(tree.rosterDiagnostics(users),true,[&]{ tree.rebuildContacts(groups,users); });
+    trial.check(tree.rosterDiagnostics(users),true,[&]{ if(repair) tree.rebuildContacts(groups,users); });
   const auto result=trial.report();
-  return QString("관리자 PC 모의시험 · %1\n%2 → %3").arg(result.value("결과").toString("판정 불가"),
-      result.value("복구 전").toString(),result.value("복구 후").toString());
+  const auto totals=trial.diagnostics();
+  const bool passed=totals.value(repair?"성공":"실패").toInt()==1 &&
+      totals.value("이력").toArray().size()==1;
+  return QString("%1 · %2 · %3\n%4 → %5")
+      .arg(repair?"복구 성공 모의시험":"복구 실패 모의시험",passed?"시험 통과":"시험 실패",
+           result.value("결과").toString("판정 불가"),result.value("복구 전").toString(),
+           result.value("복구 후").toString());
+}
+
+QString simulateNetworkFault() {
+  RosterRecovery trial(RosterRecovery::Mode::Simulation);
+  bool searched=false;
+  QJsonObject network{{"현재어댑터","Test"},{"현재IP","192.0.2.1"},
+                      {"실제UDP",QJsonObject{{"수신소켓바인딩",false}}},{"실제TCP수신포트",0}};
+  trial.monitorEmpty(true,network,[&]{ searched=true; });
+  const auto fault=trial.diagnostics().value("최근 0명 점검").toObject();
+  trial.monitorEmpty(false,{},[&]{ searched=true; });
+  const auto restored=trial.diagnostics().value("최근 0명 점검").toObject();
+  const auto status=fault.value("진단").toString();
+  const bool recovered=!restored.value("재발견 UTC").toString().isEmpty();
+  const bool passed=!searched && status=="통신 이상 · UDP 및 TCP 수신 불가" && recovered;
+  return QString("통신 장애 모의시험 · %1\n발견 0명 · %2 → %3")
+      .arg(passed?"시험 통과":"시험 실패",status,recovered?"사용자 재발견":"재발견 기록 없음");
 }
 
 QString reportLabel(const QString& value) {
@@ -405,17 +427,31 @@ void lmcUserInfoWindow::init(bool adminPages) {
   auto* actions=new QHBoxLayout();
   auto* inspect=new QPushButton(tr("지금 목록 점검"),rosterTab);
   inspect->setObjectName("rosterCheckNow");
-  auto* simulate=new QPushButton(tr("목록 복구 모의시험"),rosterTab);
-  simulate->setObjectName("rosterSimulate");
   actions->addWidget(inspect);
-  actions->addWidget(simulate);
+  actions->addWidget(new QLabel(tr("선택한 PC의 실제 기록을 인증 후 조회합니다."),rosterTab),1);
   rosterLayout->addLayout(actions);
-  auto* trial=new QLabel(tr("지금 점검은 선택한 PC를 인증 조회합니다. 모의시험은 관리자 PC에서 가상 사용자로만 실행합니다."),rosterTab);
+  rosterLayout->addWidget(new QLabel(tr("관리자 PC 전용 시험 · 실제 목록과 통계에는 영향을 주지 않습니다."),rosterTab));
+  auto* trials=new QGridLayout();
+  rosterLayout->addLayout(trials);
+  auto* trial=new QLabel(tr("시험을 선택하면 여기에 결과가 표시됩니다."),rosterTab);
   trial->setObjectName("rosterTrialResult");
   trial->setWordWrap(true);
   trial->setTextFormat(Qt::PlainText);
   rosterLayout->addWidget(trial);
-  connect(simulate,&QPushButton::clicked,this,[trial]{trial->setText(simulateRoster());});
+  auto addTrial=[&](int index,const QString& label,const QString& name,std::function<QString()> run) {
+    auto* button=new QPushButton(label,rosterTab);
+    button->setObjectName(name);
+    trials->addWidget(button,index/2,index%2);
+    connect(button,&QPushButton::clicked,trial,[trial,run]{ trial->setText(run()); });
+  };
+  addTrial(0,tr("복구 성공 모의시험"),"rosterSimulate",[]{ return simulateRoster(true); });
+  addTrial(1,tr("복구 실패 모의시험"),"rosterSimulateFailure",[]{ return simulateRoster(false); });
+  addTrial(2,tr("통신 장애 모의시험"),"rosterSimulateNetwork",simulateNetworkFault);
+  addTrial(3,tr("누적 통계 저장·복원 시험"),"rosterSimulateStorage",[]{
+    return RosterRecovery::verifyStatisticsStorage()
+        ? QStringLiteral("누적 통계 저장·복원 시험 · 시험 통과\n임시 파일 복원 확인 · 성공 2건 / 실패 1건 / 중단 1건 · 이력 4건 일치")
+        : QStringLiteral("누적 통계 저장·복원 시험 · 시험 실패\n임시 파일 저장·읽기 실패 또는 복원 결과 불일치");
+  });
   m_rosterReport=new QTextBrowser(rosterTab);
   m_rosterReport->setObjectName("rosterReport");
   m_rosterReport->setOpenLinks(false);

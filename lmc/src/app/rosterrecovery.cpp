@@ -4,6 +4,7 @@
 #include "security/adminaudit.h"
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QTemporaryDir>
 
 namespace {
 QString nowUtc() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs); }
@@ -17,22 +18,7 @@ QString counts(const QJsonObject& stats) {
 RosterRecovery::RosterRecovery(Mode mode):m_mode(mode) {
   if(mode==Mode::Simulation) return;
   lmcSettings settings;
-  settings.beginGroup("RosterRecovery");
-  for(const char* key:{"오류 UTC","오류 구분","복구 전","복구 후","결과","점검 UTC"}) {
-    if(settings.contains(key)) m_last[key]=settings.value(key).toString().left(120);
-  }
-  m_success=qMax(0,settings.value("success").toInt());
-  m_failure=qMax(0,settings.value("failure").toInt());
-  m_interrupted=qMax(0,settings.value("interrupted").toInt());
-  const auto history=QJsonDocument::fromJson(settings.value("history").toByteArray()).array();
-  for(const auto& entry:history) {
-    QJsonObject row;
-    for(const char* key:{"오류 UTC","오류 구분","복구 전","복구 후","결과","점검 UTC"})
-      if(entry.toObject().contains(key)) row[key]=entry.toObject().value(key).toString().left(120);
-    if(!row.isEmpty()) m_history.append(row);
-    if(m_history.size()==20) break;
-  }
-  settings.endGroup();
+  readStatistics(settings);
   settings.beginGroup("EmptyRoster");
   for(const char* key:{"점검 UTC","진단","재검색 UTC","재발견 UTC"})
     if(settings.contains(key)) m_empty[key]=settings.value(key).toString().left(160);
@@ -135,6 +121,29 @@ void RosterRecovery::monitorEmpty(bool empty,const QJsonObject& network,const st
 void RosterRecovery::save() {
   if(m_mode==Mode::Simulation) return;
   lmcSettings settings;
+  writeStatistics(settings);
+}
+
+void RosterRecovery::readStatistics(QSettings& settings) {
+  settings.beginGroup("RosterRecovery");
+  for(const char* key:{"오류 UTC","오류 구분","복구 전","복구 후","결과","점검 UTC"}) {
+    if(settings.contains(key)) m_last[key]=settings.value(key).toString().left(120);
+  }
+  m_success=qMax(0,settings.value("success").toInt());
+  m_failure=qMax(0,settings.value("failure").toInt());
+  m_interrupted=qMax(0,settings.value("interrupted").toInt());
+  const auto history=QJsonDocument::fromJson(settings.value("history").toByteArray()).array();
+  for(const auto& entry:history) {
+    QJsonObject row;
+    for(const char* key:{"오류 UTC","오류 구분","복구 전","복구 후","결과","점검 UTC"})
+      if(entry.toObject().contains(key)) row[key]=entry.toObject().value(key).toString().left(120);
+    if(!row.isEmpty()) m_history.append(row);
+    if(m_history.size()==20) break;
+  }
+  settings.endGroup();
+}
+
+void RosterRecovery::writeStatistics(QSettings& settings) const {
   settings.beginGroup("RosterRecovery");
   settings.remove("");
   settings.setValue("success",m_success);
@@ -144,6 +153,33 @@ void RosterRecovery::save() {
   for(auto it=m_last.begin();it!=m_last.end();++it) settings.setValue(it.key(),it.value().toString());
   settings.endGroup();
   settings.sync();
+}
+
+bool RosterRecovery::verifyStatisticsStorage() {
+  QTemporaryDir dir;
+  if(!dir.isValid()) return false;
+  const auto path=dir.filePath("trial.ini");
+  RosterRecovery source(Mode::Simulation);
+  const QJsonObject missing{{"표시 대상 인원",3},{"그룹 배치 인원",2},{"목록 불일치",true}};
+  const QJsonObject complete{{"표시 대상 인원",3},{"그룹 배치 인원",3},{"목록 불일치",false}};
+  // Keep failure last because it starts the real recovery cooldown.
+  for(int i=0;i<4;++i) {
+    source.check(missing,true,[]{});
+    source.check(missing,true,[]{});
+    if(i==2) source.interrupt();
+    else source.check(i==3?missing:complete,true,[]{});
+  }
+  {
+    QSettings output(path,QSettings::IniFormat);
+    source.writeStatistics(output);
+    if(output.status()!=QSettings::NoError) return false;
+  }
+  QSettings input(path,QSettings::IniFormat);
+  RosterRecovery restored(Mode::Simulation);
+  restored.readStatistics(input);
+  return input.status()==QSettings::NoError && restored.m_success==2 &&
+      restored.m_failure==1 && restored.m_interrupted==1 && restored.m_history.size()==4 &&
+      restored.diagnostics()==source.diagnostics() && restored.report()==source.report();
 }
 
 void RosterRecovery::interrupt() {
