@@ -26,6 +26,7 @@ SOURCES += \
     lmc/src/app/main.cpp \
     lmc/src/app/adminactions.cpp \
     lmc/src/app/apprunner.cpp \
+    lmc/src/app/rosterrecovery.cpp \
     lmc/src/app/lmc.cpp \
     lmc/src/capture/capturewindow.cpp \
     lmc/src/core/crypto.cpp \
@@ -86,6 +87,7 @@ HEADERS += \
     lmcapp/src/qtlockedfile.h \
     lmcapp/src/qtsingleapplication.h \
     lmc/src/app/apprunner.h \
+    lmc/src/app/rosterrecovery.h \
     lmc/src/app/lmc.h \
     lmc/src/app/resource.h \
     lmc/src/core/crypto.h \

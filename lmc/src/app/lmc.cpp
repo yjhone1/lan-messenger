@@ -94,11 +94,14 @@ lmcCore::lmcCore(void) {
     if(!settings.value("Security/DesignatedAdminProfile",false).toBool() && RemoteAccess::hasLocalNetwork())AdminAuth::initializeManagedPassword(true);
   });credentialPolicy->start(2000);
   connect(pMainWindow, &lmcMainWindow::remoteStarting, this, &lmcCore::startRemoteDesktop);
-  connect(pMainWindow,&lmcMainWindow::recoverContacts,this,[this] {
-    pMessaging->repairGroups();
-    pMessaging->saveGroups();
-    pMainWindow->rebuildContacts(pMessaging->groupList,pMessaging->visibleContacts());
-    pMessaging->update();
+  connect(pMainWindow,&lmcMainWindow::recoverContacts,this,&lmcCore::rebuildRoster);
+  connect(&m_rosterTimer,&QTimer::timeout,this,[this] {
+    if(!pMessaging->isConnected()) { m_rosterRecovery.interrupt(); return; }
+    // Do not invalidate tree items during a drag or a nested group editor.
+    if(QApplication::mouseButtons()!=Qt::NoButton || QApplication::activePopupWidget() ||
+       QApplication::activeModalWidget()) return;
+    const auto stats=pMainWindow->rosterDiagnostics(pMessaging->visibleContacts());
+    m_rosterRecovery.check(stats,true,[this]{ rebuildRoster(); });
   });
   connect(pMainWindow,&lmcMainWindow::showAllContacts,this,&lmcCore::showAllContacts);
   connect(pMainWindow, &lmcMainWindow::groupUpdated, this, &lmcCore::updateGroup);
@@ -164,6 +167,7 @@ bool lmcCore::start(void) {
   lmcTrace::write("Application started");
   pMessaging->start();
   pMainWindow->start();
+  m_rosterTimer.start(2000);
   auto* rememberPeers=new QTimer(this);
   connect(rememberPeers,&QTimer::timeout,this,&lmcCore::recordRoster);
   rememberPeers->start(30000);
@@ -254,6 +258,8 @@ void lmcCore::settingsChanged(void) {
 }
 
 void lmcCore::stop(void) {
+  m_rosterTimer.stop();
+  m_rosterRecovery.interrupt();
   recordRoster();
   if (m_remoteConsent) {
     m_remoteConsent->disconnect(this);
@@ -501,6 +507,7 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
 
 void lmcCore::connectionStateChanged(void) {
   bool connected = pMessaging->isConnected();
+  if(!connected) m_rosterRecovery.interrupt();
   if (!connected) {
     pendingRemoteRequests.clear();
     if (m_remoteConsent) m_remoteConsent->reject();
@@ -628,6 +635,13 @@ void lmcCore::fileHistoryCleared(void) {
 
 void lmcCore::showTrayMessage(TrayMessageType type, QString szMessage, QString szTitle, TrayMessageIcon icon) {
   pMainWindow->showTrayMessage(type, szMessage, szTitle, icon);
+}
+
+void lmcCore::rebuildRoster() {
+  pMessaging->repairGroups();
+  pMessaging->saveGroups();
+  pMainWindow->rebuildContacts(pMessaging->groupList,pMessaging->visibleContacts());
+  pMessaging->update();
 }
 
 void lmcCore::showAllContacts() {

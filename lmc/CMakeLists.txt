@@ -5,7 +5,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" _lmc_sub_ver LIMIT_COUNT 1)
     string(STRIP "${_lmc_sub_ver}" _lmc_sub_ver)
 else()
-    set(_lmc_sub_ver "1.4.0.30")
+    set(_lmc_sub_ver "1.4.0.31")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LmcVersion.cmake")
@@ -62,6 +62,7 @@ add_library(lmc_core STATIC
     src/app/adminactions.cpp
     src/app/apprunner.cpp
     src/app/lmc.cpp
+    src/app/rosterrecovery.cpp
     src/core/lmcstrings.cpp
     src/capture/capturewindow.cpp
     src/gui/main/mainwindow.cpp
@@ -156,6 +157,7 @@ add_library(lmc_core STATIC
     src/gui/widgets/imagepickeraction.h
     src/app/apprunner.h
     src/app/lmc.h
+    src/app/rosterrecovery.h
     src/core/lmcstrings.h
     src/gui/main/mainwindow.h
     src/messaging/message.h

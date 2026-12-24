@@ -214,9 +214,10 @@ QJsonObject lmcMainWindow::rosterDiagnostics(const QList<User>& contacts) const 
       if(group->isExpanded() && !group->isHidden() && !child->isHidden()) ++visible;
     }
   }
-  return {{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
+  const bool mismatch=discovered!=listed || total!=listed.size();
+  return {{"목록 불일치",mismatch},{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
           {"그룹에 없는 인원",int((discovered-listed).size())},
-          {"목록 점검",discovered!=listed || total!=listed.size() ? "목록 복구 권장" : visible<total ? "접힌 그룹 확인" : "일치"}};
+          {"목록 점검",mismatch ? "목록 복구 권장" : visible<total ? "접힌 그룹 확인" : "일치"}};
 }
 
 void lmcMainWindow::addUser(User* pUser,bool silent) {
