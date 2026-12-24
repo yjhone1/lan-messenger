@@ -144,11 +144,18 @@ void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {
   // Exercise the multi-space version strings used by OpenSSL 1.1.1 on every platform.
   crypto["OpenSSL 실행 버전"] = crypto.value("OpenSSL 실행 버전").toString().replace(" ", "  ");
   snapshot["암호화라이브러리점검"] = crypto;
+  snapshot["목록연결설정점검"] = QJsonObject{{"UDP포트점검",QJsonObject{
+      {"현재 상태","수신 중"},{"오류 포트",50123},{"사용 프로그램","<test>.exe [PID 123]"},
+      {"복구 UTC","2026-11-24T02:12:00Z"}}}};
   window.showAdminDiagnostics("other-peer", snapshot);
   QVERIFY(!raw->toPlainText().contains(detail));
   window.showAdminDiagnostics("report-peer", snapshot);
   QVERIFY(termination->toPlainText().contains("자동 수집 자료를 제공하지 않았습니다"));
   QVERIFY(report->toPlainText().contains("2026-11-24 11:11:19 KST"));
+  QVERIFY(report->toPlainText().contains("UDP 포트 점검"));
+  QVERIFY(report->toPlainText().contains("50123"));
+  QVERIFY(report->toPlainText().contains("<test>.exe [PID 123]"));
+  QVERIFY(report->toPlainText().contains("2026-11-24 11:12:00 KST"));
   QVERIFY(report->toPlainText().contains("메시지 복호화 실패"));
   QVERIFY(report->toPlainText().contains("OpenSSL 빌드 버전"));
   QVERIFY(report->toPlainText().contains("OpenSSL 실행 버전"));

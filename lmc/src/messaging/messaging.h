@@ -166,6 +166,7 @@ public:
 signals:
   void messageReceived(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void connectionStateChanged(void);
+  void portNotice(const QString& message, bool recovered);
   void receivedFileComplete(const QString& sender,const QString& path,const QString& name);
 
 private slots:

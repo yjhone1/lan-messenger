@@ -46,6 +46,10 @@ public:
   QJsonObject diagnostics() const;
   void init(int nPort = 0);
   void start(void);
+  int receivePort() const { return nUdpPort; }
+  bool listening() const { return pUdpReceiver->state()==QAbstractSocket::BoundState; }
+  QAbstractSocket::SocketError receiveError() const { return pUdpReceiver->error(); }
+  QString receiveErrorText() const { return pUdpReceiver->errorString(); }
   void stop(void);
   void setLocalId(QString* lpszLocalId);
   void setCrypto(lmcCrypto* pCrypto);
@@ -76,7 +80,7 @@ private:
   lmcCrypto* pCrypto;
 
   bool isRunning;
-  quint16 nUdpPort;
+  quint16 nUdpPort = 0;
   QHostAddress multicastAddress;
   QString localId;
   QNetworkInterface multicastInterface;

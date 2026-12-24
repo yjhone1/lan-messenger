@@ -1315,16 +1315,6 @@ File may not exist, or may not be compatible with this version of %2.</source>
         <translation></translation>
     </message>
     <message>
-        <location filename="lmc.cpp" line="969"/>
-        <source>A port address conflict has been detected. %1 will close now.</source>
-        <translation>포트 주소가 충돌되었습니다. %1를 중지합니다.</translation>
-    </message>
-    <message>
-        <location filename="lmc.cpp" line="971"/>
-        <source>%1 cannot start because another application is using the port configured for use with %2.</source>
-        <translation>%2가 포트를 사용하고 있어서 %1를 실행할 수 없습니다.</translation>
-    </message>
-    <message>
         <location filename="lmc.cpp" line="143"/>
         <source>Your preferences file is corrupt or invalid.
 

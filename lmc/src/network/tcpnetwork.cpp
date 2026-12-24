@@ -89,21 +89,19 @@ void lmcTcpNetwork::init(int nPort) {
 
 void lmcTcpNetwork::start(void) {
   lmcTrace::write("Starting TCP server");
-  int targetPort = tcpPort > 0 ? tcpPort : IDS_TCPPORT_LEGACY_VAL;
-  isRunning = server->listen(QHostAddress::AnyIPv4, targetPort);
-  if(!isRunning)
-    isRunning = server->listen(QHostAddress::Any, targetPort);
-  if(!isRunning && tcpPort == 0 && server->serverError() == QAbstractSocket::AddressInUseError) {
-    isRunning = server->listen(QHostAddress::AnyIPv4, 0);
-    if(!isRunning)
-      isRunning = server->listen(QHostAddress::Any, 0);
-  }
+  if(server->isListening()) return;
+  int targetPort = requestedPort();
+  // A successful IPv6 bind cannot recover an occupied IPv4 listener.
+  const auto address = ipAddress.protocol() == QAbstractSocket::IPv6Protocol
+      ? QHostAddress::Any : QHostAddress::AnyIPv4;
+  isRunning = server->listen(address, targetPort);
+  if(!isRunning && tcpPort == 0 && server->serverError() == QAbstractSocket::AddressInUseError)
+    isRunning = server->listen(address, 0);
   if(isRunning) {
     int actualPort = server->serverPort();
     lmcTrace::write("TCP server listening on port " + QString::number(actualPort));
-  } else {
-    lmcTrace::write("TCP server listening failed " + server->errorString());
   }
+  // PortDiagnostics records failures once per incident.
 }
 
 void lmcTcpNetwork::stop(void) {
@@ -313,7 +311,7 @@ void lmcTcpNetwork::setIPAddress(const QString& szAddress) {
 }
 
 int lmcTcpNetwork::serverPort(void) const {
-  if(!isRunning)
+  if(!isRunning || !server->isListening())
     return 0;
   int actualPort = server->serverPort();
   return actualPort > 0 ? actualPort : tcpPort;

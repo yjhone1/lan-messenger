@@ -36,6 +36,7 @@ lmcMessaging::lmcMessaging(QObject* parent)
   connect(pNetwork, &lmcNetwork::newConnection, this, &lmcMessaging::newConnection);
   connect(pNetwork, &lmcNetwork::connectionLost, this, &lmcMessaging::connectionLost);
   connect(pNetwork, &lmcNetwork::progressReceived, this, &lmcMessaging::receiveProgress);
+  connect(pNetwork, &lmcNetwork::portNotice, this, &lmcMessaging::portNotice);
   connect(pNetwork, &lmcNetwork::connectionStateChanged, this, &lmcMessaging::network_connectionStateChanged);
   localUser = NULL;
   userList.clear();

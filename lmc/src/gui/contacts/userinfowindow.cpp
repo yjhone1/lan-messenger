@@ -114,6 +114,19 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
   };
   showObject(connection, {});
   showObject(connection.value("실제UDP").toObject(), "UDP / ");
+  for(const auto& protocol : QStringList{"UDP","TCP"}) {
+    const auto port = connection.value(protocol+"포트점검").toObject();
+    if(port.isEmpty()) continue;
+    const auto prefix=protocol+QStringLiteral(" 포트 점검 / ");
+    row(prefix+QStringLiteral("현재 상태"),port.value("현재 상태").toString());
+    if(port.contains("현재 수신 포트")) row(prefix+QStringLiteral("현재 수신 포트"),QString::number(port.value("현재 수신 포트").toInt()));
+    if(!port.contains("오류 포트")) continue;
+    for(const auto& key : QStringList{"오류 포트","오류 구분","오류 상세","사용 프로그램","Windows 제외 범위","재시도 횟수"})
+      if(port.contains(key)) row(prefix+key,port.value(key).toVariant().toString());
+    row(prefix+QStringLiteral("최초 실패 시각"),reportTime(port.value("최초 실패 UTC").toString()));
+    if(port.contains("복구 UTC")) row(prefix+QStringLiteral("복구 시각"),reportTime(port.value("복구 UTC").toString()));
+    row(prefix+QStringLiteral("참고"),QStringLiteral("최근 오류 당시의 IPv4 사용 프로그램과 제외 범위입니다. 해당 항목만으로 원인을 확정할 수 없습니다."));
+  }
   const auto saved = connection.value("저장설정").toObject();
   for(auto it = saved.begin(); it != saved.end(); ++it) {
     const auto field = it.value().toObject();
