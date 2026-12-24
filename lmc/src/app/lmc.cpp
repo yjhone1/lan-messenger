@@ -24,6 +24,9 @@
 
 
 #include <QInputDialog>
+#include <QListWidget>
+#include <QScrollBar>
+#include <QPushButton>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include "security/adminaudit.h"
@@ -91,6 +94,13 @@ lmcCore::lmcCore(void) {
     if(!settings.value("Security/DesignatedAdminProfile",false).toBool() && RemoteAccess::hasLocalNetwork())AdminAuth::initializeManagedPassword(true);
   });credentialPolicy->start(2000);
   connect(pMainWindow, &lmcMainWindow::remoteStarting, this, &lmcCore::startRemoteDesktop);
+  connect(pMainWindow,&lmcMainWindow::recoverContacts,this,[this] {
+    pMessaging->repairGroups();
+    pMessaging->saveGroups();
+    pMainWindow->rebuildContacts(pMessaging->groupList,pMessaging->visibleContacts());
+    pMessaging->update();
+  });
+  connect(pMainWindow,&lmcMainWindow::showAllContacts,this,&lmcCore::showAllContacts);
   connect(pMainWindow, &lmcMainWindow::groupUpdated, this, &lmcCore::updateGroup);
   pPublicChatWindow = new lmcChatRoomWindow();
   connect(pPublicChatWindow, &lmcChatRoomWindow::messageSent, this, &lmcCore::sendMessage);
@@ -154,6 +164,9 @@ bool lmcCore::start(void) {
   lmcTrace::write("Application started");
   pMessaging->start();
   pMainWindow->start();
+  auto* rememberPeers=new QTimer(this);
+  connect(rememberPeers,&QTimer::timeout,this,&lmcCore::recordRoster);
+  rememberPeers->start(30000);
   if(!pMessaging->isConnected()) pMainWindow->connectionStateChanged(false);
 
   pTimer = new QTimer(this);
@@ -241,6 +254,7 @@ void lmcCore::settingsChanged(void) {
 }
 
 void lmcCore::stop(void) {
+  recordRoster();
   if (m_remoteConsent) {
     m_remoteConsent->disconnect(this);
     m_remoteConsent->reject();
@@ -616,6 +630,53 @@ void lmcCore::showTrayMessage(TrayMessageType type, QString szMessage, QString s
   pMainWindow->showTrayMessage(type, szMessage, szTitle, icon);
 }
 
+void lmcCore::showAllContacts() {
+  auto* dialog=new QDialog(pMainWindow);
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowTitle(tr("전체 사용자 보기 · 목록 점검"));
+  dialog->resize(460,520);
+  auto* layout=new QVBoxLayout(dialog);
+  auto* summary=new QLabel(dialog);
+  summary->setWordWrap(true);
+  layout->addWidget(summary);
+  auto* search=new QLineEdit(dialog);
+  search->setPlaceholderText(tr("이름 또는 IP 검색"));
+  layout->addWidget(search);
+  auto* list=new QListWidget(dialog);
+  layout->addWidget(list);
+  auto* repair=new QPushButton(tr("목록 복구 및 다시 검색"),dialog);
+  layout->addWidget(repair);
+  const auto refresh=[this,summary,list,search] {
+    const auto contacts=pMessaging->visibleContacts();
+    const auto stats=pMainWindow->rosterDiagnostics(contacts);
+    summary->setText(tr("발견 %1명 · 그룹 배치 %2명 · 펼친 목록 %3명\n%4")
+        .arg(contacts.size()).arg(stats.value("그룹 배치 인원").toInt())
+        .arg(stats.value("현재 펼친 목록 인원").toInt()).arg(stats.value("목록 점검").toString()));
+    const auto selected=list->currentItem()?list->currentItem()->data(Qt::UserRole).toString():QString();
+    const int scroll=list->verticalScrollBar()->value();
+    list->clear();
+    for(const auto& user:contacts) {
+      const auto text=user.name+"    "+user.address;
+      if(!text.contains(search->text(),Qt::CaseInsensitive)) continue;
+      auto* row=new QListWidgetItem(text,list);
+      row->setData(Qt::UserRole,user.id);
+      if(user.id==selected) list->setCurrentItem(row);
+    }
+    list->verticalScrollBar()->setValue(scroll);
+  };
+  connect(list,&QListWidget::itemActivated,dialog,[this](QListWidgetItem* row) {
+    QString id=row->data(Qt::UserRole).toString();
+    if(pMessaging->getUser(&id)) emit pMainWindow->chatStarting(&id);
+  });
+  connect(repair,&QPushButton::clicked,dialog,[this,refresh]{ emit pMainWindow->recoverContacts(); refresh(); });
+  connect(search,&QLineEdit::textChanged,dialog,refresh);
+  auto* timer=new QTimer(dialog);
+  connect(timer,&QTimer::timeout,dialog,refresh);
+  timer->start(2000);
+  refresh();
+  dialog->show();
+}
+
 void lmcCore::updateGroup(GroupOp op, QVariant value1, QVariant value2) {
   pMessaging->updateGroup(op, value1, value2);
 }
@@ -648,9 +709,14 @@ void lmcCore::processMessage(MessageType type, QString* lpszUserId, XmlMessage* 
   switch(type) {
   case MT_Announce:
     pMainWindow->addUser(pMessaging->getUser(lpszUserId));
+    if(AdminViewSession::isDesignatedPc()) {
+      m_peerHistory.load(StdLocation::logDir()+"/management-peers.json");
+      if(auto* user=pMessaging->getUser(lpszUserId)) m_peerHistory.remember(*user);
+    }
     processPublicMessage(type, lpszUserId, pMessage);
     break;
   case MT_Depart:
+    if(AdminViewSession::isDesignatedPc() && !m_peerHistory.rows().isEmpty()) m_peerHistory.save();
     pMainWindow->removeUser(lpszUserId);
     processPublicMessage(type, lpszUserId, pMessage);
     routeMessage(type, lpszUserId, pMessage);

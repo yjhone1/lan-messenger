@@ -157,6 +157,8 @@ public:
   void updateGroup(GroupOp op, QVariant value1, QVariant value2);
   void updateGroupMap(QString oldGroup, QString newGroup);
   void saveGroups(void);
+  void repairGroups();
+  QList<User> visibleContacts() const;
   int userCount(void);
 
   User* localUser;
@@ -222,6 +224,7 @@ private:
   int nTimeout;
   int nMaxRetry;
   bool loopback;
+  int m_groupRepairs = 0;
   bool m_discoveryScheduled = false;
   QMap<QString, QString> userGroupMap;
 };

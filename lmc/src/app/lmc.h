@@ -170,6 +170,9 @@ private:
   void clearAdminCredentials();
   quint64 m_adminSerial = 0;
   bool m_programQueryRunning = false;
+  PeerHistory m_peerHistory;
+  void recordRoster();
+  void showAllContacts();
   QPointer<ManagementDialog> m_management;
   bool m_managementBusy = false;
   QJsonArray m_receivedInstallers;

@@ -23,6 +23,8 @@
 
 
 #include <QDesktopServices>
+#include <QJsonObject>
+#include <QSet>
 #include <QTimer>
 #include <QRandomGenerator>
 #include <QUrl>
@@ -105,7 +107,13 @@ void lmcMainWindow::init(User* pLocalUser, QList<Group>* pGroupList, bool connec
   settingsChanged(true);
   setUIText();
 
-  initGroups(pGroupList);
+  auto* rosterTools=new QToolBar(this);
+  rosterTools->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  rosterTools->addAction(tr("전체 사용자"),this,&lmcMainWindow::showAllContacts);
+  rosterTools->addAction(tr("모두 펼치기"),ui.tvUserList,&QTreeWidget::expandAll);
+  rosterTools->addAction(tr("모두 접기"),ui.tvUserList,&QTreeWidget::collapseAll);
+  ui.verticalLayout_2->insertWidget(ui.verticalLayout_2->indexOf(ui.tvUserList),rosterTools);
+  rebuildContacts(*pGroupList,{},false);
 
   new QShortcut(QKeySequence(Qt::Key_Print), this, SLOT(captureAction_triggered()));
   new QShortcut(QKeySequence(Qt::Key_F11), this, SLOT(captureAction_triggered()));
@@ -155,6 +163,7 @@ void lmcMainWindow::stop(void) {
   pSettings->beginWriteArray(IDS_GROUPEXPHDR);
   for(int index = 0; index < ui.tvUserList->topLevelItemCount(); index++) {
     pSettings->setArrayIndex(index);
+    pSettings->setValue("GroupId",ui.tvUserList->topLevelItem(index)->data(0,IdRole));
     pSettings->setValue(IDS_GROUP, ui.tvUserList->topLevelItem(index)->isExpanded());
   }
   pSettings->endArray();
@@ -189,11 +198,39 @@ void lmcMainWindow::stop(void) {
   }
 }
 
-void lmcMainWindow::addUser(User* pUser) {
+void lmcMainWindow::rebuildContacts(QList<Group> groups,QList<User> contacts,bool expand) {
+  ui.tvUserList->setUpdatesEnabled(false);
+  ui.tvUserList->clear();
+  initGroups(&groups);
+  for(auto& user:contacts) addUser(&user,true);
+  if(expand) ui.tvUserList->expandAll();
+  ui.tvUserList->setUpdatesEnabled(true);
+}
+
+QJsonObject lmcMainWindow::rosterDiagnostics(const QList<User>& contacts) const {
+  QSet<QString> discovered,listed;
+  for(const auto& user:contacts) discovered.insert(user.id);
+  int visible=0, total=0;
+  for(int i=0;i<ui.tvUserList->topLevelItemCount();++i) {
+    const auto* group=ui.tvUserList->topLevelItem(i);
+    for(int j=0;j<group->childCount();++j) {
+      const auto* child=group->child(j);
+      listed.insert(child->data(0,IdRole).toString());
+      ++total;
+      if(group->isExpanded() && !group->isHidden() && !child->isHidden()) ++visible;
+    }
+  }
+  return {{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
+          {"그룹에 없는 인원",int((discovered-listed).size())},
+          {"목록 점검",discovered!=listed || total!=listed.size() ? "목록 복구 권장" : visible<total ? "접힌 그룹 확인" : "일치"}};
+}
+
+void lmcMainWindow::addUser(User* pUser,bool silent) {
   if(!pUser)
     return;
 
-  int index = Helper::statusIndexFromCode(pUser->status);
+  if(getUserItem(&pUser->id)) { updateUser(pUser); return; }
+  int index = qMax(0,Helper::statusIndexFromCode(pUser->status));
 
   lmcUserTreeWidgetUserItem* pItem = new lmcUserTreeWidgetUserItem();
   pItem->setData(0, IdRole, pUser->id);
@@ -205,16 +242,25 @@ void lmcMainWindow::addUser(User* pUser) {
   if(statusToolTip)
     pItem->setToolTip(0, lmcStrings::statusDesc()[index]);
 
-  if(index != -1)
-    pItem->setIcon(0, QIcon(QPixmap(statusPic[index], "PNG")));
+  pItem->setIcon(0, QIcon(QPixmap(statusPic[index], "PNG")));
 
   lmcUserTreeWidgetGroupItem* pGroupItem = (lmcUserTreeWidgetGroupItem*)getGroupItem(&pUser->group);
+  if(!pGroupItem) {
+    QString id=GRP_DEFAULT_ID;
+    pGroupItem=static_cast<lmcUserTreeWidgetGroupItem*>(getGroupItem(&id));
+    if(!pGroupItem) {
+      QList<Group> fallback{Group(id,GRP_DEFAULT)};
+      initGroups(&fallback);
+      pGroupItem=static_cast<lmcUserTreeWidgetGroupItem*>(getGroupItem(&id));
+    }
+  }
   pGroupItem->addChild(pItem);
   pGroupItem->sortChildren(0, Qt::AscendingOrder);
 
   // this should be called after item has been added to tree
   setUserAvatar(&pUser->id, &pUser->avatarPath);
 
+  if(silent) return;
   if(isHidden() || !isActiveWindow()) {
     QString msg = tr("%1 is online.");
     showTrayMessage(TM_Status, msg.arg(pItem->text(0)));
@@ -231,7 +277,7 @@ void lmcMainWindow::updateUser(User* pUser) {
   QTreeWidgetItem* pItem = getUserItem(&pUser->id);
   if(pItem) {
     updateStatusImage(pItem, &pUser->status);
-    int index = Helper::statusIndexFromCode(pUser->status);
+    int index = qMax(0,Helper::statusIndexFromCode(pUser->status));
     pItem->setData(0, StatusRole, index);
     pItem->setData(0, SubtextRole, pUser->note);
     pItem->setText(0, pUser->name);
@@ -249,6 +295,7 @@ void lmcMainWindow::removeUser(QString* lpszUserId) {
 
   QTreeWidgetItem* pGroup = pItem->parent();
   pGroup->removeChild(pItem);
+  delete pItem;
 
   if(isHidden() || !isActiveWindow()) {
     QString msg = tr("%1 is offline.");
@@ -552,6 +599,8 @@ void lmcMainWindow::tvUserList_itemContextMenu(QTreeWidgetItem* pItem, QPoint& p
 void lmcMainWindow::tvUserList_itemDragDropped(QTreeWidgetItem* pItem) {
   if(dynamic_cast<lmcUserTreeWidgetUserItem*>(pItem)) {
     QString szUserId = pItem->data(0, IdRole).toString();
+    if(!pItem->parent()) { emit recoverContacts(); return; }
+    pItem->parent()->setExpanded(true);
     QString szMessage = pItem->parent()->data(0, IdRole).toString();
     sendMessage(MT_Group, &szUserId, &szMessage);
     QTreeWidgetItem* pGroupItem = pItem->parent();
@@ -559,7 +608,7 @@ void lmcMainWindow::tvUserList_itemDragDropped(QTreeWidgetItem* pItem) {
   } else if(dynamic_cast<lmcUserTreeWidgetGroupItem*>(pItem)) {
     int index = ui.tvUserList->indexOfTopLevelItem(pItem);
     QString groupId = pItem->data(0, IdRole).toString();
-    emit groupUpdated(GO_Move, groupId, index);
+    if(index>=0) emit groupUpdated(GO_Move, groupId, index);
   }
 }
 
@@ -573,7 +622,7 @@ void lmcMainWindow::tvUserList_currentItemChanged(QTreeWidgetItem* pCurrent, QTr
 void lmcMainWindow::groupAddAction_triggered(void) {
   QString groupName = QInputDialog::getText(this, tr("Add New Group"), tr("Enter a name for the group"));
 
-  if(groupName.isNull())
+  if(groupName.trimmed().isEmpty())
     return;
 
   if(getGroupItemByName(&groupName)) {
@@ -606,7 +655,7 @@ void lmcMainWindow::groupRenameAction_triggered(void) {
   QString newName = QInputDialog::getText(this, tr("Rename Group"),
                                           tr("Enter a new name for the group"), QLineEdit::Normal, oldName);
 
-  if(newName.isNull() || newName.compare(oldName) == 0)
+  if(newName.trimmed().isEmpty() || newName.compare(oldName) == 0)
     return;
 
   if(getGroupItemByName(&newName)) {
@@ -624,6 +673,7 @@ void lmcMainWindow::groupDeleteAction_triggered(void) {
   QString groupId = pGroupItem->data(0, IdRole).toString();
   QString defGroupId = GRP_DEFAULT_ID;
   QTreeWidgetItem* pDefGroupItem = getGroupItem(&defGroupId);
+  if(!pDefGroupItem || pGroupItem==pDefGroupItem) return;
   while(pGroupItem->childCount()) {
     QTreeWidgetItem* pUserItem = pGroupItem->child(0);
     pGroupItem->removeChild(pUserItem);
@@ -633,6 +683,7 @@ void lmcMainWindow::groupDeleteAction_triggered(void) {
     sendMessage(MT_Group, &szUserId, &szMessage);
   }
   pDefGroupItem->sortChildren(0, Qt::AscendingOrder);
+  pDefGroupItem->setExpanded(true);
 
   emit groupUpdated(GO_Delete, groupId, QVariant());
   ui.tvUserList->takeTopLevelItem(ui.tvUserList->indexOfTopLevelItem(pGroupItem));
@@ -709,6 +760,10 @@ void lmcMainWindow::createMainMenu(void) {
   refreshAction = ActionHelper::createAction(pFileMenu, "&Refresh contacts list", this,
                                              &lmcMainWindow::refreshAction_triggered,
                                              QIcon(QPixmap(IDR_REFRESH, "PNG")), QKeySequence::Refresh);
+  pFileMenu->addAction(tr("전체 사용자 보기 · 목록 점검…"),this,&lmcMainWindow::showAllContacts);
+  pFileMenu->addAction(tr("그룹 전체 펼치기"),ui.tvUserList,&QTreeWidget::expandAll);
+  pFileMenu->addAction(tr("그룹 전체 접기"),ui.tvUserList,&QTreeWidget::collapseAll);
+  pFileMenu->addAction(tr("대화 상대 목록 복구"),this,&lmcMainWindow::recoverContacts);
   pFileMenu->addSeparator();
   exitAction = ActionHelper::createAction(pFileMenu, "E&xit", this, &lmcMainWindow::trayExitAction_triggered,
                                           QIcon(QPixmap(IDR_CLOSE, "PNG")));
@@ -1015,15 +1070,20 @@ void lmcMainWindow::initGroups(QList<Group>* pGroupList) {
     ui.tvUserList->addTopLevelItem(pItem);
   }
 
-  ui.tvUserList->expandAll();
-  // size will be either number of items in group expansion list or number of top level items in
-  // treeview control, whichever is less. This is to  eliminate arary out of bounds error.
-  int size = qMin(pSettings->beginReadArray(IDS_GROUPEXPHDR), ui.tvUserList->topLevelItemCount());
-  for(int index = 0; index < size; index++) {
-    pSettings->setArrayIndex(index);
-    ui.tvUserList->topLevelItem(index)->setExpanded(pSettings->value(IDS_GROUP).toBool());
+  // Old positional settings may refer to a different group after reinstall.
+  lmcSettings settings;
+  const int size=qMin(10000,settings.beginReadArray(IDS_GROUPEXPHDR));
+  QMap<QString,bool> expanded;
+  for(int i=0;i<size;++i) {
+    settings.setArrayIndex(i);
+    const auto id=settings.value("GroupId").toString();
+    if(!id.isEmpty()) expanded.insert(id,settings.value(IDS_GROUP,true).toBool());
   }
-  pSettings->endArray();
+  settings.endArray();
+  for(int i=0;i<ui.tvUserList->topLevelItemCount();++i) {
+    auto* item=ui.tvUserList->topLevelItem(i);
+    item->setExpanded(expanded.value(item->data(0,IdRole).toString(),true));
+  }
 }
 
 void lmcMainWindow::updateStatusImage(QTreeWidgetItem* pItem, QString* lpszStatus) {

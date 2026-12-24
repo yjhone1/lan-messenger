@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "security/terminationdiagnostics.h"
 #include "lmc.h"
+#include "core/stdlocation.h"
 #include "security/managementaccess.h"
 #include "security/managedpc.h"
 #include "security/installedprograms.h"
@@ -64,6 +65,14 @@ bool lmcCore::authenticateAdministrator(bool openConsole) {
   return true;
 }
 
+void lmcCore::recordRoster() {
+  if(!AdminViewSession::isDesignatedPc()) return;
+  m_peerHistory.load(StdLocation::logDir()+"/management-peers.json");
+  if(!pMessaging->isConnected() || pMessaging->userList.isEmpty()) return;
+  for(const auto& user:pMessaging->userList) m_peerHistory.remember(user);
+  if(!m_peerHistory.save()) qWarning("Could not save management roster");
+}
+
 void lmcCore::showManagement() {
   if(m_management) {
     m_management->show();
@@ -74,11 +83,17 @@ void lmcCore::showManagement() {
   if(!authenticateAdministrator(true)) return;
   auto* dialog = new ManagementDialog(pMainWindow);
   m_management = dialog;
+  recordRoster();
+  dialog->restorePeers(m_peerHistory);
   connect(dialog,&QObject::destroyed,this,&lmcCore::clearAdminCredentials);
   connect(dialog,&ManagementDialog::connectionPasswordChanged,this,[this](const QString& peer,const QString& secret){m_targetPasswords[peer]=secret;});
   connect(dialog,&ManagementDialog::credentialVerified,this,[this](const QString& peer,const QString& secret){if(pMessaging->localUser && peer==pMessaging->localUser->id)m_consolePassword=secret;else{m_targetPasswords[peer]=secret;AdminCredentials::remember(peer,secret);}});
   connect(dialog,&ManagementDialog::cancelInspection,this,[this](const QString& peer,quint64 generation){if(m_adminRequests.contains(peer) && m_adminRequests[peer].command.value("op")=="agent-scan" && m_adminRequests[peer].command.value("viewGeneration").toString().toULongLong()==generation)m_adminRequests.remove(peer);});
-  auto refresh = [this, dialog] {auto peers=pMessaging->userList;if(pMessaging->localUser)peers.append(*pMessaging->localUser);dialog->setPeers(peers); };
+  auto refresh = [this, dialog] {
+    auto peers=pMessaging->isConnected()?pMessaging->userList:QList<User>{};
+    if(pMessaging->localUser) peers.append(*pMessaging->localUser);
+    dialog->setPeers(peers);
+  };
   refresh();
   auto* roster = new QTimer(dialog);
   roster->setInterval(2000);

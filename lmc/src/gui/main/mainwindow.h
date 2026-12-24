@@ -60,7 +60,9 @@ public:
   void restore(void);
   void minimize(void);
   void stop(void);
-  void addUser(User* pUser);
+  void addUser(User* pUser,bool silent=false);
+  void rebuildContacts(QList<Group> groups,QList<User> contacts,bool expand=true);
+  QJsonObject rosterDiagnostics(const QList<User>& contacts) const;
   void updateUser(User* pUser);
   void removeUser(QString* lpszUserId);
   void receiveMessage(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
@@ -75,6 +77,8 @@ signals:
   void chatStarting(QString* lpszUserId);
   void chatRoomStarting(QString* lpszThreadId);
   void showManagement();
+  void recoverContacts();
+  void showAllContacts();
   void showTransfers(void);
   void showHistory(void);
   void showSettings(void);
@@ -180,7 +184,7 @@ private:
   bool showAlert;
   bool noBusyAlert;
   bool noDNDAlert;
-  bool statusToolTip;
+  bool statusToolTip = false;
   lmcSoundPlayer* pSoundPlayer;
   TrayMessageType lastTrayMessageType;
   QActionGroup* statusGroup;

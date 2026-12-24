@@ -105,6 +105,7 @@ add_library(lmc_core STATIC
     src/security/managementaccess.h
     src/security/managementdialog.cpp
     src/security/managementdialog.h
+    src/security/peerhistory.h
     src/security/remoteaccess.cpp
     src/security/remoteaccess.h
     src/security/installedprograms.cpp
