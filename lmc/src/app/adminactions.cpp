@@ -118,6 +118,7 @@ QJsonObject lmcCore::adminSnapshot() const {
   for(auto it = map.constBegin(); it != map.constEnd(); ++it)
     policy[it.key()] = it.value() ? "허용" : "차단";
   auto connection=pMessaging->connectionDiagnostics();
+  connection["목록 자동 복구"]=m_rosterRecovery.report();
   const auto roster=pMainWindow->rosterDiagnostics(pMessaging->visibleContacts());
   for(auto it=roster.begin();it!=roster.end();++it) connection.insert(it.key(),it.value());
   return {{"조회시각_UTC", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},

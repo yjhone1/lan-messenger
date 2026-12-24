@@ -62,6 +62,7 @@ add_library(lmc_core STATIC
     src/app/adminactions.cpp
     src/app/apprunner.cpp
     src/app/lmc.cpp
+    src/app/rosterrecovery.cpp
     src/core/lmcstrings.cpp
     src/capture/capturewindow.cpp
     src/gui/main/mainwindow.cpp
@@ -156,6 +157,7 @@ add_library(lmc_core STATIC
     src/gui/widgets/imagepickeraction.h
     src/app/apprunner.h
     src/app/lmc.h
+    src/app/rosterrecovery.h
     src/core/lmcstrings.h
     src/gui/main/mainwindow.h
     src/messaging/message.h

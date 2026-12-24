@@ -93,9 +93,10 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_search=search;
   search->setPlaceholderText(tr("이름·IP 검색"));
   leftLayout->addWidget(search);
-  m_peers = new QTableWidget(0, 8, left);
+  m_peers = new QTableWidget(0, 9, left);
   m_peers->setObjectName("managementPeers");
-  m_peers->setHorizontalHeaderLabels({tr("대화명 / PC명"), tr("IP"), tr("버전"), tr("목록 상태"), tr("마지막 인증 조회"), tr("업데이트 확인"),tr("마지막 발견 (현지 시각)"),tr("최근 포트 오류 (인증 조회)")});
+  m_peers->setHorizontalHeaderLabels({tr("대화명 / PC명"), tr("IP"), tr("버전"), tr("목록 상태"), tr("마지막 인증 조회"), tr("업데이트 확인"),tr("마지막 발견 (현지 시각)"),tr("최근 포트 오류 (인증 조회)"),tr("목록 자동 복구 (인증 조회)")});
+  m_peers->setColumnWidth(8,250);
   m_peers->setColumnWidth(3,165);
   m_peers->setColumnWidth(6,165);
   m_peers->setColumnWidth(7,310);
@@ -314,7 +315,8 @@ void ManagementDialog::renderPeers() {
         m_returned.contains(id) ? tr("재발견 · 인증 조회 필요") : tr("대화 상대 목록에 있음");
     QStringList values{row.value("name").toString(),row.value("ip").toString(),row.value("version").toString(),
         state,stored.value("verifiedUtc").toString(),stored.value("updateState").toString(),seen,
-        online ? stored.value("portSummary").toString(tr("관리자 상태 조회에서 확인")) : tr("재연결 후 확인")};
+        online ? stored.value("portSummary").toString(tr("관리자 상태 조회에서 확인")) : tr("재연결 후 확인"),
+        online ? stored.value("rosterSummary").toString(tr("관리자 상태 조회에서 확인")) : tr("재연결 후 확인")};
     const auto query=m_search->text();
     m_peers->setRowHidden(r,!values[0].contains(query,Qt::CaseInsensitive) && !values[1].contains(query,Qt::CaseInsensitive));
     for(int c = 0; c < values.size(); ++c) {
@@ -346,6 +348,9 @@ void ManagementDialog::showDiagnostics(const QString& target,const QJsonObject& 
           .arg(info.value("오류 구분").toString(),info.contains("복구 UTC") ? tr("복구 기록 있음") : tr("복구 기록 없음")));
   }
   auto data=m_observations.value(target).toObject();
+  const auto repair=connection.value("목록 자동 복구").toObject();
+  data["rosterSummary"]=connection.contains("목록 자동 복구")
+      ? repair.value("결과").toString(tr("자동 복구 기록 없음")) : tr("점검 자료 없음");
   data["portSummary"]=!available ? tr("점검 자료 없음") : issues.isEmpty() ? tr("포트 오류 기록 없음") : issues.join(" / ");
   data["verifiedUtc"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
   m_observations[target]=data;

@@ -44,6 +44,7 @@ QString reportTime(const QString& text) {
 QString reportLabel(const QString& value) {
   static const QMap<QString, QString> labels = {
     {"agent-daily", "AI 일일 검사"}, {"agent-enforcement", "AI 주기 차단"}, {"checked", "검사 완료"}, {"received", "알림 수신"}, {"delivered", "알림 전달 확인"}, {"enabled", "켜짐"}, {"disabled", "꺼짐"}, {"admin-auth", "관리자 인증"}, {"verified", "검증 성공"}, {"rejected", "인증 거부"}, {"challenge-failed", "인증 준비 실패"}, {"source-denied", "요청 주소 거부"}, {"network", "통신"}, {"admin", "관리자"}, {"agent", "AI 에이전트"}, {"agents", "AI 에이전트"},
+    {"roster","대화 상대 목록"},{"interrupted","확인 중단"},
     {"state", "상태"}, {"error", "오류"}, {"failure", "실패"}, {"success", "성공"},
     {"configuration", "설정"}, {"authentication", "인증"}, {"read", "조회"}, {"denied", "거부"},
     {"recovery", "통신 복구 요청"}, {"recovered", "통신 복구 완료"}, {"retry", "재시도 대기"}};
@@ -113,6 +114,16 @@ QString diagnosticReport(const QJsonObject& snapshot, XmlMessage user) {
     }
   };
   showObject(connection, {});
+  if(connection.contains("목록 자동 복구")) {
+    const auto repair=connection.value("목록 자동 복구").toObject();
+    row("목록 자동 복구 / 최근 결과",repair.value("결과").toString("자동 복구 기록 없음"));
+    if(!repair.isEmpty()) {
+      row("목록 자동 복구 / 오류 시각",reportTime(repair.value("오류 UTC").toString()));
+      for(const auto& key:QStringList{"오류 구분","복구 전","복구 후"})
+        if(repair.contains(key)) row("목록 자동 복구 / "+key,repair.value(key).toString());
+      if(repair.contains("점검 UTC")) row("목록 자동 복구 / 재점검 시각",reportTime(repair.value("점검 UTC").toString()));
+    }
+  }
   showObject(connection.value("실제UDP").toObject(), "UDP / ");
   for(const auto& protocol : QStringList{"UDP","TCP"}) {
     const auto port = connection.value(protocol+"포트점검").toObject();

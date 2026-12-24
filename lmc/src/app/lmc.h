@@ -34,6 +34,8 @@
 #include "core/settings.h"
 #include "messaging/messaging.h"
 #include "gui/main/mainwindow.h"
+#include "rosterrecovery.h"
+#include <QTimer>
 #include "gui/chat/chatwindow.h"
 #include "messaging/history.h"
 #include "core/stdlocation.h"
@@ -138,6 +140,9 @@ private:
   QTimer* pTimer;
   lmcMessaging* pMessaging;
   lmcMainWindow* pMainWindow;
+  QTimer m_rosterTimer;
+  RosterRecovery m_rosterRecovery;
+  void rebuildRoster();
   QList<lmcChatWindow*> chatWindows;
   QList<lmcChatRoomWindow*> chatRoomWindows;
   lmcTransferWindow* pTransferWindow;

@@ -37,6 +37,8 @@
 #include <QDialogButtonBox>
 #include "core/settings.h"
 #include "core/stdlocation.h"
+#include "app/rosterrecovery.h"
+#include "security/adminaudit.h"
 class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
@@ -414,8 +416,12 @@ private slots:
         {"오류 포트",50000},{"오류 구분","주소 사용 중"},{"복구 UTC","2026-12-24T02:00:00Z"}}}}}});
     QVERIFY(table->item(0,7)->text().contains("UDP 50000"));
     QVERIFY(table->item(0,7)->text().contains("복구 기록 있음"));
+    QCOMPARE(table->item(0,8)->text(),QString("점검 자료 없음"));
+    dialog.showDiagnostics(peer.id,{{"목록연결설정점검",QJsonObject{{"목록 자동 복구",QJsonObject{{"결과","자동 복구 성공 · 목록 일치"}}}}}});
+    QVERIFY(table->item(0,8)->text().contains("자동 복구 성공"));
     dialog.setPeers({});
     QVERIFY(!table->item(0,7)->text().contains("50000"));
+    QVERIFY(!table->item(0,8)->text().contains("자동 복구 성공"));
   }
   void reinstallWithMissingVersionPreservesGroupFile() {
     const auto path=StdLocation::groupFile();
@@ -508,6 +514,70 @@ private slots:
     QCOMPARE(window.rosterDiagnostics(contacts).value("그룹 배치 인원").toInt(),2);
     prefs.remove(IDS_GROUPEXPHDR);
   }
+  void automaticRepairIgnoresCollapsedGroupsAndRechecksMissingUsers() {
+    lmcSettings settings;
+    settings.remove("RosterRecovery");
+    RosterRecovery recovery;
+    lmcMainWindow window;
+    User user("id-sentinel","1","192.168.1.5","name-sentinel",statusCode[0],GRP_DEFAULT_ID,-1,"","","0");
+    QList<User> users{user};
+    QList<Group> groups{Group(GRP_DEFAULT_ID,GRP_DEFAULT)};
+    window.rebuildContacts(groups,users);
+    auto* tree=window.findChild<QTreeWidget*>("tvUserList");
+    QVERIFY(tree);
+    int runs=0;
+    const auto check=[&] {
+      recovery.check(window.rosterDiagnostics(users),true,[&] {
+        ++runs;
+        window.rebuildContacts(groups,users);
+      });
+    };
+    tree->collapseAll();
+    check(); check();
+    QCOMPARE(runs,0);
+    QVERIFY(!tree->topLevelItem(0)->isExpanded());
+    delete tree->topLevelItem(0)->takeChild(0);
+    check();
+    window.rebuildContacts(groups,users);
+    check();
+    QCOMPARE(runs,0);
+    delete tree->topLevelItem(0)->takeChild(0);
+    check();
+    QCOMPARE(runs,0);
+    check();
+    QCOMPARE(runs,1);
+    QVERIFY(recovery.report().value("결과").toString().contains("확인 중"));
+    check();
+    QCOMPARE(runs,1);
+    const auto data=recovery.report();
+    QVERIFY(data.value("복구 전").toString().contains("그룹 배치 0명"));
+    QVERIFY(data.value("복구 후").toString().contains("그룹 배치 1명"));
+    QVERIFY(data.value("결과").toString().contains("성공"));
+    QVERIFY(!QJsonDocument(data).toJson().contains("sentinel"));
+    QCOMPARE(RosterRecovery().report(),data);
+    QCOMPARE(AdminAudit::recent().last().toObject().value("result").toString(),QString("success"));
+    tree->topLevelItem(0)->child(0)->setData(0,IdRole,"wrong-id");
+    check(); check(); check();
+    QCOMPARE(runs,2);
+    QVERIFY(recovery.report().value("오류 구분").toString().contains("누락"));
+  }
+  void automaticRepairLimitsFailuresAndReportsInterruptedVerification() {
+    RosterRecovery recovery;
+    int runs=0;
+    const QJsonObject broken{{"목록 불일치",true},{"표시 대상 인원",3},{"그룹 배치 인원",2},{"그룹에 없는 인원",1}};
+    const auto poll=[&](bool connected) { recovery.check(broken,connected,[&]{ ++runs; }); };
+    poll(false); poll(false);
+    QCOMPARE(runs,0);
+    poll(true); poll(true); poll(false);
+    QCOMPARE(runs,1);
+    QVERIFY(recovery.report().value("결과").toString().contains("중단"));
+    poll(true); poll(true); poll(true);
+    QCOMPARE(runs,2);
+    QVERIFY(recovery.report().value("결과").toString().contains("실패"));
+    for(int i=0;i<10;++i) poll(true);
+    QCOMPARE(runs,2);
+    QCOMPARE(AdminAudit::recent().last().toObject().value("result").toString(),QString("failure"));
+  }
   void automaticRosterNeedsNoRegistrationAndRetainsDepartedPeers() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     QVERIFY(dialog.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
@@ -518,7 +588,7 @@ private slots:
     User peer; peer.id="auto-peer"; peer.name="Auto"; peer.address="192.168.10.20";
     dialog.setPeers({peer});
     auto* rows=dialog.findChild<QTableWidget*>("managementPeers");
-    QCOMPARE(rows->rowCount(),1); QCOMPARE(rows->columnCount(),8);
+    QCOMPARE(rows->rowCount(),1); QCOMPARE(rows->columnCount(),9);
     rows->selectRow(0);
     QSignalSpy queries(&dialog,&ManagementDialog::operationRequested);
     for(auto* button: dialog.findChildren<QPushButton*>()) if(button->text()==QString::fromUtf8("대상 PC 관리자 인증 후 종합 점검"))button->click();
