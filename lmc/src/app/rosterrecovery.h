@@ -5,6 +5,8 @@
 #include <QJsonArray>
 #include <functional>
 
+class QSettings;
+
 class RosterRecovery {
 public:
   enum class Mode { Live, Simulation };
@@ -16,7 +18,10 @@ public:
   void check(const QJsonObject& stats, bool connected, const std::function<void()>& repair);
   QJsonObject report() const { return m_last; }
   void interrupt();
+  static bool verifyStatisticsStorage();
 private:
+  void readStatistics(QSettings& settings);
+  void writeStatistics(QSettings& settings) const;
   void save();
   void finish(const QString& result, const QJsonObject& stats);
   void saveEmpty();

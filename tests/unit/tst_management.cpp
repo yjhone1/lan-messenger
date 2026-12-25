@@ -696,6 +696,24 @@ private slots:
     QVERIFY(result->text().contains("성공"));
     QVERIFY(result->text().contains("그룹 배치 2명"));
     QVERIFY(result->text().contains("그룹 배치 3명"));
+    QVERIFY(result->text().contains("시험 통과"));
+    auto* failure=dialog.findChild<QPushButton*>("rosterSimulateFailure");
+    auto* networkTrial=dialog.findChild<QPushButton*>("rosterSimulateNetwork");
+    auto* storage=dialog.findChild<QPushButton*>("rosterSimulateStorage");
+    QVERIFY(failure && networkTrial && storage);
+    failure->click();
+    QVERIFY(result->text().contains("시험 통과"));
+    QVERIFY(result->text().contains("자동 복구 실패 · 불일치 지속"));
+    QCOMPARE(int(result->text().count("그룹 배치 2명")),2);
+    networkTrial->click();
+    QVERIFY(result->text().contains("시험 통과"));
+    QVERIFY(result->text().contains("UDP 및 TCP 수신 불가"));
+    QVERIFY(result->text().contains("사용자 재발견"));
+    storage->click();
+    QVERIFY(result->text().contains("시험 통과"));
+    QVERIFY(result->text().contains("성공 2건 / 실패 1건 / 중단 1건"));
+    QVERIFY(result->text().contains("이력 4건 일치"));
+    QCOMPARE(requests.count(),0);
     QCOMPARE(RosterRecovery().diagnostics(),saved);
     QCOMPARE(AdminAudit::recent(),before);
     inspect->click();
@@ -715,6 +733,13 @@ private slots:
     QVERIFY(report->toPlainText().contains("<audit-test>"));
     QVERIFY(report->toPlainText().contains("UDP 수신 불가"));
     QVERIFY(table->item(0,8)->text().contains("실패 2"));
+    const auto actual=report->toPlainText();
+    for(auto* button:{trial,failure,networkTrial,storage}) {
+      button->click();
+      QVERIFY(result->text().contains("시험 통과"));
+      QCOMPARE(report->toPlainText(),actual);
+    }
+    QCOMPARE(requests.count(),1);
     dialog.setPeers({});
     QVERIFY(!report->toPlainText().contains("성공 12건"));
   }
