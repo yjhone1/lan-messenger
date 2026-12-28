@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.35'
+  LMC_VERSION: '1.4.0.38'
 
 jobs:
   test-release-cleanup:
@@ -26,6 +26,22 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Verify release version against PR number
+        shell: pwsh
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          $pr = $env:PR_NUMBER
+          if (!$pr -and $env:GITHUB_REF_TYPE -eq 'branch') {
+            $subject = git log -1 --format=%s
+            if ($subject -match '^Merge pull request #([0-9]+)\b' -or $subject -match '\(#([0-9]+)\)$') {
+              $pr = $Matches[1]
+            }
+          }
+          $version = (Get-Content VERSION -TotalCount 1).Trim()
+          if ($pr -and $version -notmatch "^\d+\.\d+\.\d+\.$pr$") {
+            throw "VERSION $version must end in PR number .$pr"
+          }
       - name: Test cleanup without external requests
         run: node --test tools/ci/cleanup-old-runs.test.cjs
 
