@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.34'
+  LMC_VERSION: '1.4.0.38'
 
 jobs:
   test-release-cleanup:
@@ -26,6 +26,22 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Verify release version against PR number
+        shell: pwsh
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          $pr = $env:PR_NUMBER
+          if (!$pr -and $env:GITHUB_REF_TYPE -eq 'branch') {
+            $subject = git log -1 --format=%s
+            if ($subject -match '^Merge pull request #([0-9]+)\b' -or $subject -match '\(#([0-9]+)\)$') {
+              $pr = $Matches[1]
+            }
+          }
+          $version = (Get-Content VERSION -TotalCount 1).Trim()
+          if ($pr -and $version -notmatch "^\d+\.\d+\.\d+\.$pr$") {
+            throw "VERSION $version must end in PR number .$pr"
+          }
       - name: Test cleanup without external requests
         run: node --test tools/ci/cleanup-old-runs.test.cjs
 
@@ -621,7 +637,7 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            대화 상대 재검색을 개선하고 그룹 순서와 대화 상대의 소속 그룹을 변경할 수 있게 했습니다.
+            장시간 실행 안정성을 높이고 대화 상대 목록과 그룹 설정 복구를 개선했습니다.
 
             LAN Messenger 서비스는 종료될 예정입니다.
 

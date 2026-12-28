@@ -261,8 +261,7 @@ void lmcChatRoomWindow::removeUser(QString* lpszUserId) {
   if(!pItem)
     return;
 
-  QTreeWidgetItem* pGroup = pItem->parent();
-  pGroup->removeChild(pItem);
+  delete pItem;
 
   QString userId = peerIds.value(*lpszUserId);
   QString userName = peerNames.value(*lpszUserId);

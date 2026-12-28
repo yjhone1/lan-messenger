@@ -197,12 +197,12 @@ bool lmcUdpNetwork::startReceiving(void) {
 
 void lmcUdpNetwork::parseDatagram(QString* lpszAddress, QByteArray& baDatagram) {
   lmcTrace::write("UDP datagram received from " + *lpszAddress);
-  DatagramHeader* pHeader = new DatagramHeader(DT_Broadcast, QString(), *lpszAddress);
+  DatagramHeader header(DT_Broadcast, QString(), *lpszAddress);
   QByteArray payload = baDatagram;
   if(payload.startsWith("BRDCST") || payload.startsWith("BRDv30"))
     payload = payload.mid(6);
   QString szData = QString::fromUtf8(payload.constData(), payload.length());
-  emit broadcastReceived(pHeader, &szData);
+  emit broadcastReceived(&header, &szData);
 }
 
 void lmcUdpNetwork::setDefaultBroadcast(void) {

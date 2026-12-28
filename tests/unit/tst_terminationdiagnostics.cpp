@@ -23,6 +23,16 @@ private slots:
     QCoreApplication::setOrganizationName("lmc-termination-tests");
     QCoreApplication::setApplicationName(QUuid::createUuid().toString(QUuid::WithoutBraces));
   }
+  void restartOnlyForCrashesAndBoundTheAttempts() {
+    using TerminationDiagnostics::shouldRelaunch;
+    QVERIFY(shouldRelaunch(0xC0000005u,false,false,0));
+    QVERIFY(shouldRelaunch(0xC0000374u,false,false,1));
+    QVERIFY(!shouldRelaunch(0xC0000005u,false,false,2));
+    QVERIFY(!shouldRelaunch(0xC0000005u,true,false,0));
+    QVERIFY(!shouldRelaunch(0xC0000005u,false,true,0));
+    QVERIFY(!shouldRelaunch(0,false,false,0));
+    QVERIFY(!shouldRelaunch(1,false,false,0));
+  }
   void recordsFirstInstanceLifecycleWithoutInventingAnExit() {
     TerminationDiagnostics::start(false);
     TerminationDiagnostics::activity("관리자 상태 조회 요청");

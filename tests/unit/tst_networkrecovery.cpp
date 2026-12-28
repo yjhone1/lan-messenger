@@ -312,6 +312,35 @@ private slots:
     QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
     QCOMPARE(network.findChildren<FileSender*>().size(),0);
   }
+  void repeatedIdleTrafficAndDeparture() {
+    QString id="idle-peer", self="local";
+    XmlMessage bad("<invalid/>");
+    MessageHeader header(MT_Max,0,QString());
+    QVERIFY(!Message::getHeader(bad,header));
+    for(int i=0;i<10000;++i) {
+      const auto type=i%2?MT_Ping:MT_Acknowledge;
+      XmlMessage message(Message::addHeader(type,i,&id,&self,nullptr));
+      QVERIFY(Message::getHeader(message,header));
+      QCOMPARE(header.userId,id);
+      QCOMPARE(header.id,qint64(i));
+      QCOMPARE(header.type,type);
+    }
+    lmcMessaging messenger;
+    XmlMessage init;
+    messenger.init(&init);
+    messenger.userList.append(User(id,"","127.0.0.1","peer",statusCode[0],GRP_DEFAULT_ID,-1,"","","0"));
+    int departures=0;
+    connect(&messenger,&lmcMessaging::messageReceived,this,[&](MessageType type,QString* peer,XmlMessage*) {
+      if(type==MT_Status) {
+        QVERIFY(!messenger.getUser(peer));
+        QVERIFY(QMetaObject::invokeMethod(&messenger,"connectionLost",Qt::DirectConnection,Q_ARG(QString*,peer)));
+      }
+      if(type==MT_Depart) ++departures;
+    });
+    QVERIFY(QMetaObject::invokeMethod(&messenger,"connectionLost",Qt::DirectConnection,Q_ARG(QString*,&id)));
+    QCOMPARE(departures,1);
+    QVERIFY(messenger.userList.isEmpty());
+  }
   void contactListsPopulateAfterLegacyDiscovery() {
     lmcSettings settings;
     settings.setValue(IDS_PROTOCOLMODE,"Legacy v1.0");
@@ -350,6 +379,7 @@ private slots:
     QVERIFY(a.visibleContacts().isEmpty());
     a.update();
     QTRY_COMPARE_WITH_TIMEOUT(a.visibleContacts().size(),1,6000);
+    a.updateGroup(GO_Delete,"new",{});
     a.updateGroup(GO_New,"new","New");
     a.updateGroup(GO_Move,"new",0);
     XmlMessage assign;
@@ -370,7 +400,24 @@ private slots:
     }
     saved.endArray();
     QVERIFY(found);
-    a.stop(); b.stop();
+    a.stop();
+    lmcMessaging restored;
+    QVERIFY(setup(restored,"a-legacy-fixture"));
+    QVERIFY(restored.visibleContacts().isEmpty());
+    const auto remembered=restored.offlineContacts();
+    QCOMPARE(remembered.size(),1);
+    QCOMPARE(remembered.first().id,b.localUser->id);
+    QCOMPARE(remembered.first().name,b.localUser->name);
+    QCOMPARE(remembered.first().group,QString("new"));
+    QVERIFY(remembered.first().address.isEmpty());
+    QVERIFY(!restored.isPeerReady(&b.localUser->id));
+    QTRY_VERIFY_WITH_TIMEOUT(!b.getUser(&a.localUser->id),6000);
+    QVERIFY(announce(restored,b)); QVERIFY(announce(b,restored));
+    QTRY_COMPARE_WITH_TIMEOUT(restored.visibleContacts().size(),1,15000);
+    QVERIFY(restored.offlineContacts().isEmpty());
+    QCOMPARE(restored.visibleContacts().first().group,QString("new"));
+    b.stop();
+    restored.stop();
   }
 };
 QTEST_MAIN(TstNetworkRecovery)

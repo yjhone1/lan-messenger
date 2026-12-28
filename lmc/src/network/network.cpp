@@ -68,6 +68,7 @@ void lmcNetwork::init(XmlMessage* pInitParams) {
 
   pSettings = new lmcSettings();
   m_adapterReady = isConnected = getIPAddress();
+  if(!m_adapterReady) networkInterface=QNetworkInterface();
 
   lmcTrace::write("Network interface selected: " + (networkInterface.isValid() ? networkInterface.humanReadableName() : "None") +
                   "\nIP address obtained: " + (ipAddress.isEmpty() ? "NULL" : ipAddress) +
@@ -298,7 +299,8 @@ bool lmcNetwork::getIPAddress(bool verbose) {
   networkInterface = QNetworkInterface::interfaceFromName(interfaceName);
   if(networkInterface.isValid()) {
     QNetworkAddressEntry addressEntry;
-    if(isInterfaceUp(&networkInterface) && getIPAddress(&networkInterface, &addressEntry)) {
+    if(isInterfaceUp(&networkInterface) && getIPAddress(&networkInterface, &addressEntry) &&
+       !addressEntry.ip().toString().startsWith("169.254.")) {
       ipAddress = addressEntry.ip().toString();
       subnetMask = addressEntry.netmask().toString();
       return true;
@@ -386,14 +388,7 @@ bool lmcNetwork::getIPAddress(QNetworkInterface* pNetworkInterface, QNetworkAddr
       return true;
     }
   }
-  // if ipv4 address is not present, check for ipv6 address
-  for(int index = 0; index < addressEntries.count(); index++) {
-    if(addressEntries[index].ip().protocol() == QAbstractSocket::IPv6Protocol) {
-      *pAddressEntry = addressEntries[index];
-      return true;
-    }
-  }
-
+  // Discovery binds to AnyIPv4. An IPv6-only interface during DHCP is not ready.
   return false;
 }
 

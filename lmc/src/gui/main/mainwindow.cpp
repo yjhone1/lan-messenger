@@ -76,7 +76,7 @@ void lmcMainWindow::init(User* pLocalUser, QList<Group>* pGroupList, bool connec
 
   createTrayMenu();
   createTrayIcon();
-  connectionStateChanged(connected);
+  bConnected=connected;
 
   createGroupMenu();
   createUserMenu();
@@ -152,6 +152,7 @@ void lmcMainWindow::minimize(void) {
 }
 
 void lmcMainWindow::stop(void) {
+  stopping=true;
   //	These settings are saved only if the window was opened at least once by the user
   if(windowLoaded) {
     pSettings->setValue(IDS_WINDOWMAIN, saveGeometry());
@@ -208,18 +209,19 @@ void lmcMainWindow::rebuildContacts(QList<Group> groups,QList<User> contacts,boo
 QJsonObject lmcMainWindow::rosterDiagnostics(const QList<User>& contacts) const {
   QSet<QString> discovered,listed;
   for(const auto& user:contacts) discovered.insert(user.id);
-  int visible=0, total=0;
+  int visible=0, total=0, offline=0;
   for(int i=0;i<ui.tvUserList->topLevelItemCount();++i) {
     const auto* group=ui.tvUserList->topLevelItem(i);
     for(int j=0;j<group->childCount();++j) {
       const auto* child=group->child(j);
+      if(child->isDisabled()) { ++offline; continue; }
       listed.insert(child->data(0,IdRole).toString());
       ++total;
       if(group->isExpanded() && !group->isHidden() && !child->isHidden()) ++visible;
     }
   }
   const bool mismatch=discovered!=listed || total!=listed.size();
-  return {{"목록 불일치",mismatch},{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
+  return {{"오프라인 보관 인원",offline},{"목록 불일치",mismatch},{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
           {"그룹에 없는 인원",int((discovered-listed).size())},
           {"목록 점검",mismatch ? "목록 복구 권장" : total==0 ? "표시 대상 없음 · 통신 상태 확인" : visible<total ? "접힌 그룹 확인" : "일치"}};
 }
@@ -268,9 +270,9 @@ void lmcMainWindow::openRosterDialog(std::function<QList<User>()> getContacts,
     if(repair->isEnabled() && (result->property("discovered").toInt()!=contacts.size() ||
        result->property("placed").toInt()!=stats.value("그룹 배치 인원").toInt() ||
        result->property("mismatch").toBool()!=stats.value("목록 불일치").toBool())) result->hide();
-    summary->setText(tr("발견 %1명 · 그룹 배치 %2명 · 펼친 목록 %3명\n%4")
+    summary->setText(tr("발견 %1명 · 그룹 배치 %2명 · 펼친 목록 %3명 · 오프라인 %5명\n%4")
         .arg(contacts.size()).arg(stats.value("그룹 배치 인원").toInt())
-        .arg(stats.value("현재 펼친 목록 인원").toInt()).arg(stats.value("목록 점검").toString()));
+        .arg(stats.value("현재 펼친 목록 인원").toInt()).arg(stats.value("목록 점검").toString()).arg(stats.value("오프라인 보관 인원").toInt()));
     const auto selected=list->currentItem()?list->currentItem()->data(Qt::UserRole).toString():QString();
     const int scroll=list->verticalScrollBar()->value();
     list->clear();
@@ -281,13 +283,25 @@ void lmcMainWindow::openRosterDialog(std::function<QList<User>()> getContacts,
       row->setData(Qt::UserRole,user.id);
       if(user.id==selected) list->setCurrentItem(row);
     }
+    for(int i=0;i<ui.tvUserList->topLevelItemCount();++i) {
+      const auto* group=ui.tvUserList->topLevelItem(i);
+      for(int j=0;j<group->childCount();++j) {
+        const auto* item=group->child(j);
+        if(!item->isDisabled()) continue;
+        const auto text=item->text(0)+"    "+group->text(0)+tr(" · 오프라인");
+        if(!text.contains(search->text().trimmed(),Qt::CaseInsensitive)) continue;
+        auto* row=new QListWidgetItem(text,list);
+        row->setFlags(Qt::NoItemFlags);
+      }
+    }
     list->verticalScrollBar()->setValue(scroll);
     list->setVisible(list->count()>0);
-    empty->setVisible(list->count()==0);
+    empty->setVisible(contacts.isEmpty() || list->count()==0);
     if(contacts.isEmpty()) empty->setText(RosterRecovery::emptyDetails(network()));
     else if(!list->count()) empty->setText(tr("검색 조건에 맞는 사용자가 없습니다. 이름이나 IP 검색어를 지워 보세요."));
   };
   connect(list,&QListWidget::itemActivated,dialog,[this,getContacts](QListWidgetItem* row) {
+    if(!row || !(row->flags() & Qt::ItemIsEnabled)) return;
     QString id=row->data(Qt::UserRole).toString();
     for(const auto& user:getContacts())
       if(user.id==id) { emit chatStarting(&id); return; }
@@ -324,7 +338,16 @@ void lmcMainWindow::addUser(User* pUser,bool silent) {
   if(!pUser)
     return;
 
-  if(getUserItem(&pUser->id)) { updateUser(pUser); return; }
+  if(auto* existing=getUserItem(&pUser->id)) {
+    if(!existing->isDisabled()) { updateUser(pUser); return; }
+    existing->setDisabled(false);
+    existing->setData(0,CapsRole,pUser->caps);
+    existing->setToolTip(0,QString());
+    updateUser(pUser);
+    setUserAvatar(&pUser->id,&pUser->avatarPath);
+    if(!silent) sendAvatar(&pUser->id);
+    return;
+  }
   int index = qMax(0,Helper::statusIndexFromCode(pUser->status));
 
   lmcUserTreeWidgetUserItem* pItem = new lmcUserTreeWidgetUserItem();
@@ -370,7 +393,7 @@ void lmcMainWindow::updateUser(User* pUser) {
     return;
 
   QTreeWidgetItem* pItem = getUserItem(&pUser->id);
-  if(pItem) {
+  if(pItem && !pItem->isDisabled()) {
     updateStatusImage(pItem, &pUser->status);
     int index = qMax(0,Helper::statusIndexFromCode(pUser->status));
     pItem->setData(0, StatusRole, index);
@@ -383,18 +406,28 @@ void lmcMainWindow::updateUser(User* pUser) {
   }
 }
 
-void lmcMainWindow::removeUser(QString* lpszUserId) {
-  QTreeWidgetItem* pItem = getUserItem(lpszUserId);
-  if(!pItem)
-    return;
+void lmcMainWindow::restoreOffline(QList<User> users) {
+  for(auto& user:users) {
+    if(getUserItem(&user.id)) continue;
+    addUser(&user,true);
+    removeUser(&user.id,true);
+  }
+}
 
-  QTreeWidgetItem* pGroup = pItem->parent();
-  pGroup->removeChild(pItem);
-  delete pItem;
-
-  if(isHidden() || !isActiveWindow()) {
-    QString msg = tr("%1 is offline.");
-    showTrayMessage(TM_Status, msg.arg(pItem->text(0)));
+void lmcMainWindow::removeUser(QString* id,bool silent) {
+  auto* item=getUserItem(id);
+  if(!item || item->isDisabled()) return;
+  const auto name=item->text(0);
+  if(ui.tvUserList->currentItem()==item) ui.tvUserList->setCurrentItem(nullptr);
+  item->setData(0,StatusRole,ST_COUNT-1);
+  item->setData(0,CapsRole,0);
+  item->setData(0,SubtextRole,QString());
+  item->setIcon(0,QIcon());
+  // Keep the original display name and avatar when connectivity changes.
+  item->setToolTip(0,tr("오프라인 · 다시 연결되면 온라인으로 전환됩니다."));
+  item->setDisabled(true);
+  if(!silent && pSoundPlayer && (isHidden() || !isActiveWindow())) {
+    showTrayMessage(TM_Status,tr("%1 is offline.").arg(name));
     pSoundPlayer->play(SE_UserOffline);
   }
 }
@@ -456,7 +489,7 @@ void lmcMainWindow::settingsChanged(bool init) {
 }
 
 void lmcMainWindow::showTrayMessage(TrayMessageType type, QString szMessage, QString szTitle, TrayMessageIcon icon) {
-  if(!showSysTray || !showSysTrayMsg)
+  if(stopping || !pTrayIcon || !showSysTray || !showSysTrayMsg)
     return;
 
   bool showMsg = showSysTray;
@@ -496,8 +529,13 @@ void lmcMainWindow::showTrayMessage(TrayMessageType type, QString szMessage, QSt
 
 QList<QTreeWidgetItem*> lmcMainWindow::getContactsList(void) {
   QList<QTreeWidgetItem*> contactsList;
-  for(int index = 0; index < ui.tvUserList->topLevelItemCount(); index++)
-    contactsList.append(ui.tvUserList->topLevelItem(index)->clone());
+  for(int index=0;index<ui.tvUserList->topLevelItemCount();++index) {
+    auto* original=ui.tvUserList->topLevelItem(index);
+    auto* group=original->clone();
+    for(int i=group->childCount()-1;i>=0;--i)
+      if(original->child(i)->isDisabled()) delete group->takeChild(i);
+    contactsList.append(group);
+  }
 
   return contactsList;
 }
@@ -661,6 +699,7 @@ void lmcMainWindow::trayMessage_clicked(void) {
 
 void lmcMainWindow::tvUserList_itemActivated(QTreeWidgetItem* pItem, int column) {
   Q_UNUSED(column);
+  if(!pItem || pItem->isDisabled()) return;
   if(pItem->data(0, TypeRole).toString().compare("User") == 0) {
     QString szUserId = pItem->data(0, IdRole).toString();
     emit chatStarting(&szUserId);
@@ -668,7 +707,7 @@ void lmcMainWindow::tvUserList_itemActivated(QTreeWidgetItem* pItem, int column)
 }
 
 void lmcMainWindow::tvUserList_itemContextMenu(QTreeWidgetItem* pItem, QPoint& pos) {
-  if(!pItem)
+  if(!pItem || pItem->isDisabled())
     return;
 
   if(pItem->data(0, TypeRole).toString().compare("Group") == 0) {
@@ -802,6 +841,7 @@ void lmcMainWindow::groupDeleteAction_triggered(void) {
 }
 
 void lmcMainWindow::userConversationAction_triggered(void) {
+  if(!ui.tvUserList->currentItem() || ui.tvUserList->currentItem()->isDisabled() || !ui.tvUserList->currentItem()->parent()) return;
   QString userId = ui.tvUserList->currentItem()->data(0, IdRole).toString();
   emit chatStarting(&userId);
 }
@@ -811,7 +851,7 @@ void lmcMainWindow::userBroadcastAction_triggered(void) {
 }
 
 void lmcMainWindow::userFileAction_triggered(void) {
-  if(!ui.tvUserList->currentItem()) return;
+  if(!ui.tvUserList->currentItem() || ui.tvUserList->currentItem()->isDisabled() || !ui.tvUserList->currentItem()->parent()) return;
   QString userId = ui.tvUserList->currentItem()->data(0, IdRole).toString();
   QString dir = pSettings->value(IDS_OPENPATH, IDS_OPENPATH_VAL).toString();
   QFileDialog::Options options;
@@ -825,6 +865,7 @@ void lmcMainWindow::userFileAction_triggered(void) {
 }
 
 void lmcMainWindow::userFolderAction_triggered(void) {
+  if(!ui.tvUserList->currentItem() || ui.tvUserList->currentItem()->isDisabled() || !ui.tvUserList->currentItem()->parent()) return;
   QString userId = ui.tvUserList->currentItem()->data(0, IdRole).toString();
   QString dir = pSettings->value(IDS_OPENPATH, IDS_OPENPATH_VAL).toString();
   QString path = QFileDialog::getExistingDirectory(this, QString(), dir, QFileDialog::ShowDirsOnly);
@@ -835,13 +876,13 @@ void lmcMainWindow::userFolderAction_triggered(void) {
 }
 
 void lmcMainWindow::userRemoteAction_triggered(void) {
-  if(!ui.tvUserList->currentItem())
-    return;
+  if(!ui.tvUserList->currentItem() || ui.tvUserList->currentItem()->isDisabled() || !ui.tvUserList->currentItem()->parent()) return;
   QString userId = ui.tvUserList->currentItem()->data(0, IdRole).toString();
   emit remoteStarting(&userId);
 }
 
 void lmcMainWindow::userInfoAction_triggered(void) {
+  if(!ui.tvUserList->currentItem() || ui.tvUserList->currentItem()->isDisabled() || !ui.tvUserList->currentItem()->parent()) return;
   QString userId = ui.tvUserList->currentItem()->data(0, IdRole).toString();
   QString message;
   sendMessage(MT_Query, &userId, &message);
