@@ -23,6 +23,8 @@
 
 
 #include "usertreewidget.h"
+#include <QDrag>
+#include <QMimeData>
 
 lmcUserTreeWidgetItem::lmcUserTreeWidgetItem()
     : QTreeWidgetItem(UserType + 1) {
@@ -237,78 +239,73 @@ void lmcUserTreeWidget::setView(UserListView view) {
   }
 }
 
-void lmcUserTreeWidget::mousePressEvent(QMouseEvent* event) {
-  if(event->button() == Qt::LeftButton) {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    QTreeWidgetItem* item = itemAt(event->position().toPoint());
-#else
-    QTreeWidgetItem* item = itemAt(event->pos());
-#endif
+void lmcUserTreeWidget::startDrag(Qt::DropActions actions) {
+  if(!(actions & Qt::MoveAction) || !currentItem()) return;
+  // A contact may leave while the native drag loop processes network events.
+  dragIndex=currentIndex();
+  auto* drag=new QDrag(this);
+  drag->setMimeData(model()->mimeData({currentIndex()}));
+  drag->setPixmap(viewport()->grab(visualItemRect(currentItem())));
+  drag->exec(Qt::MoveAction);
+  dragIndex=QModelIndex();
+  setState(NoState);
+}
 
-    dragGroup = false;
-    dragUser = false;
-    dragItem = NULL;
-    parentId = QString();
-    expanded = false;
-
-    if(item) {
-      dragItem = item;
-      if(dynamic_cast<lmcUserTreeWidgetGroupItem*>(item)) {
-        dragGroup = true;
-        expanded = dragItem->isExpanded();
-      } else if(dynamic_cast<lmcUserTreeWidgetUserItem*>(item)) {
-        dragUser = true;
-        parentId = dragItem->parent()->data(0, IdRole).toString();
-      }
-    }
-  }
-
-  QTreeWidget::mousePressEvent(event);
+bool lmcUserTreeWidget::moveRosterItem(QTreeWidgetItem* source,QTreeWidgetItem* target) {
+  if(!source || source->treeWidget()!=this || (target && target->treeWidget()!=this)) return false;
+  if(target && target->parent()) target=target->parent();
+  if(target && !dynamic_cast<lmcUserTreeWidgetGroupItem*>(target)) return false;
+  if(dynamic_cast<lmcUserTreeWidgetUserItem*>(source)) {
+    auto* old=source->parent();
+    if(!old || !target || old==target) return false;
+    old->removeChild(source);
+    target->addChild(source);
+    target->setExpanded(true);
+  } else if(dynamic_cast<lmcUserTreeWidgetGroupItem*>(source)) {
+    const int from=indexOfTopLevelItem(source);
+    const int to=target?indexOfTopLevelItem(target):topLevelItemCount()-1;
+    if(from<0 || to<0 || from==to) return false;
+    const bool expanded=source->isExpanded();
+    takeTopLevelItem(from);
+    insertTopLevelItem(to,source);
+    source->setExpanded(expanded);
+  } else return false;
+  setCurrentItem(source);
+  scrollToItem(source);
+  emit itemDragDropped(source);
+  return true;
 }
 
 void lmcUserTreeWidget::dragMoveEvent(QDragMoveEvent* event) {
+  if(event->source()!=this || !dragIndex.isValid()) { event->ignore(); return; }
   QTreeWidget::dragMoveEvent(event);
-
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-  QPoint dragPos = event->position().toPoint();
+  auto* target=itemAt(event->position().toPoint());
 #else
-  QPoint dragPos = event->pos();
+  auto* target=itemAt(event->pos());
 #endif
-  QTreeWidgetItem* item = itemAt(dragPos);
-  bool accept = false;
-
-  if(dragUser) {
-    if(item && dynamic_cast<lmcUserTreeWidgetGroupItem*>(item) && visualItemRect(item).contains(dragPos, true))
-      accept = true;
-  } else if(dragGroup) {
-    if(!item || (dynamic_cast<lmcUserTreeWidgetGroupItem*>(item) && !visualItemRect(item).contains(dragPos, true)))
-      accept = true;
+  if(target && target->parent()) target=target->parent();
+  auto* source=itemFromIndex(dragIndex);
+  if(!source || (source->parent()?(!target || target==source->parent()):target==source)) {
+    event->ignore();
+    return;
   }
-
-  accept ? event->accept() : event->ignore();
+  event->setDropAction(Qt::MoveAction);
+  event->accept();
 }
 
 void lmcUserTreeWidget::dropEvent(QDropEvent* event) {
-  QTreeWidget::dropEvent(event);
-
-  if(dragUser) {
-    if(!dragItem->parent()) {
-      //	user item dragged to group level. revert
-      for(int index = 0; index < topLevelItemCount(); index++) {
-        QTreeWidgetItem* parentItem = topLevelItem(index);
-        if(parentItem->data(0, IdRole).toString().compare(parentId) == 0) {
-          takeTopLevelItem(indexOfTopLevelItem(dragItem));
-          parentItem->addChild(dragItem);
-          return;
-        }
-      }
-    }
-  } else if(dragGroup) {
-    dragItem->setExpanded(expanded);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  auto* target=itemAt(event->position().toPoint());
+#else
+  auto* target=itemAt(event->pos());
+#endif
+  if(event->source()!=this || !dragIndex.isValid() || !moveRosterItem(itemFromIndex(dragIndex),target)) {
+    event->ignore();
+    return;
   }
-
-  if(dragItem)
-    emit itemDragDropped(dragItem);
+  event->setDropAction(Qt::MoveAction);
+  event->accept();
 }
 
 void lmcUserTreeWidget::contextMenuEvent(QContextMenuEvent* event) {

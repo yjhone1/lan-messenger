@@ -97,16 +97,44 @@ void lmcMessaging::start(void) {
 
   sendBroadcast(MT_Depart, NULL);
   sendBroadcast(MT_Announce, NULL);
-  // Follow-up announce after multicast/interface readiness so OpenSSL 1.x & 3.x peers discover immediately
+  // Retry discovery after multicast/interface readiness.
   QTimer::singleShot(1500, this, [this]() {
     if(isConnected())
-      sendBroadcast(MT_Announce, NULL);
+      announceAndRequestMissing();
+  });
+}
+
+void lmcMessaging::announceAndRequestMissing() {
+  if(!isConnected()) return;
+  sendBroadcast(MT_Announce,nullptr);
+  // An established stream ignores duplicate announces. Request the missing
+  // user data on that session instead of tearing down other active streams.
+  const auto peers=pNetwork->peerIds();
+  for(auto id:peers) {
+    if(id==localUser->id || !pNetwork->canSendTo(&id)) continue;
+    if(auto* user=getUser(&id)) {
+      const int status=Helper::statusIndexFromCode(user->status);
+      if(status<0 || statusType[status]!=StatusTypeOffline) continue;
+    }
+    auto address=pNetwork->connectedPeerAddress(id).toString();
+    sendUserData(MT_UserData,QO_Get,&id,&address);
+  }
+}
+
+void lmcMessaging::rediscoverContacts() {
+  if(m_searchPending) return;
+  m_searchPending=true;
+  if(!isConnected()) pNetwork->requestRecovery("목록 복구 · 네트워크 연결 재확인");
+  else update();
+  for(int delay:{1500,4500}) QTimer::singleShot(delay,this,[this,delay] {
+    if(delay==4500) m_searchPending=false;
+    if(isConnected() && visibleContacts().isEmpty()) announceAndRequestMissing();
   });
 }
 
 void lmcMessaging::update(void) {
   lmcTrace::write("Refreshing contacts list...");
-  sendBroadcast(MT_Announce, NULL);
+  announceAndRequestMissing();
 
   for(int index = 0; index < userList.count(); index++)
     sendMessage(MT_Ping, &userList[index].id, NULL);
@@ -378,9 +406,11 @@ void lmcMessaging::getUserInfo(XmlMessage* pMessage) {
 
 bool lmcMessaging::addUser(QString szUserId, QString szVersion, QString szAddress, QString szName, QString szStatus,
                            QString szAvatar, QString szNote, QString szCaps) {
-  for(int index = 0; index < userList.count(); index++)
-    if(userList[index].id.compare(szUserId) == 0)
-      return false;
+  if(getUser(&szUserId)) {
+    if(!szStatus.isEmpty() && Helper::statusIndexFromCode(szStatus)>=0)
+      updateUser(MT_Status,szUserId,szStatus);
+    return false;
+  }
 
   lmcTrace::write("Adding new user: " + szUserId + ", " + szVersion + ", " + szAddress);
 
@@ -519,16 +549,13 @@ void lmcMessaging::checkPendingMsg(void) {
         pendingList[index].timeStamp = QDateTime::currentDateTime();
         resendMessage(pendingList[index].type, pendingList[index].msgId, &pendingList[index].userId, &pendingList[index].xmlMessage);
       } else {
-        XmlMessage statusMsg;
-        //	max retries exceeded. mark message as failed.
+        // Max retries exceeded.
         switch(pendingList[index].type) {
         case MT_Message:
           emit messageReceived(MT_Failed, &pendingList[index].userId, &pendingList[index].xmlMessage);
           break;
         case MT_Ping:
-          statusMsg.addData(XN_STATUS, statusCode[ST_COUNT - 1]);
-          emit messageReceived(MT_Status, &pendingList[index].userId, &statusMsg);
-          emit messageReceived(MT_Depart, &pendingList[index].userId, NULL);
+          // removeUser already emits both the status and departure notifications.
           removeUser(pendingList[index].userId);
           break;
         default:

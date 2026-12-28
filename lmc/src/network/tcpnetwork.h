@@ -47,6 +47,7 @@ public:
   void setCrypto(lmcCrypto* pCrypto);
   void addConnection(QString* lpszUserId, QString* lpszAddress, int nPort = 0);
   void sendMessage(QString* lpszReceiverId, QString* lpszData);
+  QStringList peerIds() const { return messageMap.keys(); }
   bool canSendTo(QString* lpszUserId);
   void initSendFile(QString* lpszReceiverId, QString* lpszAddress, QString* lpszData, int nPort = 0);
   void initReceiveFile(QString* lpszSenderId, QString* lpszAddress, QString* lpszData);
