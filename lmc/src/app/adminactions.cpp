@@ -105,7 +105,7 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
   request.addData("adminaction", action);
   QString peer = target;
   sendMessage(MT_AdminChallenge, &peer, &request);
-  QTimer::singleShot((command.value("op")=="agent-scan" || command.value("op")=="remote-health") ? 15000 : (action.startsWith("management-") ? 90000 : (action == "installed-programs" ? 30000 : 15000)), this, [this, target, serial, action, generation] {
+  QTimer::singleShot((command.value("op")=="stability" || command.value("op")=="agent-scan" || command.value("op")=="remote-health") ? 15000 : (action.startsWith("management-") ? 90000 : (action == "installed-programs" ? 30000 : 15000)), this, [this, target, serial, action, generation] {
     if(!m_adminRequests.contains(target) || m_adminRequests.value(target).serial != serial) return;
     m_adminRequests.remove(target);
     adminActionStatus(target, action, tr("응답 시간 초과: 대상 PC의 연결·버전·저장된 연결 비밀번호를 확인한 뒤 다시 시도하십시오."), generation);
@@ -176,6 +176,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(saltHex.size() != 32 || QByteArray::fromHex(saltHex).toHex() != saltHex || nonceHex.size() != 48 ||
        QByteArray::fromHex(nonceHex).toHex() != nonceHex || challenge.value("action").toString() != pending.action) {
       const QString action = pending.action;
+      const bool batch=pending.command.value("op")=="stability";
       const auto generation = pending.command.value("viewGeneration").toString().toULongLong();
       m_adminRequests.remove(*peer);
       const auto error = challenge.value("error").toString();
@@ -187,7 +188,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       else if(error == "random-failed") reason = tr("인증 준비 실패: 대상 PC에서 보안 난수 생성에 실패했습니다.");
       adminActionStatus(*peer, action, reason, generation);
       AdminAudit::record("admin-auth", "challenge-failed", error.isEmpty() ? "invalid-or-legacy-reply" : error);
-      if(action!="remote" || m_management) QMessageBox::warning(m_management ? static_cast<QWidget*>(m_management.data()) : pMainWindow, tr("관리자 인증"), reason);
+      if(!batch && (action!="remote" || m_management)) QMessageBox::warning(m_management ? static_cast<QWidget*>(m_management.data()) : pMainWindow, tr("관리자 인증"), reason);
       return;
     }
     if(challenge.value("authorization").toString() != "password-source212-v1") {
@@ -198,6 +199,13 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       return;
     }
     if(m_management)m_management->authenticationProgress(*peer,tr("인증 준비 완료 → 비밀번호 증명 검증 및 조회 응답 대기 중"));
+    if(pending.command.value("op")=="stability" && !challenge.value("features").toArray().contains("stability-v1")) {
+      const auto action=pending.action;
+      const auto generation=pending.command.value("viewGeneration").toString().toULongLong();
+      m_adminRequests.remove(*peer);
+      adminActionStatus(*peer,action,tr("안정성 점검 미지원 · 대상 PC 업데이트 필요"),generation);
+      return;
+    }
     if(pending.command.value("op").toString()=="agent-scan" && !challenge.value("features").toArray().contains("agent-scan-v1")) {
       const auto action=pending.action;
       const auto generation=pending.command.value("viewGeneration").toString().toULongLong();

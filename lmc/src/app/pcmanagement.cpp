@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "security/terminationdiagnostics.h"
 #include "lmc.h"
+#include "messaging/rosterfile.h"
 #include "core/stdlocation.h"
 #include "security/managementaccess.h"
 #include "security/managedpc.h"
@@ -88,7 +89,7 @@ void lmcCore::showManagement() {
   connect(dialog,&QObject::destroyed,this,&lmcCore::clearAdminCredentials);
   connect(dialog,&ManagementDialog::connectionPasswordChanged,this,[this](const QString& peer,const QString& secret){m_targetPasswords[peer]=secret;});
   connect(dialog,&ManagementDialog::credentialVerified,this,[this](const QString& peer,const QString& secret){if(pMessaging->localUser && peer==pMessaging->localUser->id)m_consolePassword=secret;else{m_targetPasswords[peer]=secret;AdminCredentials::remember(peer,secret);}});
-  connect(dialog,&ManagementDialog::cancelInspection,this,[this](const QString& peer,quint64 generation){if(m_adminRequests.contains(peer) && m_adminRequests[peer].command.value("op")=="agent-scan" && m_adminRequests[peer].command.value("viewGeneration").toString().toULongLong()==generation)m_adminRequests.remove(peer);});
+  connect(dialog,&ManagementDialog::cancelInspection,this,[this](const QString& peer,quint64 generation){if(m_adminRequests.contains(peer) && QStringList{"agent-scan","stability"}.contains(m_adminRequests[peer].command.value("op").toString()) && m_adminRequests[peer].command.value("viewGeneration").toString().toULongLong()==generation)m_adminRequests.remove(peer);});
   auto refresh = [this, dialog] {
     auto peers=pMessaging->isConnected()?pMessaging->userList:QList<User>{};
     if(pMessaging->localUser) peers.append(*pMessaging->localUser);
@@ -136,6 +137,22 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
   }
   if(op == "enroll" || !ManagementAccess::permitted("write", op) || (!self && !allowedAdminRequester(peer))) {
     reply(key, {{"ok", false}, {"message", tr("허용되지 않은 관리 요청입니다. 등록 승인 없이 212 관리자 PC의 비밀번호 인증을 사용합니다.")}});
+    return;
+  }
+  if(op == "stability") {
+    const auto connection=pMessaging->connectionDiagnostics();
+    auto report=TerminationDiagnostics::stability();
+    report["load"]=connection.value("그룹 불러오기");
+    report["save"]=connection.value("그룹 저장 및 백업");
+    const auto path=StdLocation::groupFile();
+    RosterFile check;
+    const bool original=check.read(path,true);
+    const bool backup=check.read(path+".bak",false);
+    report["primaryOk"]=original;
+    report["backupOk"]=backup;
+    report["same"]=original && backup && RosterFile::bytes(path)==RosterFile::bytes(path+".bak");
+    AdminAudit::record("management","read","stability");
+    reply(key,{{"ok",true},{"op",op},{"report",report}});
     return;
   }
   if(op == "remote-health") {

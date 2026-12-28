@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
+#include <QCheckBox>
+#include "security/stabilityreport.h"
 #include <QTemporaryDir>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -45,6 +47,46 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void stabilityBatchSeparatesOfflineFailuresAndStaleResults() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    auto* run=dialog.findChild<QPushButton*>("runStability");
+    auto* table=dialog.findChild<QTableWidget*>("stabilityTable");
+    auto* errors=dialog.findChild<QCheckBox*>("stabilityErrors");
+    auto* cancel=dialog.findChild<QPushButton*>("stopStability");
+    QVERIFY(run && table && errors && cancel);
+    QVERIFY(ManagementAccess::readOperation("stability"));
+    User a;a.id="a";a.name="one";a.address="192.168.1.1";
+    User b=a;b.id="b";b.address="192.168.1.2";
+    User c=a;c.id="c";c.address="192.168.1.3";
+    dialog.setPeers({a,b,c});
+    dialog.setPeers({a,b});
+    QSignalSpy spy(&dialog,&ManagementDialog::operationRequested);
+    run->click();
+    QCOMPARE(spy.size(),2);
+    QCOMPARE(table->rowCount(),3);
+    QCOMPARE(table->item(2,2)->text(),QString("오프라인"));
+    const auto old=spy.at(0).at(1).toULongLong();
+    cancel->click();
+    QVERIFY(!dialog.pending("a",old));
+    run->click();
+    dialog.status("a",old,"stale");
+    QCOMPARE(table->item(0,2)->text(),QString("점검 중"));
+    dialog.status("b",spy.at(3).at(1).toULongLong(),"인증 실패");
+    QJsonObject report{{"start","2026-01-01T01:00:00.000Z"},{"load","정상"},{"save","완료"},
+        {"abnormal",0},{"restarted",0},{"requested",0},{"failed",0},{"partial",false},
+        {"storageError",false},{"primaryOk",true},{"backupOk",true},{"same",true}};
+    dialog.result("a",spy.at(2).at(1).toULongLong(),{{"ok",true},{"op","stability"},{"report",report}});
+    QTRY_VERIFY(run->isEnabled());
+    QCOMPARE(table->item(0,2)->text(),QString("정상"));
+    QCOMPARE(table->item(1,2)->text(),QString("조회 실패"));
+    errors->setChecked(true);
+    QVERIFY(table->isRowHidden(0) && !table->isRowHidden(1) && table->isRowHidden(2));
+    bool error=false;
+    report["same"]=false;
+    QCOMPARE(StabilityReport::cells({{"ok",true},{"op","stability"},{"report",report}},error).first(),QString("오류"));
+    QVERIFY(error);
+    QCOMPARE(StabilityReport::csvLine({"=1","a,b","c\"d"}),QByteArray("\"'=1\",\"a,b\",\"c\"\"d\"\r\n"));
+  }
   void controlColumnUnifiesLegacyTypesWithoutChangingPolicies() {
     AgentManagerDialog agents("peer","Fixture",nullptr,[]{return QStringList{"192.168.10.212"};});QSignalSpy operations(&agents,&AgentManagerDialog::operationRequested);
     QJsonArray entries;for(const auto& category:QStringList{"autonomous","coding","system-control","custom"})entries.append(QJsonObject{{"key",category},{"name",category},{"priority",category},{"custom",category=="custom"},{"processControl",true},{"allowed",true}});
