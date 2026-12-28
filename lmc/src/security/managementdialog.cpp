@@ -141,6 +141,10 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   }
   auto* bar=new QHBoxLayout;
   stability->addLayout(bar);
+  m_liveButton=new QPushButton(tr("전체 PC 실동작 점검"),this);
+  m_liveButton->setObjectName("runLiveStability");
+  m_liveButton->setToolTip(tr("실제 감시 프로세스와 인증 통신을 점검합니다. 별도 시험 프로세스만 종료·재실행하며 운영 메신저에는 종료 명령을 보내지 않습니다."));
+  options->insertWidget(2,m_liveButton);
   m_runBatch=new QPushButton(tr("전체 PC 점검"),this);
   m_runBatch->setObjectName("runStability");
   m_cancelBatch=new QPushButton(tr("중지"),this);
@@ -166,7 +170,8 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
     for(auto it=m_reports.cbegin();it!=m_reports.cend();++it) renderStability(it.key(),it.value());
     updateBatch();
   });
-  connect(m_runBatch,&QPushButton::clicked,this,&ManagementDialog::startBatch);
+  connect(m_runBatch,&QPushButton::clicked,this,[this]{ startBatch(); });
+  connect(m_liveButton,&QPushButton::clicked,this,[this]{ startBatch(true); });
   connect(m_cancelBatch,&QPushButton::clicked,this,&ManagementDialog::stopBatch);
   connect(m_saveBatch,&QPushButton::clicked,this,&ManagementDialog::saveBatch);
   connect(m_errorsOnly,&QCheckBox::toggled,this,&ManagementDialog::updateBatch);
@@ -792,11 +797,20 @@ void ManagementDialog::updateCatalogControls() {
   m_catalogDetails->setPlainText(selected?entry.value("details").toString()+(entry.value("domain").toBool()?tr("\n이 항목은 도메인 참고 자료이며 실행 파일 설정으로 가져오지 않습니다."):QString()):tr("기준표에서 항목을 선택하십시오."));
 }
 
-void ManagementDialog::startBatch() {
+void ManagementDialog::startBatch(bool live) {
   if(m_expired || !m_batch.isEmpty() || !m_queue.isEmpty() || !m_consoleSession->designated()) return;
   m_stability->setRowCount(0);
   m_batchRows.clear();
   m_reports.clear();
+  m_liveBatch=live;
+  const auto headers=live?StabilityReport::liveHeaders():StabilityReport::headers();
+  m_stability->setColumnCount(headers.size());
+  m_stability->setHorizontalHeaderLabels(headers);
+  if(live) {
+    auto* header=m_stability->horizontalHeader();
+    for(int i=0;i<headers.size()-StabilityReport::headers().size();++i)
+      header->moveSection(header->visualIndex(StabilityReport::headers().size()+i),3+i);
+  }
   const auto history=m_history.rows();
   for(auto it=history.begin();it!=history.end();++it) {
     const auto id=it.key();
@@ -828,12 +842,14 @@ void ManagementDialog::advanceBatch() {
       continue;
     }
     m_stability->item(row,2)->setText(tr("점검 중"));
-    QTimer::singleShot(18000,this,[this,id,token] {
+    QTimer::singleShot(m_liveBatch?35000:18000,this,[this,id,token] {
       if(!batchPending(id,token)) return;
       emit cancelInspection(id,token);
       finishRow(id,StabilityReport::timeoutResult());
     });
-    emit operationRequested(id,token,{{"op","stability"}});
+    QJsonObject query{{"op","stability"}};
+    if(m_liveBatch) query["probe"]=true;
+    emit operationRequested(id,token,query);
   }
   updateBatch();
 }
@@ -850,7 +866,13 @@ void ManagementDialog::finishRow(const QString& id,const QJsonObject& data) {
 
 void ManagementDialog::renderStability(int row,const QJsonObject& data) {
   bool error=false;
-  const auto cells=StabilityReport::cells(data,error,m_period->currentIndex());
+  auto cells=StabilityReport::cells(data,error,m_period->currentIndex());
+  if(m_liveBatch) {
+    bool failed=false;
+    cells+=StabilityReport::liveCells(data,failed);
+    if(failed && !error) cells[0]=tr("오류");
+    error=error || failed;
+  }
   for(int i=0;i<cells.size();++i) {
     auto* cell=m_stability->item(row,i+2);
     cell->setText(cells.at(i));
@@ -881,7 +903,7 @@ void ManagementDialog::updateBatch() {
     if(error) ++errors;
     if(item->text()==tr("오프라인")) ++offline;
     if(item->text()==tr("중지")) ++stopped;
-    if(!m_reports.contains(row)) m_stability->item(row,m_stability->columnCount()-1)->setText(m_period->currentText());
+    if(!m_reports.contains(row)) m_stability->item(row,StabilityReport::headers().size()-1)->setText(m_period->currentText());
     const bool hide=StabilityReport::hidden(m_errorsOnly->isChecked(),error);
     m_stability->setRowHidden(row,hide);
     if(!hide) ++visible;
@@ -890,6 +912,7 @@ void ManagementDialog::updateBatch() {
   m_progress->setText(tr("전체 %1 · 점검 완료 %2 · 오류(조회 실패 포함) %3 · 오프라인 %4 · 중지 %5 · 표시 %6")
       .arg(total).arg(total-pendingCount-offline-stopped).arg(errors).arg(offline).arg(stopped).arg(visible));
   m_runBatch->setEnabled(!pendingCount && !m_expired);
+  m_liveButton->setEnabled(!pendingCount && !m_expired);
   m_cancelBatch->setEnabled(pendingCount>0);
   m_saveBatch->setEnabled(!pendingCount && visible && !m_expired);
 }

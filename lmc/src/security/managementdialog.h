@@ -56,7 +56,9 @@ private:
   bool batchPending(const QString& id,quint64 token) const {
     return token && m_batch.value(id)==token;
   }
-  void startBatch();
+  void startBatch(bool live=false);
+  bool m_liveBatch=false;
+  QPushButton* m_liveButton;
   void advanceBatch();
   void stopBatch();
   void finishRow(const QString& id,const QJsonObject& data);

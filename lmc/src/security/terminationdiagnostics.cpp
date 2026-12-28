@@ -17,6 +17,7 @@
 #include <QSysInfo>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QThread>
 #include <QWidget>
 #include <QUuid>
 #include <QXmlStreamReader>
@@ -126,7 +127,7 @@ void retainSessions() {
   }
   for(const auto& value:archived) {
     const auto id=value.toString();
-    for(const auto& part:{"start","activity","observer","finish","remote","evidence-admin"}) QFile::remove(file(id,part));
+    for(const auto& part:{"start","activity","observer","finish","remote","evidence-admin","probe-request","probe-result"}) QFile::remove(file(id,part));
     QFile::remove(dir.filePath(id+".trace-tail.log"));
   }
 }
@@ -465,6 +466,132 @@ QJsonObject TerminationDiagnostics::snapshot() {
   }
   return result;
 }
+// The only child modes accepted by the observer are fixed, non-networked
+// application entry points. They return before single-instance initialization.
+namespace {
+constexpr quint32 probeExit=0xC0000094u;
+constexpr int probeReady=73;
+constexpr int restartDelayMs=5000;
+constexpr int probeDeadlineMs=20000;
+#ifdef Q_OS_WIN
+class ObserverProbe {
+public:
+  explicit ObserverProbe(const QString& id):request(file(id,"probe-request")),response(file(id,"probe-result")) {}
+  // Called from the observer event pump. Never block the main process wait.
+  void poll() {
+    if(token.isEmpty()) {
+      if(gate.isValid() && gate.elapsed()<1000) return;
+      gate.start();
+      if(!QFile::exists(request)) return;
+      const auto obj=read(request);
+      const auto next=obj.value("token").toString();
+      const auto age=QDateTime::currentMSecsSinceEpoch()-qint64(obj.value("sent").toDouble());
+      if(next==previous || !QRegularExpression("^[a-f0-9]{32}$").match(next).hasMatch() ||
+         age<0 || age>8000 || child.state()!=QProcess::NotRunning) return;
+      token=previous=next;
+      detected=false;
+      stage=First;
+      elapsed.start();
+      launch("probe-exit");
+      return;
+    }
+    if(elapsed.elapsed()>probeDeadlineMs || GetSystemMetrics(SM_SHUTTINGDOWN)) {
+      complete(false,"시험 시간 초과 또는 Windows 종료 중");
+      return;
+    }
+    if(stage==Waiting) {
+      if(delay.elapsed()<restartDelayMs) return;
+      if(read(request).value("token").toString()!=token) { token.clear(); return; }
+      stage=Second;
+      launch("probe-ready");
+      return;
+    }
+    if(child.state()!=QProcess::NotRunning) return;
+    if(child.error()==QProcess::FailedToStart) {
+      complete(false,"시험 프로세스 시작 실패");
+      return;
+    }
+    if(stage==First) {
+      const auto code=quint32(child.exitCode());
+      detected=code==probeExit && TerminationDiagnostics::shouldRelaunch(code,false,false,0);
+      if(!detected) { complete(false,"시험 종료 코드 불일치"); return; }
+      stage=Waiting;
+      delay.start();
+      return;
+    }
+    const bool ready=child.exitStatus()==QProcess::NormalExit && child.exitCode()==probeReady;
+    complete(ready,ready?"별도 시험 프로세스 종료 감지 및 재실행 확인":"재실행 확인 코드 불일치");
+  }
+private:
+  void launch(const QString& mode) {
+    child.start(QCoreApplication::applicationFilePath(),QStringList{"/diagnostics-observer",mode});
+  }
+  void complete(bool restarted,const QString& reason) {
+    if(read(request).value("token").toString()==token)
+      write(response,{{"token",token},{"observer",true},{"detected",detected},{"restarted",restarted},{"detail",reason}});
+    token.clear();
+  }
+  enum Stage { First, Waiting, Second } stage=First;
+  bool detected=false;
+  QString request,response,token,previous;
+  QElapsedTimer gate,elapsed,delay;
+  QProcess child;
+};
+#endif
+}
+
+int TerminationDiagnostics::probeChild(const QByteArray& mode) {
+  if(mode=="probe-exit") return int(probeExit);
+  if(mode=="probe-ready") return probeReady;
+  return 2;
+}
+
+QString TerminationDiagnostics::observerSession() { return session; }
+
+QJsonObject TerminationDiagnostics::checkObserver(const QString& id) {
+#ifdef Q_OS_WIN
+  if(!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch() ||
+     !read(file(id,"start")).value("observerLaunched").toBool())
+    return {{"detail","현재 실행의 종료 감시가 시작되지 않았습니다."}};
+  const auto request=file(id,"probe-request"),response=file(id,"probe-result");
+  const auto token=QUuid::createUuid().toString(QUuid::Id128);
+  if(!write(request,{{"token",token},{"sent",double(QDateTime::currentMSecsSinceEpoch())}}))
+    return {{"detail","시험 요청 기록 실패"}};
+  QElapsedTimer elapsed;
+  elapsed.start();
+  QJsonObject result;
+  while(elapsed.elapsed()<probeDeadlineMs+3000) {
+    if(QFile::exists(response)) {
+      result=read(response);
+      if(result.value("token").toString()==token) break;
+    }
+    QThread::msleep(150);
+  }
+  if(read(request).value("token").toString()==token) QFile::remove(request);
+  if(result.value("token").toString()!=token) return {{"detail","현재 종료 감시 프로세스 응답 없음"}};
+  QFile::remove(response);
+  result.remove("token");
+  const auto start=read(file(id,"start"));
+  const auto now=QDateTime::currentDateTimeUtc();
+  int recent=0;
+  for(const auto& value:read(directory()+"/restart-window.json").value("times").toArray()) {
+    const auto when=QDateTime::fromString(value.toString(),Qt::ISODateWithMs);
+    if(when.isValid() && when.secsTo(now)<600) ++recent;
+  }
+  const bool allowed=start.value("allowRecovery").toBool() && !QFile::exists(file(id,"finish")) &&
+      QFileInfo(QCoreApplication::applicationFilePath()).fileName().compare("lmc.exe",Qt::CaseInsensitive)==0;
+  result["eligible"]=allowed && shouldRelaunch(probeExit,false,GetSystemMetrics(SM_SHUTTINGDOWN)!=0,recent);
+  if(!result.value("eligible").toBool()) {
+    result["detail"]=result.value("detail").toString()+
+        (recent>=2?" · 운영 재실행 10분 내 2회 제한 중":" · 현재 실행은 자동 복구 대상 아님");
+  }
+  return result;
+#else
+  Q_UNUSED(id);
+  return {{"detail","Windows에서만 실행할 수 있습니다."}};
+#endif
+}
+
 int TerminationDiagnostics::runObserver(int argc, char** argv) {
 #ifdef Q_OS_WIN
   const QString testApp = QCoreApplication::applicationName(), testOrg = QCoreApplication::organizationName();
@@ -491,6 +618,7 @@ int TerminationDiagnostics::runObserver(int argc, char** argv) {
       qAbs(windowsTime(creation).msecsTo(QDateTime::fromString(start.value("startUtc").toString(), Qt::ISODateWithMs))) > 60000) {
     CloseHandle(process); return 3;
   }
+  ObserverProbe probe(id);
   observed["status"] = "프로세스 종료 관측 중";
   QJsonArray changes; QJsonArray previous;
   collectWindowsEvents();
@@ -509,6 +637,7 @@ int TerminationDiagnostics::runObserver(int argc, char** argv) {
     do {
       wait = WaitForSingleObject(process, 250);
       app.processEvents();
+      if(wait==WAIT_TIMEOUT) probe.poll();
     } while(wait == WAIT_TIMEOUT && interval.elapsed() < 5000);
     if(wait == WAIT_OBJECT_0) break;
     if(wait != WAIT_TIMEOUT) { observed["status"] = "프로세스 관측 중단, 실제 종료 시각/코드 확인 불가"; write(file(id,"observer"),observed); CloseHandle(process); return 4; }
@@ -539,7 +668,7 @@ int TerminationDiagnostics::runObserver(int argc, char** argv) {
     if(!shouldRelaunch(code,false,false,attempts.size())) {
       observed["recovery"]="10분 내 자동 재실행 2회 제한";
     } else {
-      Sleep(5000);
+      Sleep(restartDelayMs);
       const auto starts=QDir(directory()).entryList({"*.start.json"},QDir::Files,QDir::Time);
       attempts.append(utc());
       if(starts.isEmpty() || starts.first()!=id+".start.json" || GetSystemMetrics(SM_SHUTTINGDOWN) ||

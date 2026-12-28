@@ -15,6 +15,9 @@ QJsonObject stability();
 QJsonObject snapshot();
 QString directory();
 QJsonObject parseWindowsEvent(const QString& xml);
+int probeChild(const QByteArray& mode);
+QString observerSession();
+QJsonObject checkObserver(const QString& id);
 int runObserver(int argc, char** argv);
 }
 #endif

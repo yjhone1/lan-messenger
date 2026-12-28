@@ -73,6 +73,8 @@ static void initTrace(const QStringList& arguments) {
 
 int lmcRunApplication(int argc, char* argv[],
                       const std::function<void(QCoreApplication&)>& preExecHook) {
+  if(argc == 3 && QByteArray(argv[1]) == "/diagnostics-observer")
+    return TerminationDiagnostics::probeChild(argv[2]);
   if(argc > 1 && QByteArray(argv[1]) == "/diagnostics-observer")
     return TerminationDiagnostics::runObserver(argc, argv);
   // LAN Messenger only plays short WAV audio effects (QSoundEffect).

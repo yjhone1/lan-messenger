@@ -48,6 +48,48 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void liveBatchSeparatesTransportObserverAndRecovery() {
+    ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
+    auto* live=dialog.findChild<QPushButton*>("runLiveStability");
+    auto* run=dialog.findChild<QPushButton*>("runStability");
+    auto* table=dialog.findChild<QTableWidget*>("stabilityTable");
+    auto* errors=dialog.findChild<QCheckBox*>("stabilityErrors");
+    QVERIFY(live && run && table && errors);
+    User a; a.id="a"; a.name="First"; a.address="192.168.10.2";
+    User b=a;b.id="b";b.address="192.168.10.212";
+    User c=a;c.id="c";c.address="192.168.10.4";
+    dialog.setPeers({a,b,c});
+    QSignalSpy requests(&dialog,&ManagementDialog::operationRequested);
+    live->click();
+    QCOMPARE(requests.size(),3);
+    QVERIFY(!run->isEnabled());
+    for(const auto& request:requests) QVERIFY(request.at(2).toJsonObject().value("probe").toBool());
+    const QJsonObject report{{"start","2026-01-01T01:00:00.000Z"},{"load","정상"},{"save","완료"},
+        {"abnormal",0},{"restarted",0},{"requested",0},{"failed",0},{"partial",false},
+        {"storageError",false},{"primaryOk",true},{"backupOk",true},{"same",true}};
+    QJsonObject probe{{"observer",true},{"detected",true},{"restarted",true},{"eligible",true}};
+    QJsonObject reply{{"ok",true},{"op","stability"},{"transport","verified"},{"report",report},{"probe",probe}};
+    dialog.result("a",requests.at(0).at(1).toULongLong(),reply);
+    probe["eligible"]=false;
+    reply["probe"]=probe;
+    reply["transport"]="local";
+    dialog.result("b",requests.at(1).at(1).toULongLong(),reply);
+    dialog.status("c",requests.at(2).at(1).toULongLong(),"응답 시간 초과");
+    QTRY_VERIFY(run->isEnabled());
+    QCOMPARE(table->columnCount(),int(StabilityReport::liveHeaders().size()));
+    QCOMPARE(table->item(0,17)->text(),QString("인증 왕복 성공"));
+    QCOMPARE(table->item(0,19)->text(),QString("통과"));
+    QCOMPARE(table->item(0,20)->text(),QString("통과"));
+    QCOMPARE(table->item(1,17)->text(),QString("로컬 · 통신 제외"));
+    QCOMPARE(table->item(1,21)->text(),QString("제한"));
+    QCOMPARE(table->item(2,17)->text(),QString("미확인"));
+    QCOMPARE(table->item(2,20)->text(),QString("미확인"));
+    errors->setChecked(true);
+    QVERIFY(table->isRowHidden(0) && !table->isRowHidden(1) && !table->isRowHidden(2));
+    run->click();
+    QCOMPARE(table->columnCount(),int(StabilityReport::headers().size()));
+    QVERIFY(!requests.last().at(2).toJsonObject().contains("probe"));
+  }
   void independentStabilitySimulations() {
     for(int i=0;i<StabilitySimulation::names().size();++i) {
       QString detail;
