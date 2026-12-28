@@ -11,6 +11,27 @@ inline QStringList headers() {
   return {"PC명","IP","상태","비정상 종료","자동 재실행","목록 복원","그룹 저장","백업",
           "현재 실행 시작","실행 시간","재실행 요청","요청 실패","점검 시각","상세","마지막 비정상 종료(전체)","집계 시작","통계 기간"};
 }
+inline QStringList liveHeaders() {
+  return headers()+QStringList{"관리 통신","실행 중 감시","시험 종료 감지","시험 재실행","운영 자동 복구 조건","실동작 점검 상세"};
+}
+inline QStringList liveCells(const QJsonObject& data,bool& error) {
+  const auto transport=data.value("transport").toString();
+  const bool local=transport=="local";
+  const bool received=local || transport=="verified";
+  const auto p=data.value("probe").toObject();
+  const bool valid=received && data.value("ok").toBool() && data.value("op")=="stability" && !p.isEmpty();
+  const bool watching=valid && p.value("observer").toBool();
+  const bool detected=watching && p.value("detected").toBool();
+  const bool restarted=detected && p.value("restarted").toBool();
+  const bool eligible=valid && p.value("eligible").toBool();
+  error=!restarted || !eligible;
+  return {local?"로컬 · 통신 제외":received?"인증 왕복 성공":"미확인",
+          !valid?"미확인":watching?"응답 확인":"응답 없음",
+          !watching?"미확인":detected?"통과":"실패",
+          !detected?"미확인":restarted?"통과":"실패",
+          !valid || !p.contains("eligible")?"미확인":eligible?"충족":"제한",
+          valid?p.value("detail").toString().left(160):data.value("message").toString("실동작 결과 미수신").left(160)};
+}
 inline QString localTime(const QDateTime& time) {
   return time.toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
 }
@@ -84,7 +105,7 @@ inline QByteArray csvLine(const QStringList& values) {
 }
 inline bool saveCsv(const QString& path,const QTableWidget* table) {
   QByteArray data("\xef\xbb\xbf");
-  data+=csvLine(headers());
+  data+=csvLine(table->columnCount()==liveHeaders().size()?liveHeaders():headers());
   for(int row=0;row<table->rowCount();++row) {
     if(table->isRowHidden(row)) continue;
     QStringList values;

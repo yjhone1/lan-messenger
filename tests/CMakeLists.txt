@@ -55,7 +55,7 @@ set_tests_properties(adminauth PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen
 
 add_executable(tst_terminationdiagnostics unit/tst_terminationdiagnostics.cpp)
 target_link_libraries(tst_terminationdiagnostics PRIVATE lmc_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME terminationdiagnostics COMMAND tst_terminationdiagnostics)
+add_test(NAME terminationdiagnostics COMMAND tst_terminationdiagnostics -o "${CMAKE_CURRENT_BINARY_DIR}/termination-results.txt,txt")
 set_tests_properties(terminationdiagnostics PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
 add_executable(tst_networkrecovery unit/tst_networkrecovery.cpp)

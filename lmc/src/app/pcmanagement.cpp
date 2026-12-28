@@ -114,7 +114,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     return;
   const auto local = pMessaging->localUser->id;
   QByteArray key;
-  auto reply = [this, peer, local, action, nonce, generation, self](const QByteArray& key, const QJsonObject& result) {if(self){if(m_management)m_management->result(peer,generation,result);return;}if(!allowedRemotePeer(peer))return;XmlMessage response;response.addData("adminnonce",nonce);response.addData("adminsnapshot",QString::fromLatin1(AdminAuth::seal(key,AdminAuth::context(peer,local,action+"/reply",nonce),QJsonDocument(result).toJson(QJsonDocument::Compact)).toBase64()));QString target=peer;sendMessage(MT_AdminDiagnosticsReply,&target,&response); };
+  auto reply = [this, peer, local, action, nonce, generation, self](const QByteArray& key, const QJsonObject& result) {if(self){auto localResult=result;localResult["transport"]="local";if(m_management)m_management->result(peer,generation,localResult);return;}if(!allowedRemotePeer(peer))return;XmlMessage response;response.addData("adminnonce",nonce);response.addData("adminsnapshot",QString::fromLatin1(AdminAuth::seal(key,AdminAuth::context(peer,local,action+"/reply",nonce),QJsonDocument(result).toJson(QJsonDocument::Compact)).toBase64()));QString target=peer;sendMessage(MT_AdminDiagnosticsReply,&target,&response); };
   if(!m_adminAuth.authorize(peer, local, action, nonce, proof, &key)) {
     reply({}, {{"ok", false}, {"message", tr("대상 PC 관리자 인증 실패")}});
     return;
@@ -139,6 +139,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     reply(key, {{"ok", false}, {"message", tr("허용되지 않은 관리 요청입니다. 등록 승인 없이 212 관리자 PC의 비밀번호 인증을 사용합니다.")}});
     return;
   }
+  QJsonObject workerContext;
   if(op == "stability") {
     const auto connection=pMessaging->connectionDiagnostics();
     auto report=TerminationDiagnostics::stability();
@@ -151,9 +152,14 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     report["primaryOk"]=original;
     report["backupOk"]=backup;
     report["same"]=original && backup && RosterFile::bytes(path)==RosterFile::bytes(path+".bak");
-    AdminAudit::record("management","read","stability");
-    reply(key,{{"ok",true},{"op",op},{"report",report}});
-    return;
+    if(!command.value("probe").toBool()) {
+      AdminAudit::record("management","read","stability");
+      reply(key,{{"ok",true},{"op",op},{"report",report}});
+      return;
+    }
+    workerContext["report"]=report;
+    workerContext["session"]=TerminationDiagnostics::observerSession();
+    AdminAudit::record("management","read","stability-probe");
   }
   if(op == "remote-health") {
     reply(key, {{"ok", true}, {"op", op}, {"report", TerminationDiagnostics::remoteReport(peer)}});
@@ -174,7 +180,6 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
   }
   if(op=="credential-read"){const auto secret=AdminAuth::managedPassword();reply(key,{{"ok",!secret.isEmpty()},{"op",op},{"password",secret},{"message",secret.isEmpty()?tr("기존 비밀번호는 검증값만 있어 원문 조회가 불가능합니다. 새 비밀번호로 변경하십시오."):tr("대상 PC 비밀번호를 조회했습니다.")}});return;}
   if(op=="credential-write"){const auto secret=command.value("newPassword").toString();const bool saved=AdminAuth::replaceManagedPassword(secret);AdminAudit::record("admin-credential",saved?"changed":"failure","Administrator credential rotation requested by actual 212 endpoint");reply(key,{{"ok",saved},{"op",op},{"password",saved?secret:QString()},{"message",saved?tr("대상 PC 비밀번호를 변경했습니다."):tr("비밀번호 변경 실패: 12자 이상 및 설정 저장 권한을 확인하십시오.")}});return;}
-  QJsonObject workerContext;
   if(op == "audit")
     workerContext["audit"] = AdminAudit::recent();
   if(op == "updates" || op == "update") {
@@ -289,7 +294,19 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
     }
   });
   const auto agentSpecs=op=="agent-scan"?AiAgentBlocker::specs():QList<AiAgentSpec>();
-  watcher->setFuture(QtConcurrent::run([command, workerContext, self, localAddress, peerAddress, agentSpecs] {if(!self && (!RemoteAccess::allowedConnection(localAddress,peerAddress)||!RemoteAccess::activeLocalAddress(localAddress)))return QJsonObject{{"ok",false},{"message","내부망 연결 조건이 변경되어 작업을 중단했습니다."}};if(!self && !InstalledPrograms::allowedRequester(peerAddress))return QJsonObject{{"ok",false},{"message","관리 권한이 변경되어 작업을 중단했습니다."}};if(command.value("op").toString()=="agent-scan")return AgentDailyMonitor::inspectNow(agentSpecs);return ManagedPc::execute(command,workerContext); }));
+  watcher->setFuture(QtConcurrent::run([command, workerContext, self, localAddress, peerAddress, agentSpecs] {
+    if(!self && (!RemoteAccess::allowedConnection(localAddress,peerAddress)||!RemoteAccess::activeLocalAddress(localAddress)))
+      return QJsonObject{{"ok",false},{"message","내부망 연결 조건이 변경되어 작업을 중단했습니다."}};
+    if(!self && !InstalledPrograms::allowedRequester(peerAddress))
+      return QJsonObject{{"ok",false},{"message","관리 권한이 변경되어 작업을 중단했습니다."}};
+    if(command.value("op")=="stability") {
+      const auto probe=TerminationDiagnostics::checkObserver(workerContext.value("session").toString());
+      return QJsonObject{{"ok",true},{"op","stability"},{"report",workerContext.value("report")},
+                         {"probe",probe},{"message",probe.value("detail")}};
+    }
+    if(command.value("op").toString()=="agent-scan") return AgentDailyMonitor::inspectNow(agentSpecs);
+    return ManagedPc::execute(command,workerContext);
+  }));
 }
 bool lmcCore::controllerAuthorized(const QString& peer, const QString& action, const QString& nonce, const QByteArray& key, const QByteArray& packet, const QByteArray& payload, QString* matchedController) {
   if(!pMessaging->localUser || packet.size() > 24000)

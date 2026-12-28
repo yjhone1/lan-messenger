@@ -105,7 +105,8 @@ void lmcCore::beginAdminAction(const QString& target, const QString& action, con
   request.addData("adminaction", action);
   QString peer = target;
   sendMessage(MT_AdminChallenge, &peer, &request);
-  QTimer::singleShot((command.value("op")=="stability" || command.value("op")=="agent-scan" || command.value("op")=="remote-health") ? 15000 : (action.startsWith("management-") ? 90000 : (action == "installed-programs" ? 30000 : 15000)), this, [this, target, serial, action, generation] {
+  const bool live=command.value("op")=="stability" && command.value("probe").toBool();
+  QTimer::singleShot(live ? 32000 : (command.value("op")=="stability" || command.value("op")=="agent-scan" || command.value("op")=="remote-health") ? 15000 : (action.startsWith("management-") ? 90000 : (action == "installed-programs" ? 30000 : 15000)), this, [this, target, serial, action, generation] {
     if(!m_adminRequests.contains(target) || m_adminRequests.value(target).serial != serial) return;
     m_adminRequests.remove(target);
     adminActionStatus(target, action, tr("응답 시간 초과: 대상 PC의 연결·버전·저장된 연결 비밀번호를 확인한 뒤 다시 시도하십시오."), generation);
@@ -199,7 +200,8 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       return;
     }
     if(m_management)m_management->authenticationProgress(*peer,tr("인증 준비 완료 → 비밀번호 증명 검증 및 조회 응답 대기 중"));
-    if(pending.command.value("op")=="stability" && !challenge.value("features").toArray().contains("stability-v1")) {
+    const auto feature=pending.command.value("probe").toBool()?"stability-probe-v1":"stability-v1";
+    if(pending.command.value("op")=="stability" && !challenge.value("features").toArray().contains(feature)) {
       const auto action=pending.action;
       const auto generation=pending.command.value("viewGeneration").toString().toULongLong();
       m_adminRequests.remove(*peer);
@@ -322,7 +324,12 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
     if(m_management)m_management->authenticationProgress(*peer,snapshot.isEmpty()?tr("실패: 대상 PC 인증 거부 또는 암호화 응답 검증 실패. 비밀번호·요청 만료·대상 PC 기록을 확인하십시오."):tr("성공: 대상 PC 비밀번호 인증 및 응답 무결성 검증 완료"));
     if(pending.action.startsWith("management-")) {
       if(snapshot.isEmpty())adminActionStatus(*peer,pending.action,tr("관리 인증 또는 응답 검증 실패"),generation);
-      else if(m_management)m_management->result(*peer,generation,snapshot);return;
+      else if(m_management) {
+        auto result=snapshot;
+        if(pending.command.value("op")=="stability") result["transport"]="verified";
+        m_management->result(*peer,generation,result);
+      }
+      return;
     }
     if(pending.action == "installed-programs") {
       if(snapshot.isEmpty() || !AdminViewSession::isDesignatedPc())

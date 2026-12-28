@@ -206,6 +206,48 @@ private slots:
     QVERIFY(QJsonDocument(snapshot).toJson(QJsonDocument::Compact).size()<=80*1024);
     QVERIFY(snapshot.value("truncated").toBool());
   }
+  void probeChildrenDoNotStartApplicationSessions() {
+    using namespace TerminationDiagnostics;
+    const auto before=observerSession();
+    const auto pid=QCoreApplication::applicationPid();
+    for(const auto& mode:QStringList{"probe-exit","probe-ready","invalid"}) {
+      QProcess child;
+      child.start(QCoreApplication::applicationFilePath(),QStringList{"/diagnostics-observer",mode});
+      QVERIFY(child.waitForFinished(7000));
+#ifdef Q_OS_WIN
+      QCOMPARE(quint32(child.exitCode()),quint32(probeChild(mode.toLatin1())));
+#else
+      QCOMPARE(child.exitCode(),probeChild(mode.toLatin1()) & 255);
+#endif
+    }
+    QCOMPARE(pid,QCoreApplication::applicationPid());
+    QCOMPARE(before,observerSession());
+  }
+  void observerProbesWithoutClosingHost() {
+#ifdef Q_OS_WIN
+    using namespace TerminationDiagnostics;
+    const auto old=qgetenv("LMC_TERMINATION_TEST_APP");
+    qputenv("LMC_TERMINATION_TEST_APP",QCoreApplication::applicationName().toUtf8());
+    start(true);
+    const auto id=observerSession();
+    const auto pid=QCoreApplication::applicationPid();
+    const auto counts=stability().value("periods").toObject().value("0").toObject();
+    const auto probe=checkObserver(id);
+    const auto after=stability().value("periods").toObject().value("0").toObject();
+    const auto current=observerSession();
+    finish(0);
+    if(old.isNull()) qunsetenv("LMC_TERMINATION_TEST_APP");
+    else qputenv("LMC_TERMINATION_TEST_APP",old);
+    QVERIFY2(probe.value("observer").toBool(),qPrintable(probe.value("detail").toString()));
+    QVERIFY2(probe.value("detected").toBool(),qPrintable(probe.value("detail").toString()));
+    QVERIFY2(probe.value("restarted").toBool(),qPrintable(probe.value("detail").toString()));
+    QCOMPARE(current,id);
+    QCOMPARE(pid,QCoreApplication::applicationPid());
+    QCOMPARE(counts,after);
+#else
+    QSKIP("Windows observer and isolated recovery integration");
+#endif
+  }
   void windowsObserverRecordsControlledAndForcedFixtureExits() {
 #ifdef Q_OS_WIN
     for(const auto& mode : {QString("normal"),QString("forced")}) {
@@ -234,6 +276,8 @@ private slots:
   }
 };
 int main(int argc,char**argv) {
+  if(argc==3 && QByteArray(argv[1])=="/diagnostics-observer")
+    return TerminationDiagnostics::probeChild(argv[2]);
 #ifdef Q_OS_WIN
   if(argc>1 && (QByteArray(argv[1])=="/diagnostics-observer" || QByteArray(argv[1])=="--observer-parent")) {
     QStandardPaths::setTestModeEnabled(true);
