@@ -161,6 +161,7 @@ void lmcCore::init(const QString& szCommandArgs) {
 
   pMessaging->init(pInitParams);
   pMainWindow->init(pMessaging->localUser, &pMessaging->groupList, pMessaging->isConnected());
+  pMainWindow->restoreOffline(pMessaging->offlineContacts());
   pPublicChatWindow->init(pMessaging->localUser, pMessaging->isConnected());
 }
 
@@ -365,6 +366,7 @@ void lmcCore::timer_timeout(void) {
 }
 
 void lmcCore::startChat(QString* lpszUserId) {
+  if(!lpszUserId) return;
   //	return if a chat window is already open for this user
   for(int index = 0; index < chatWindows.count(); index++)
     if(!chatWindows[index]->groupMode && chatWindows[index]->peerIds.contains(*lpszUserId)) {
@@ -372,6 +374,7 @@ void lmcCore::startChat(QString* lpszUserId) {
       return;
     }
 
+  if(!pMessaging->getUser(lpszUserId)) return;
   createChatWindow(lpszUserId);
   showChatWindow(chatWindows.last(), true);
 }
@@ -460,6 +463,7 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
       pTransferWindow->updateList();
   }
   if(messageList.contains("/noconfig", Qt::CaseInsensitive)) {
+    pMessaging->forgetRoster();
     QFile::remove(StdLocation::avatarFile());
     QFile::remove(pSettings->fileName());
     pSettings->sync();
@@ -642,6 +646,7 @@ void lmcCore::rebuildRoster() {
   pMessaging->repairGroups();
   pMessaging->saveGroups();
   pMainWindow->rebuildContacts(pMessaging->groupList,pMessaging->visibleContacts());
+  pMainWindow->restoreOffline(pMessaging->offlineContacts());
   pMessaging->rediscoverContacts();
 }
 
@@ -818,7 +823,7 @@ void lmcCore::routeMessage(MessageType type, QString* lpszUserId, XmlMessage* pM
 
   //	create a new window if no chat window with this user exists and the
   //	incoming message is of type that needs notice
-  if(!windowExists && needsNotice) {
+  if(!windowExists && needsNotice && lpszUserId && pMessaging->getUser(lpszUserId)) {
     createChatWindow(lpszUserId);
     chatWindows.last()->receiveMessage(type, lpszUserId, pMessage);
     if(needsNotice)
@@ -968,9 +973,10 @@ void lmcCore::showTransferWindow(bool show) {
 }
 
 void lmcCore::initFileTransfer(MessageType type, FileMode mode, QString* lpszUserId, XmlMessage* pMessage) {
-  createTransferWindow();
-
+  if(!lpszUserId) return;
   User* pUser = pMessaging->getUser(lpszUserId);
+  if(!pUser) return;
+  createTransferWindow();
   pTransferWindow->createTransfer(type, mode, lpszUserId, &pUser->name, pMessage);
 }
 
@@ -1100,7 +1106,7 @@ QStringList lmcCore::showSelectContacts(QWidget* parent, uint caps, QStringList*
       QTreeWidgetItem* pChildItem = pItem->child(childIndex);
       QString userId = pChildItem->data(0, IdRole).toString();
       User* pUser = pMessaging->getUser(&userId);
-      if((pUser->caps & caps) != caps) {
+      if(!pUser || (pUser->caps & caps) != caps) {
         pItem->removeChild(pChildItem);
         childIndex--;
         continue;

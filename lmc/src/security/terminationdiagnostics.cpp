@@ -178,6 +178,17 @@ void collectWindowsEvents() {
 #endif
 }
 
+bool TerminationDiagnostics::shouldRelaunch(quint32 code,bool cleanExit,bool shuttingDown,int recentAttempts) {
+  if(cleanExit || shuttingDown || recentAttempts>=2) return false;
+  // Only known Windows exception statuses. Ordinary exit codes and manual
+  // termination (including taskkill) are not treated as application crashes.
+  switch(code) {
+  case 0xC0000005u: case 0xC000001Du: case 0xC0000094u: case 0xC00000FDu:
+  case 0xC0000374u: case 0xC0000409u: case 0xE06D7363u: return true;
+  default: return false;
+  }
+}
+
 QString TerminationDiagnostics::directory() { return StdLocation::logDir() + "/termination-diagnostics"; }
 
 namespace {
@@ -301,6 +312,10 @@ void TerminationDiagnostics::start(bool launchObserver) {
     QCoreApplication::instance()->installNativeEventFilter(&powerEvents);
   }
   if(launchObserver) {
+    object["automaticRestart"]=QCoreApplication::arguments().contains("/crash-recovery");
+    object["bootSeconds"]=double(GetTickCount64()/1000);
+    object["allowRecovery"]=QCoreApplication::arguments().size()==1 || object["automaticRestart"].toBool();
+    if(!write(file(session,"start"),object)) return;
     const bool started = QProcess::startDetached(QCoreApplication::applicationFilePath(),
         {"/diagnostics-observer", QString::number(QCoreApplication::applicationPid()), session});
     object["observerLaunched"] = started;
@@ -437,7 +452,7 @@ int TerminationDiagnostics::runObserver(int argc, char** argv) {
     if(wait != WAIT_TIMEOUT) { observed["status"] = "프로세스 관측 중단, 실제 종료 시각/코드 확인 불가"; write(file(id,"observer"),observed); CloseHandle(process); return 4; }
   }
   observed["status"] = "프로세스 종료 관측됨";
-  DWORD code;
+  DWORD code=0;
   if(GetExitCodeProcess(process, &code)) observed["exitCode"] = "0x" + QString("%1").arg(quint64(code),8,16,QChar('0')).toUpper();
   if(GetProcessTimes(process, &creation, &exit, &kernel, &user)) {
     observed["exitUtc"] = windowsTime(exit).toString(Qt::ISODateWithMs);
@@ -449,6 +464,34 @@ int TerminationDiagnostics::runObserver(int argc, char** argv) {
   observed["networkChanges"] = changes;
   write(file(id, "observer"), observed);
   evidence(id, start);
+  if(!QStandardPaths::isTestModeEnabled() && start.value("allowRecovery").toBool() &&
+     QFileInfo(app.applicationFilePath()).fileName().compare("lmc.exe",Qt::CaseInsensitive)==0 &&
+     shouldRelaunch(code,QFile::exists(file(id,"finish")),GetSystemMetrics(SM_SHUTTINGDOWN)!=0,0)) {
+    const auto statePath=directory()+"/restart-window.json";
+    QJsonArray attempts;
+    const auto now=QDateTime::currentDateTimeUtc();
+    for(const auto& value:read(statePath).value("times").toArray()) {
+      const auto when=QDateTime::fromString(value.toString(),Qt::ISODateWithMs);
+      if(when.isValid() && when.secsTo(now)<600) attempts.append(value);
+    }
+    if(!shouldRelaunch(code,false,false,attempts.size())) {
+      observed["recovery"]="10분 내 자동 재실행 2회 제한";
+    } else {
+      Sleep(5000);
+      const auto starts=QDir(directory()).entryList({"*.start.json"},QDir::Files,QDir::Time);
+      attempts.append(utc());
+      if(starts.isEmpty() || starts.first()!=id+".start.json" || GetSystemMetrics(SM_SHUTTINGDOWN) ||
+         QFile::exists(file(id,"finish")) || !QFile::exists(app.applicationFilePath())) {
+        observed["recovery"]="종료 또는 다른 실행 확인 · 재실행 생략";
+      } else if(!write(statePath,{{"times",attempts}})) {
+        observed["recovery"]="횟수 저장 실패 · 재실행 생략";
+      } else {
+        const bool launched=QProcess::startDetached(app.applicationFilePath(),QStringList{"/crash-recovery"});
+        observed["recovery"]=launched?"자동 재실행 요청 성공":"자동 재실행 요청 실패";
+      }
+    }
+    write(file(id,"observer"),observed);
+  }
   QElapsedTimer delay; delay.start(); // Allow Windows Error Reporting time to publish the event.
   while(delay.elapsed() < 10000) { app.processEvents(); Sleep(100); }
   collectWindowsEvents();

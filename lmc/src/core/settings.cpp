@@ -420,7 +420,7 @@ bool lmcSettings::migrateSettings(const QString& configFile) {
                 !groupSettings.value(IDS_GROUPNAME).toString().trimmed().isEmpty();
     }
     groupSettings.endArray();
-    if(!hasGroups) {
+    if(!hasGroups && !QFile::exists(StdLocation::groupFile()+".bak")) {
       groupSettings.beginWriteArray(IDS_GROUPHDR);
       QHashIterator<QString, QString> it(groupIdHash);
       int count = 0;

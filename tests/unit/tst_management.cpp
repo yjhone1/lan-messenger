@@ -39,6 +39,7 @@
 #include "core/settings.h"
 #include "core/stdlocation.h"
 #include "app/rosterrecovery.h"
+#include "messaging/rosterfile.h"
 #include "security/adminaudit.h"
 class TstManagement : public QObject {
   Q_OBJECT
@@ -482,6 +483,70 @@ private slots:
     toggle();
     QTRY_VERIFY(!group->isExpanded());
   }
+  void offlineRowsAreDisplayOnlyAndReconnectInPlace() {
+    lmcMainWindow window;
+    QList<Group> groups{Group("team","영업부"),Group(GRP_DEFAULT_ID,GRP_DEFAULT)};
+    User user("peer","","192.168.1.21","이름",statusCode[0],"team",-1,"","","7");
+    window.rebuildContacts(groups,{user});
+    auto* tree=window.findChild<lmcUserTreeWidget*>("tvUserList");
+    QVERIFY(tree);
+    auto* team=tree->topLevelItem(0);
+    auto* item=team->child(0);
+    QVERIFY(item);
+    for(int i=0;i<5;++i) {
+      window.removeUser(&user.id);
+      window.removeUser(&user.id);
+      QVERIFY(item->isDisabled());
+      QCOMPARE(item->text(0),user.name);
+      QVERIFY(item->toolTip(0).contains("오프라인"));
+      auto stats=window.rosterDiagnostics({});
+      QCOMPARE(stats.value("오프라인 보관 인원").toInt(),1);
+      QCOMPARE(stats.value("그룹 배치 인원").toInt(),0);
+      QVERIFY(!stats.value("목록 불일치").toBool());
+      auto targets=window.getContactsList();
+      QCOMPARE(targets.first()->childCount(),0);
+      qDeleteAll(targets);
+      window.addUser(&user,true);
+      QCOMPARE(team->childCount(),1);
+      QCOMPARE(team->child(0),item);
+      QCOMPARE(item->text(0),user.name);
+      QVERIFY(!item->isDisabled());
+      QVERIFY(!window.rosterDiagnostics({user}).value("목록 불일치").toBool());
+    }
+    window.rebuildContacts(groups,{});
+    window.restoreOffline({user});
+    window.openRosterDialog([]{return QList<User>{};},[]{return QJsonObject{};});
+    auto* dialog=window.findChild<QDialog*>("rosterDialog");
+    QVERIFY(dialog);
+    auto* list=dialog->findChild<QListWidget*>();
+    QVERIFY(list && list->count()==1);
+    QVERIFY(!(list->item(0)->flags() & Qt::ItemIsEnabled));
+    QVERIFY(!dialog->findChild<QLabel*>("rosterEmpty")->isHidden());
+    dialog->close();
+  }
+  void rosterBackupSurvivesDamageAndMissingPrimary() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path=dir.filePath("group.cfg");
+    RosterFile state{{Group("team","영업부"),Group(GRP_DEFAULT_ID,GRP_DEFAULT)},{{"peer","team"}},{{"peer","이름"}}};
+    QVERIFY(state.save(path).contains("검증 완료"));
+    const auto valid=RosterFile::bytes(path);
+    QVERIFY(!valid.isEmpty());
+    QCOMPARE(RosterFile::bytes(path+".bak"),valid);
+    for(int i=0;i<2;++i) {
+      if(i==0) QVERIFY(RosterFile::replace(path,valid.left(valid.size()-6)));
+      else QVERIFY(QFile::remove(path));
+      RosterFile loaded;
+      QString status;
+      QVERIFY(loaded.load(path,status));
+      QVERIFY(status.contains("복원 완료"));
+      QCOMPARE(loaded.names,state.names);
+      QCOMPARE(loaded.assignments,state.assignments);
+      QCOMPARE(loaded.groups.first().name,QString("영업부"));
+      QCOMPARE(RosterFile::bytes(path),valid);
+    }
+    QVERIFY(state.save(dir.path()).contains("실패"));
+  }
   void moveGroupsAndContactsWithoutNesting() {
     lmcMainWindow window;
     QList<Group> groups{Group(GRP_DEFAULT_ID,GRP_DEFAULT),Group("new","New"),Group("last","Last")};
@@ -749,8 +814,10 @@ private slots:
     QCOMPARE(requests.first().first().toString(),peer.id);
     const QJsonObject event{{"결과","<audit-test>"},{"복구 전","3/2"},{"복구 후","3/3"}};
     const QJsonObject totals{{"성공",12},{"실패",2},{"중단",1},{"이력",QJsonArray{event}}};
-    const QJsonObject network{{"목록 복구 통계",totals},{"표시 대상 인원",0},{"그룹 배치 인원",0},{"목록 점검","UDP 수신 불가"}};
+    const QJsonObject network{{"그룹 불러오기","백업에서 복원 완료"},{"시작 통신 상태","통신 복구 완료"},{"목록 복구 통계",totals},{"표시 대상 인원",0},{"그룹 배치 인원",0},{"목록 점검","UDP 수신 불가"}};
     dialog.showDiagnostics(peer.id,{{"목록연결설정점검",network}});
+    QVERIFY(report->toPlainText().contains("백업에서 복원 완료"));
+    QVERIFY(report->toPlainText().contains("통신 복구 완료"));
     QVERIFY(report->toPlainText().contains("성공 12건"));
     QVERIFY(report->toPlainText().contains("<audit-test>"));
     QVERIFY(report->toPlainText().contains("UDP 수신 불가"));

@@ -100,38 +100,38 @@ void lmcMessaging::sendWebMessage(MessageType type, XmlMessage* pMessage) {
 
 //	A broadcast has been received
 void lmcMessaging::receiveBroadcast(DatagramHeader* pHeader, QString* lpszData) {
-  MessageHeader* pMsgHeader = NULL;
-  XmlMessage* pMessage = NULL;
-  if(!Message::getHeader(lpszData, &pMsgHeader, &pMessage)) {
+  MessageHeader header(MT_Max,0,QString());
+  XmlMessage message(*lpszData);
+  if(!Message::getHeader(message,header)) {
     lmcTrace::write("Warning: Broadcast header parse failed");
     return;
   }
-  pMsgHeader->address = pHeader->address;
-  processBroadcast(pMsgHeader, pMessage);
+  header.address = pHeader->address;
+  processBroadcast(&header, &message);
 }
 
 //	A message has been received
 void lmcMessaging::receiveMessage(DatagramHeader* pHeader, QString* lpszData) {
-  MessageHeader* pMsgHeader = NULL;
-  XmlMessage* pMessage = NULL;
-  if(!Message::getHeader(lpszData, &pMsgHeader, &pMessage)) {
+  MessageHeader header(MT_Max,0,QString());
+  XmlMessage message(*lpszData);
+  if(!Message::getHeader(message,header)) {
     lmcTrace::write("Warning: Message header parse failed");
     return;
   }
-  pMsgHeader->address = pHeader->address;
-  processMessage(pMsgHeader, pMessage);
+  header.address = pHeader->address;
+  processMessage(&header, &message);
 }
 
 //	A web message has been received
 void lmcMessaging::receiveWebMessage(QString* lpszData) {
-  MessageHeader* pMsgHeader = NULL;
-  XmlMessage* pMessage = NULL;
-  if(!Message::getHeader(lpszData, &pMsgHeader, &pMessage)) {
+  MessageHeader header(MT_Max,0,QString());
+  XmlMessage message(*lpszData);
+  if(!Message::getHeader(message,header)) {
     lmcTrace::write("Warning: Web message header parse failed");
     return;
   }
 
-  processWebMessage(pMsgHeader, pMessage);
+  processWebMessage(&header, &message);
 }
 
 //	Handshake procedure has been completed

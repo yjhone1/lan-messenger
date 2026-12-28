@@ -24,6 +24,7 @@
 
 #include "messaging.h"
 #include "core/stdlocation.h"
+#include "rosterfile.h"
 #include <QSet>
 #include "core/trace.h"
 #include "security/aiagentblocker.h"
@@ -80,6 +81,8 @@ void lmcMessaging::init(XmlMessage* pInitParams) {
                        QString::number(userCaps));
 
   loadGroups();
+  rosterFlush.setSingleShot(true);
+  connect(&rosterFlush,&QTimer::timeout,this,&lmcMessaging::saveGroups);
 
   nTimeout = pSettings->value(IDS_TIMEOUT, IDS_TIMEOUT_VAL).toInt() * 1000;
   nMaxRetry = pSettings->value(IDS_MAXRETRIES, IDS_MAXRETRIES_VAL).toInt();
@@ -94,9 +97,12 @@ void lmcMessaging::init(XmlMessage* pInitParams) {
 void lmcMessaging::start(void) {
   lmcTrace::write("Messaging started");
   pNetwork->start();
+  bootNetwork=isConnected() && canReceive()?"시작 시 통신 준비 완료":"시작 시 연결 대기 · 자동 재시도 중";
 
-  sendBroadcast(MT_Depart, NULL);
-  sendBroadcast(MT_Announce, NULL);
+  if(isConnected()) {
+    sendBroadcast(MT_Depart, NULL);
+    sendBroadcast(MT_Announce, NULL);
+  }
   // Retry discovery after multicast/interface readiness.
   QTimer::singleShot(1500, this, [this]() {
     if(isConnected())
@@ -240,28 +246,12 @@ void lmcMessaging::updateGroupMap(QString oldGroup, QString newGroup) {
 
 //	save groups and group mapping
 void lmcMessaging::saveGroups(void) {
-  QSettings groupSettings(StdLocation::groupFile(), QSettings::IniFormat);
-  groupSettings.beginWriteArray(IDS_GROUPHDR);
-  for(int index = 0; index < groupList.count(); index++) {
-    groupSettings.setArrayIndex(index);
-    groupSettings.setValue(IDS_GROUP, groupList[index].id);
-    groupSettings.setValue(IDS_GROUPNAME, groupList[index].name);
-  }
-  groupSettings.endArray();
-
-  groupSettings.beginWriteArray(IDS_GROUPMAPHDR);
-  QMapIterator<QString, QString> i(userGroupMap);
-  int count = 0;
-  while(i.hasNext()) {
-    groupSettings.setArrayIndex(count);
-    i.next();
-    groupSettings.setValue(IDS_USER, i.key());
-    groupSettings.setValue(IDS_GROUP, i.value());
-    count++;
-  }
-  groupSettings.endArray();
-
-  groupSettings.sync();
+  rosterFlush.stop();
+  if(forgetOnExit) return;
+  const auto path=StdLocation::groupFile();
+  QDir().mkpath(QFileInfo(path).absolutePath());
+  rosterSave=RosterFile{groupList,userGroupMap,rememberedNames}.save(path);
+  if(rosterSave.contains("실패")) emit portNotice(rosterSave,false);
 
   // make sure the correct version is set in the preferences file
   // so the group settings will not be wrongly migrated next time
@@ -275,8 +265,9 @@ int lmcMessaging::userCount(void) {
 
 void lmcMessaging::network_connectionStateChanged(void) {
   if(isConnected()) {
+    if(canReceive() && bootNetwork.startsWith("시작 시 연결 대기")) bootNetwork="시작 시 연결 대기 후 통신 복구 완료";
     localUser->address = pNetwork->ipAddress;
-    if(localUser->id.isNull()) {
+    if(localUser->id.isEmpty()) {
       QString logonName = Helper::getLogonName();
       QString szAddress = pNetwork->physicalAddress();
       QString userId = createUserId(&szAddress, &logonName);
@@ -313,27 +304,41 @@ QString lmcMessaging::getUserName(void) {
 }
 
 void lmcMessaging::loadGroups(void) {
-  groupList.clear();
-  userGroupMap.clear();
-
-  QSettings groupSettings(StdLocation::groupFile(), QSettings::IniFormat);
-  int size = groupSettings.beginReadArray(IDS_GROUPHDR);
-  for(int index = 0; index < size; index++) {
-    groupSettings.setArrayIndex(index);
-    QString groupId = groupSettings.value(IDS_GROUP).toString();
-    QString group = groupSettings.value(IDS_GROUPNAME).toString();
-    groupList.append(Group(groupId, group));
-  }
-  groupSettings.endArray();
-  size = groupSettings.beginReadArray(IDS_GROUPMAPHDR);
-  for(int index = 0; index < size; index++) {
-    groupSettings.setArrayIndex(index);
-    QString user = groupSettings.value(IDS_USER).toString();
-    QString group = groupSettings.value(IDS_GROUP).toString();
-    if(!user.isEmpty()) userGroupMap.insert(user, group);
-  }
-  groupSettings.endArray();
+  RosterFile saved;
+  saved.load(StdLocation::groupFile(),rosterLoad);
+  groupList=saved.groups;
+  userGroupMap=saved.assignments;
+  rememberedNames=saved.names;
   repairGroups();
+}
+
+void lmcMessaging::forgetRoster() {
+  forgetOnExit=true;
+  rosterFlush.stop();
+  rememberedNames.clear();
+  QFile::remove(StdLocation::groupFile());
+  QFile::remove(StdLocation::groupFile()+".bak");
+}
+
+void lmcMessaging::rememberOnline(const User& user) {
+  if(forgetOnExit || user.id.isEmpty() || user.id==localUser->id || user.name.trimmed().isEmpty()) return;
+  const int index=Helper::statusIndexFromCode(user.status);
+  if(index>=0 && statusType[index]==StatusTypeOffline) return;
+  if(rememberedNames.value(user.id)==user.name) return;
+  rememberedNames[user.id]=user.name;
+  if(!rosterFlush.isActive()) rosterFlush.start(500);
+}
+
+QList<User> lmcMessaging::offlineContacts() const {
+  QSet<QString> online;
+  for(const auto& user:visibleContacts()) online.insert(user.id);
+  QList<User> result;
+  for(auto it=rememberedNames.cbegin();it!=rememberedNames.cend();++it) {
+    if(online.contains(it.key()) || (localUser && it.key()==localUser->id)) continue;
+    result.append(User(it.key(),"","",it.value(),statusCode[ST_COUNT-1],
+                       userGroupMap.value(it.key(),GRP_DEFAULT_ID),-1,"","","0"));
+  }
+  return result;
 }
 
 void lmcMessaging::repairGroups() {
@@ -421,6 +426,7 @@ bool lmcMessaging::addUser(QString szUserId, QString szVersion, QString szAddres
 
   userList.append(User(szUserId, szVersion, szAddress, szName, szStatus, userGroupMap[szUserId],
                        nAvatar, szNote, QString(), szCaps));
+  rememberOnline(userList.last());
   if(!szStatus.isNull()) {
     XmlMessage xmlMessage;
     xmlMessage.addHeader(XN_FROM, szUserId);
@@ -447,6 +453,7 @@ void lmcMessaging::updateUser(MessageType type, QString szUserId, QString szUser
     if(pUser->status.compare(szUserData) != 0) {
       QString oldStatus = pUser->status;
       pUser->status = szUserData;
+      rememberOnline(*pUser);
 
       int statusIndex = Helper::statusIndexFromCode(oldStatus);
       if(statusIndex>=0 && statusType[statusIndex] == StatusTypeOffline) // old status is offline
@@ -467,6 +474,7 @@ void lmcMessaging::updateUser(MessageType type, QString szUserId, QString szUser
   case MT_UserName:
     if(pUser->name.compare(szUserData) != 0) {
       pUser->name = szUserData;
+      rememberOnline(*pUser);
       updateMsg.addData(XN_NAME, pUser->name);
       emit messageReceived(MT_UserName, &szUserId, &updateMsg);
     }
@@ -494,11 +502,13 @@ void lmcMessaging::updateUser(MessageType type, QString szUserId, QString szUser
 void lmcMessaging::removeUser(QString szUserId) {
   for(int index = 0; index < userList.count(); index++)
     if(userList.value(index).id.compare(szUserId) == 0) {
+      userList.removeAt(index);
+      for(int i=pendingList.size()-1;i>=0;--i)
+        if(pendingList.at(i).type==MT_Ping && pendingList.at(i).userId==szUserId) pendingList.removeAt(i);
       XmlMessage statusMsg;
       statusMsg.addData(XN_STATUS, statusCode[ST_COUNT - 1]);
       emit messageReceived(MT_Status, &szUserId, &statusMsg);
-      emit messageReceived(MT_Depart, &szUserId, NULL);
-      userList.removeAt(index);
+      if(!getUser(&szUserId)) emit messageReceived(MT_Depart, &szUserId, NULL);
       return;
     }
 }
@@ -509,6 +519,8 @@ bool lmcMessaging::addReceivedMsg(qint64 msgId, QString userId) {
   if(receivedList.contains(received))
     return false;
 
+  // Duplicate detection only needs a recent window, even in an always-on client.
+  if(receivedList.size()>=4096) receivedList.removeFirst();
   receivedList.append(received);
   return true;
 }
@@ -540,32 +552,30 @@ void lmcMessaging::removeAllPendingMsg(QString* lpszUserId) {
 }
 
 void lmcMessaging::checkPendingMsg(void) {
-  for(int index = 0; index < pendingList.count(); index++) {
-    //	check if message has timed out
-    if(pendingList[index].active && pendingList[index].timeStamp.msecsTo(QDateTime::currentDateTime()) > nTimeout) {
-      if(pendingList[index].retry < nMaxRetry) {
-        //	send the message once more
-        pendingList[index].retry++;
-        pendingList[index].timeStamp = QDateTime::currentDateTime();
-        resendMessage(pendingList[index].type, pendingList[index].msgId, &pendingList[index].userId, &pendingList[index].xmlMessage);
-      } else {
-        // Max retries exceeded.
-        switch(pendingList[index].type) {
-        case MT_Message:
-          emit messageReceived(MT_Failed, &pendingList[index].userId, &pendingList[index].xmlMessage);
-          break;
-        case MT_Ping:
-          // removeUser already emits both the status and departure notifications.
-          removeUser(pendingList[index].userId);
-          break;
-        default:
-          break;
-        }
-        pendingList[index].active = false;
-        pendingList.removeAt(index);
-        index--; //	since next item will have this index now
-      }
+  // Callbacks can disconnect a peer or acknowledge another message. Never
+  // keep an index or pointer into pendingList across a signal or socket write.
+  const auto now=QDateTime::currentDateTime();
+  QList<qint64> due;
+  for(const auto& item:pendingList)
+    if(item.active && item.timeStamp.msecsTo(now)>nTimeout) due.append(item.msgId);
+
+  for(const auto id:due) {
+    int index=0;
+    while(index<pendingList.size() && pendingList.at(index).msgId!=id) ++index;
+    if(index==pendingList.size()) continue;
+    if(pendingList.at(index).retry<nMaxRetry) {
+      ++pendingList[index].retry;
+      pendingList[index].timeStamp=now;
+      auto retry=pendingList.at(index);
+      retry.xmlMessage=retry.xmlMessage.clone();
+      resendMessage(retry.type,id,&retry.userId,&retry.xmlMessage);
+      continue;
     }
+    auto expired=pendingList.takeAt(index);
+    if(expired.type==MT_Message)
+      emit messageReceived(MT_Failed,&expired.userId,&expired.xmlMessage);
+    else if(expired.type==MT_Ping)
+      removeUser(expired.userId);
   }
 }
 
@@ -578,6 +588,9 @@ void lmcMessaging::resendMessage(MessageType type, qint64 msgId, QString* lpszUs
 
 QJsonObject lmcMessaging::connectionDiagnostics() const {
   auto result = pNetwork->diagnostics();
+  result["시작 통신 상태"]=bootNetwork;
+  result["그룹 불러오기"]=rosterLoad;
+  result["그룹 저장 및 백업"]=rosterSave.isEmpty()?QStringLiteral("이번 실행 중 저장 전"):rosterSave;
   result["그룹 설정 복구 건수"] = m_groupRepairs;
   result["인식한사용자수"] = int(userList.size());
   return result;

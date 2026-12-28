@@ -160,6 +160,8 @@ public:
   void saveGroups(void);
   void repairGroups();
   QList<User> visibleContacts() const;
+  QList<User> offlineContacts() const;
+  void forgetRoster();
   int userCount(void);
 
   User* localUser;
@@ -226,6 +228,11 @@ private:
   int nMaxRetry;
   bool loopback;
   int m_groupRepairs = 0;
+  QMap<QString,QString> rememberedNames;
+  QString rosterLoad,rosterSave,bootNetwork;
+  QTimer rosterFlush;
+  bool forgetOnExit=false;
+  void rememberOnline(const User& user);
   void announceAndRequestMissing();
   bool m_searchPending = false;
   bool m_discoveryScheduled = false;

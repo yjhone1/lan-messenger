@@ -41,7 +41,7 @@ enum MessagHeaderMember {
 class Message {
 public:
   static QString addHeader(MessageType type, qint64 id, QString* lpszLocalId, QString* lpszPeerId, XmlMessage* pMessage);
-  static bool getHeader(QString* lpszMessage, MessageHeader** ppHeader, XmlMessage** ppMessage);
+  static bool getHeader(XmlMessage& message, MessageHeader& header);
 };
 
 #endif // MESSAGE_H

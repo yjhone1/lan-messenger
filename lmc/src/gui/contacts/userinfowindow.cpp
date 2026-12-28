@@ -58,6 +58,23 @@ QString rosterReport(const QJsonObject& snapshot,const QString& name) {
   };
   for(const auto& key:QStringList{"목록 점검","표시 대상 인원","그룹 배치 인원","현재 펼친 목록 인원","그룹에 없는 인원"})
     row(key,c.value(key).toVariant().toString());
+  for(const auto& key:QStringList{"오프라인 보관 인원","시작 통신 상태","그룹 불러오기","그룹 저장 및 백업"})
+    if(c.contains(key)) row(key,c.value(key).toVariant().toString());
+  const auto runs=snapshot.value("종료원인점검").toObject().value("runs").toArray();
+  for(const auto& entry:runs) {
+    const auto run=entry.toObject();
+    if(run.value("currentSession").toBool()) {
+      row("현재 실행",reportTime(run.value("startUtc").toString())+
+          (run.value("automaticRestart").toBool()?" · 자동 재실행":""));
+      if(run.contains("bootSeconds")) row("부팅 후 실행 시점",QString::number(run.value("bootSeconds").toDouble())+"초");
+    } else {
+      const auto observed=run.value("observation").toObject();
+      row("직전 종료",reportTime(observed.value("exitUtc").toString(run.value("finish").toObject().value("time").toString()))+
+          " "+observed.value("exitCode").toString());
+      row("직전 자동 재실행",observed.value("recovery").toString("요청 기록 없음"));
+      break;
+    }
+  }
   row("어댑터 / IP",c.value("현재어댑터").toString()+" / "+c.value("현재IP").toString());
   for(const auto& protocol:QStringList{"UDP","TCP"}) {
     const auto info=c.value(protocol+"포트점검").toObject();
@@ -260,6 +277,9 @@ QString terminationReport(const QJsonObject& snapshot) {
     row("종료 코드 (외부 관측)", observation.value("exitCode").toString());
     row("종료 절차 완료 기록 시각 (실제 종료 시각과 구분)", reportTime(finish.value("time").toString()));
     row("앱 반환 코드 (종료 절차 완료 기록)", finish.value("eventLoopExitCode").isDouble() ? QString::number(finish.value("eventLoopExitCode").toInt()) : QString());
+    if(run.contains("bootSeconds")) row("부팅 후 실행 시점",QString::number(run.value("bootSeconds").toDouble())+"초");
+    if(run.value("automaticRestart").toBool()) row("시작 방식","비정상 종료 후 자동 재실행");
+    if(observation.contains("recovery")) row("자동 재실행",observation.value("recovery").toString());
     row("관측 상태", observation.value("status").toString(run.value("observerStatus").toString()));
     if(run.contains("observerLaunched")) row("기록용 프로세스 시작 요청 성공", run.value("observerLaunched").toBool() ? "예 (실제 관측 상태는 위 항목 확인)" : "아니요");
     row("현재 응답 프로세스의 실행 기록", run.value("currentSession").toBool() ? "예" : "아니요");

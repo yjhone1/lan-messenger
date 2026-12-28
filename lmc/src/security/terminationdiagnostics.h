@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QString>
 namespace TerminationDiagnostics {
+bool shouldRelaunch(quint32 code,bool cleanExit,bool shuttingDown,int recentAttempts);
 // First instance only. The observer is a hidden, non-networked instance of lmc.exe.
 void start(bool launchObserver = true);
 void finish(int exitCode);
