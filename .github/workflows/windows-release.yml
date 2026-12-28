@@ -218,7 +218,7 @@ jobs:
           if (Test-Path "build-x64/tests/remote-results.txt") { Get-Content "build-x64/tests/remote-results.txt" }
           if (Test-Path "build-x64/tests/networkrecovery-results.txt") { Get-Content "build-x64/tests/networkrecovery-results.txt" }
           if (Test-Path "build-x64/tests/installedprograms-results.txt") { Get-Content "build-x64/tests/installedprograms-results.txt" }
-          if (Test-Path "build-x64/Testing/Temporary/LastTest.log") { Select-String -Path "build-x64/Testing/Temporary/LastTest.log" -Pattern "^(PASS|FAIL|SKIP).*TstTerminationDiagnostics::" | ForEach-Object { $_.Line } }
+          if (Test-Path "build-x64/tests/termination-results.txt") { Get-Content "build-x64/tests/termination-results.txt" }
           if (Test-Path "build-x64/tests/management-results.txt") { Get-Content "build-x64/tests/management-results.txt" }
           exit $testExit
 
@@ -456,7 +456,7 @@ jobs:
           if (Test-Path "build-x86/tests/remote-results.txt") { Get-Content "build-x86/tests/remote-results.txt" }
           if (Test-Path "build-x86/tests/networkrecovery-results.txt") { Get-Content "build-x86/tests/networkrecovery-results.txt" }
           if (Test-Path "build-x86/tests/installedprograms-results.txt") { Get-Content "build-x86/tests/installedprograms-results.txt" }
-          if (Test-Path "build-x86/Testing/Temporary/LastTest.log") { Select-String -Path "build-x86/Testing/Temporary/LastTest.log" -Pattern "^(PASS|FAIL|SKIP).*TstTerminationDiagnostics::" | ForEach-Object { $_.Line } }
+          if (Test-Path "build-x86/tests/termination-results.txt") { Get-Content "build-x86/tests/termination-results.txt" }
           if (Test-Path "build-x86/tests/management-results.txt") { Get-Content "build-x86/tests/management-results.txt" }
           exit $testExit
 
@@ -471,6 +471,7 @@ jobs:
             build-x86/tests/networkrecovery-results.txt
             build-x86/tests/installedprograms-results.txt
             build-x86/tests/management-results.txt
+            build-x86/tests/termination-results.txt
             build-x86/Testing/Temporary/LastTest.log
             build-x86/test-results.xml
           if-no-files-found: ignore
