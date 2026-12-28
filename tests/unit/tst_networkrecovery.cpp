@@ -2,6 +2,7 @@
 #include <QtTest>
 #include <QTemporaryDir>
 #include <QJsonDocument>
+#include "core/stdlocation.h"
 #include "network/resumemonitor.h"
 #include "network/tcpnetwork.h"
 #include "network/network.h"
@@ -337,6 +338,38 @@ private slots:
     };
     QVERIFY(announce(a,b)); QVERIFY(announce(b,a));
     QTRY_VERIFY_WITH_TIMEOUT(a.getUser(&b.localUser->id)!=nullptr && b.getUser(&a.localUser->id)!=nullptr,15000);
+    // Simulate a lost roster entry while both transport sessions remain live.
+    a.userList.clear();
+    QVERIFY(a.visibleContacts().isEmpty());
+    a.rediscoverContacts();
+    a.rediscoverContacts();
+    QTRY_COMPARE_WITH_TIMEOUT(a.visibleContacts().size(),1,6000);
+    QCOMPARE(a.visibleContacts().first().id,b.localUser->id);
+    QCOMPARE(b.visibleContacts().size(),1);
+    a.getUser(&b.localUser->id)->status=statusCode[ST_COUNT-1];
+    QVERIFY(a.visibleContacts().isEmpty());
+    a.update();
+    QTRY_COMPARE_WITH_TIMEOUT(a.visibleContacts().size(),1,6000);
+    a.updateGroup(GO_New,"new","New");
+    a.updateGroup(GO_Move,"new",0);
+    XmlMessage assign;
+    assign.addData(XN_GROUP,"new");
+    a.sendMessage(MT_Group,&b.localUser->id,&assign);
+    QCOMPARE(a.visibleContacts().first().group,QString("new"));
+    QSettings saved(StdLocation::groupFile(),QSettings::IniFormat);
+    QVERIFY(saved.beginReadArray(IDS_GROUPHDR)>=2);
+    saved.setArrayIndex(0);
+    QCOMPARE(saved.value(IDS_GROUP).toString(),QString("new"));
+    saved.endArray();
+    bool found=false;
+    const int size=saved.beginReadArray(IDS_GROUPMAPHDR);
+    for(int i=0;i<size;++i) {
+      saved.setArrayIndex(i);
+      if(saved.value(IDS_USER).toString()==b.localUser->id)
+        found=saved.value(IDS_GROUP).toString()=="new";
+    }
+    saved.endArray();
+    QVERIFY(found);
     a.stop(); b.stop();
   }
 };

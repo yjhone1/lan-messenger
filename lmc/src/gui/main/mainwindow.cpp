@@ -51,8 +51,6 @@ lmcMainWindow::lmcMainWindow(QWidget* parent, Qt::WindowFlags flags)
           this, &lmcMainWindow::tvUserList_itemActivated);
   connect(ui.tvUserList, &lmcUserTreeWidget::itemContextMenu, this, &lmcMainWindow::tvUserList_itemContextMenu);
   connect(ui.tvUserList, &lmcUserTreeWidget::itemDragDropped, this, &lmcMainWindow::tvUserList_itemDragDropped);
-  connect(ui.tvUserList, &QTreeWidget::currentItemChanged,
-          this, &lmcMainWindow::tvUserList_currentItemChanged);
   connect(ui.txtNote, &QLineEdit::returnPressed, this, &lmcMainWindow::txtNote_returnPressed);
   connect(ui.txtNote, &lmcLineEdit::lostFocus, this, &lmcMainWindow::txtNote_lostFocus);
 
@@ -71,6 +69,7 @@ void lmcMainWindow::init(User* pLocalUser, QList<Group>* pGroupList, bool connec
   this->pLocalUser = pLocalUser;
 
   createMainMenu();
+  connect(ui.tvUserList, &QTreeWidget::currentItemChanged, this, &lmcMainWindow::tvUserList_currentItemChanged);
   createToolBar();
   createStatusMenu();
   createAvatarMenu();
@@ -228,6 +227,7 @@ QJsonObject lmcMainWindow::rosterDiagnostics(const QList<User>& contacts) const 
 void lmcMainWindow::openRosterDialog(std::function<QList<User>()> getContacts,
                                      std::function<QJsonObject()> network) {
   if(auto* existing=findChild<QDialog*>("rosterDialog")) {
+    if(auto* search=existing->findChild<QLineEdit*>()) search->clear();
     existing->showNormal();
     existing->raise();
     existing->activateWindow();
@@ -237,7 +237,7 @@ void lmcMainWindow::openRosterDialog(std::function<QList<User>()> getContacts,
   dialog->setObjectName("rosterDialog");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle(tr("목록 복구"));
-  dialog->resize(480,480);
+  dialog->resize(520,520);
   auto* layout=new QVBoxLayout(dialog);
   auto* summary=new QLabel(dialog);
   summary->setWordWrap(true);
@@ -299,7 +299,7 @@ void lmcMainWindow::openRosterDialog(std::function<QList<User>()> getContacts,
     search->clear();
     emit recoverContacts();
     refresh();
-    QTimer::singleShot(2000,dialog,[this,repair,refresh,getContacts,result] {
+    QTimer::singleShot(getContacts().isEmpty()?6000:2000,dialog,[this,repair,refresh,getContacts,result] {
       refresh();
       const auto contacts=getContacts();
       const auto stats=rosterDiagnostics(contacts);
@@ -315,7 +315,7 @@ void lmcMainWindow::openRosterDialog(std::function<QList<User>()> getContacts,
   connect(search,&QLineEdit::textChanged,dialog,refresh);
   auto* timer=new QTimer(dialog);
   connect(timer,&QTimer::timeout,dialog,refresh);
-  timer->start(2000);
+  timer->start(1000);
   refresh();
   dialog->show();
 }
@@ -676,7 +676,10 @@ void lmcMainWindow::tvUserList_itemContextMenu(QTreeWidgetItem* pItem, QPoint& p
       pGroupMenu->actions()[index]->setData(pItem->data(0, IdRole));
 
     bool defGroup = (pItem->data(0, IdRole).toString().compare(GRP_DEFAULT_ID) == 0);
-    pGroupMenu->actions()[3]->setEnabled(!defGroup);
+    groupDeleteAction->setEnabled(!defGroup);
+    const int row=ui.tvUserList->indexOfTopLevelItem(pItem);
+    groupMoveUp->setEnabled(row>0);
+    groupMoveDown->setEnabled(row+1<ui.tvUserList->topLevelItemCount());
     pGroupMenu->exec(pos);
   } else if(pItem->data(0, TypeRole).toString().compare("User") == 0) {
     for(int index = 0; index < pUserMenu->actions().count(); index++)
@@ -687,6 +690,19 @@ void lmcMainWindow::tvUserList_itemContextMenu(QTreeWidgetItem* pItem, QPoint& p
     bool folderCap = ((pItem->data(0, CapsRole).toUInt() & UC_Folder) == UC_Folder);
     pUserMenu->actions()[2]->setEnabled(folderCap);
     userRemoteAction->setVisible(AdminViewSession::isDesignatedPc());
+    pMoveUserMenu->clear();
+    const auto id=pItem->data(0,IdRole).toString();
+    for(int i=0;i<ui.tvUserList->topLevelItemCount();++i) {
+      auto* group=ui.tvUserList->topLevelItem(i);
+      auto* action=pMoveUserMenu->addAction(group->text(0).replace("&","&&"));
+      action->setEnabled(group!=pItem->parent());
+      const auto destination=group->data(0,IdRole).toString();
+      connect(action,&QAction::triggered,this,[this,id,destination] {
+        QString userId=id,groupId=destination;
+        auto* target=getGroupItem(&groupId);
+        if(target) ui.tvUserList->moveRosterItem(getUserItem(&userId),target);
+      });
+    }
     pUserMenu->exec(pos);
   }
 }
@@ -739,6 +755,7 @@ void lmcMainWindow::groupAddAction_triggered(void) {
   pItem->setText(0, groupName);
   pItem->setSizeHint(0, QSize(0, 20));
   ui.tvUserList->addTopLevelItem(pItem);
+  ui.tvUserList->scrollToItem(pItem);
   //	set the item as expanded after adding it to the treeview, else wont work
   pItem->setExpanded(true);
 }
@@ -1004,6 +1021,19 @@ void lmcMainWindow::createGroupMenu(void) {
                                                  &lmcMainWindow::groupRenameAction_triggered);
   groupDeleteAction = ActionHelper::createAction(pGroupMenu, "&Delete This Group", this,
                                                  &lmcMainWindow::groupDeleteAction_triggered);
+  pGroupMenu->addSeparator();
+  groupMoveUp=pGroupMenu->addAction(tr("그룹 위로 이동"));
+  groupMoveDown=pGroupMenu->addAction(tr("그룹 아래로 이동"));
+  for(auto* action:{groupMoveUp,groupMoveDown}) {
+    connect(action,&QAction::triggered,this,[this,action] {
+      QString id=action->data().toString();
+      auto* group=getGroupItem(&id);
+      if(!group) return;
+      const int row=ui.tvUserList->indexOfTopLevelItem(group);
+      auto* target=ui.tvUserList->topLevelItem(row+(action==groupMoveUp?-1:1));
+      if(target) ui.tvUserList->moveRosterItem(group,target);
+    });
+  }
 }
 
 void lmcMainWindow::createUserMenu(void) {
@@ -1023,6 +1053,7 @@ void lmcMainWindow::createUserMenu(void) {
   pUserMenu->addSeparator();
   userInfoAction = ActionHelper::createAction(pUserMenu, "Get &Information", this,
                                               &lmcMainWindow::userInfoAction_triggered);
+  pMoveUserMenu=pUserMenu->addMenu(tr("그룹으로 이동"));
 }
 
 void lmcMainWindow::createToolBar(void) {

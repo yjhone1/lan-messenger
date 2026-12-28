@@ -143,6 +143,7 @@ public:
   void init(XmlMessage* pInitParams);
   void start(void);
   void update(void);
+  void rediscoverContacts();
   void stop(void);
   QJsonObject connectionDiagnostics() const;
   bool isConnected(void);
@@ -225,6 +226,8 @@ private:
   int nMaxRetry;
   bool loopback;
   int m_groupRepairs = 0;
+  void announceAndRequestMissing();
+  bool m_searchPending = false;
   bool m_discoveryScheduled = false;
   QMap<QString, QString> userGroupMap;
 };

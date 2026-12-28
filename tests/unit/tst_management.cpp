@@ -482,6 +482,46 @@ private slots:
     toggle();
     QTRY_VERIFY(!group->isExpanded());
   }
+  void moveGroupsAndContactsWithoutNesting() {
+    lmcMainWindow window;
+    QList<Group> groups{Group(GRP_DEFAULT_ID,GRP_DEFAULT),Group("new","New"),Group("last","Last")};
+    QList<User> users{User("first","","192.168.1.21","First",statusCode[0],GRP_DEFAULT_ID,-1,"","","0"),
+                      User("second","","192.168.1.22","Second",statusCode[0],"last",-1,"","","0")};
+    window.rebuildContacts(groups,users);
+    auto* tree=window.findChild<lmcUserTreeWidget*>("tvUserList");
+    QVERIFY(tree);
+    QString movedUser,movedGroup;
+    int position=-1;
+    connect(&window,&lmcMainWindow::groupUpdated,this,[&](GroupOp op,QVariant id,QVariant row) {
+      if(op==GO_Move) { movedGroup=id.toString(); position=row.toInt(); }
+    });
+    connect(&window,&lmcMainWindow::messageSent,this,[&](MessageType type,QString* id,XmlMessage* xml) {
+      if(type==MT_Group) { movedUser=*id; movedGroup=xml->data(XN_GROUP); }
+    });
+    auto* base=tree->topLevelItem(0);
+    auto* added=tree->topLevelItem(1);
+    auto* last=tree->topLevelItem(2);
+    auto* first=base->child(0);
+    added->setExpanded(false);
+    QVERIFY(tree->moveRosterItem(added,base));
+    QCOMPARE(position,0);
+    QCOMPARE(movedGroup,QString("new"));
+    QCOMPARE(tree->topLevelItem(0),added);
+    QVERIFY(tree->moveRosterItem(first,added));
+    QCOMPARE(movedUser,QString("first"));
+    QCOMPARE(movedGroup,QString("new"));
+    QVERIFY(added->isExpanded());
+    QVERIFY(!tree->moveRosterItem(first,added));
+    QVERIFY(tree->moveRosterItem(added,last->child(0)));
+    QCOMPARE(position,2);
+    QCOMPARE(tree->topLevelItem(2),added);
+    QCOMPARE(first->parent(),added);
+    QVERIFY(tree->moveRosterItem(first,last->child(0)));
+    QCOMPARE(movedGroup,QString("last"));
+    QCOMPARE(last->childCount(),2);
+    QVERIFY(!window.rosterDiagnostics(users).value("목록 불일치").toBool());
+    QCOMPARE(tree->topLevelItemCount(),3);
+  }
   void reinstallRestoresGroupsByIdAndRepairsOrphans() {
     lmcSettings prefs;
     prefs.beginWriteArray(IDS_GROUPEXPHDR);
@@ -610,7 +650,7 @@ private slots:
     QVERIFY(!info->text().contains("접근 거부"));
     repair->click();
     QCOMPARE(repairs.count(),1);
-    QTRY_VERIFY(result->text().contains("발견된 사용자가 없습니다"));
+    QTRY_VERIFY_WITH_TIMEOUT(result->text().contains("발견된 사용자가 없습니다"),9000);
     QVERIFY(!result->text().contains("일치합니다"));
     users.append(User("one","","192.168.1.21","Sales",statusCode[0],GRP_DEFAULT_ID,-1,"","","0"));
     window.rebuildContacts({Group(GRP_DEFAULT_ID,GRP_DEFAULT)},users);

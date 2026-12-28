@@ -166,6 +166,9 @@ private:
   QMenu* pHelpMenu;
   QMenu* pStatusMenu;
   QMenu* pAvatarMenu;
+  QMenu* pMoveUserMenu;
+  QAction* groupMoveUp;
+  QAction* groupMoveDown;
   QMenu* pGroupMenu;
   QMenu* pUserMenu;
   QToolButton* btnStatus;

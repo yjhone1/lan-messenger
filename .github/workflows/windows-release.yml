@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.33'
+  LMC_VERSION: '1.4.0.34'
 
 jobs:
   test-release-cleanup:
@@ -621,7 +621,7 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            불필요한 웹 시뮬레이터 파일을 정리하고 빈 대화 상대 목록(EmptyRoster) 설정을 즉시 저장하도록 개선합니다.
+            대화 상대 재검색을 개선하고 그룹 순서와 대화 상대의 소속 그룹을 변경할 수 있게 했습니다.
 
             LAN Messenger 서비스는 종료될 예정입니다.
 

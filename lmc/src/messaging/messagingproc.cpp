@@ -215,9 +215,11 @@ void lmcMessaging::prepareMessage(MessageType type, qint64 msgId, bool retry, QS
     pMessage->addData(XN_NOTE, localUser->note);
     break;
   case MT_Ping:
-    //	add message to pending list
-    if(!retry)
+    if(!retry) {
+      for(const auto& pending:pendingList)
+        if(pending.type==MT_Ping && pending.userId==*lpszUserId) return;
       addPendingMsg(msgId, MT_Ping, lpszUserId, pMessage);
+    }
     break;
   case MT_Message:
     if(!receiver) {
@@ -305,6 +307,11 @@ void lmcMessaging::processMessage(MessageHeader* pHeader, XmlMessage* pMessage) 
 
   switch(pHeader->type) {
   case MT_UserData:
+    if(pMessage->data(XN_USERID)!=pHeader->userId) break;
+    // A fresh peer response supersedes unanswered pings from its previous connection.
+    for(int i=pendingList.size()-1;i>=0;--i)
+      if(pendingList[i].type==MT_Ping && pendingList[i].userId==pHeader->userId)
+        pendingList.removeAt(i);
     if(pMessage->data(XN_QUERYOP) == QueryOpNames[QO_Get])
       sendUserData(pHeader->type, QO_Result, &pHeader->userId, &pHeader->address);
     //	add the user only after sending back user data, this way both parties will have added each other

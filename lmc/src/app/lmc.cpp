@@ -100,7 +100,7 @@ lmcCore::lmcCore(void) {
     const bool empty=stats.value("표시 대상 인원").toInt()==0 && stats.value("그룹 배치 인원").toInt()==0;
     if(empty || stats.value("표시 대상 인원").toInt()>0)
       m_rosterRecovery.monitorEmpty(empty,empty?pMessaging->connectionDiagnostics():QJsonObject{},[this] {
-        if(pMessaging->isConnected()) pMessaging->update();
+        if(pMessaging->isConnected()) pMessaging->rediscoverContacts();
       });
     m_rosterRecovery.check(stats,pMessaging->isConnected(),[this]{ rebuildRoster(); });
   });
@@ -642,10 +642,11 @@ void lmcCore::rebuildRoster() {
   pMessaging->repairGroups();
   pMessaging->saveGroups();
   pMainWindow->rebuildContacts(pMessaging->groupList,pMessaging->visibleContacts());
-  pMessaging->update();
+  pMessaging->rediscoverContacts();
 }
 
 void lmcCore::showAllContacts() {
+  if(pMessaging->visibleContacts().isEmpty()) pMessaging->rediscoverContacts();
   pMainWindow->openRosterDialog([this]{ return pMessaging->visibleContacts(); },
                                 [this]{ return pMessaging->connectionDiagnostics(); });
 }

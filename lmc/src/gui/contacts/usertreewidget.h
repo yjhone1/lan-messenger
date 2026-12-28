@@ -80,13 +80,14 @@ public:
   void setCheckable(bool enable);
   UserListView view(void);
   void setView(UserListView view);
+  bool moveRosterItem(QTreeWidgetItem* source,QTreeWidgetItem* target);
 
 signals:
   void itemDragDropped(QTreeWidgetItem* item);
   void itemContextMenu(QTreeWidgetItem* item, QPoint& pos);
 
 protected:
-  void mousePressEvent(QMouseEvent* event);
+  void startDrag(Qt::DropActions actions) override;
   void dragMoveEvent(QDragMoveEvent* event);
   void dropEvent(QDropEvent* event);
   void contextMenuEvent(QContextMenuEvent* event);
@@ -95,11 +96,7 @@ protected:
 
 private:
   lmcUserTreeWidgetDelegate* itemDelegate;
-  bool dragGroup;
-  bool dragUser;
-  QString parentId;
-  QTreeWidgetItem* dragItem;
-  bool expanded;
+  QPersistentModelIndex dragIndex;
   bool isCheckable;
   UserListView viewType;
 };

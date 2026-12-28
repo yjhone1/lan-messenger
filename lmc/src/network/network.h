@@ -58,6 +58,7 @@ public:
   QHostAddress connectedPeerAddress(const QString& peer) const { return pTcpNetwork->connectedPeerAddress(peer); }
   QJsonObject diagnostics() const;
   void sendMessage(QString* lpszReceiverId, QString* lpszAddress, QString* lpszData);
+  QStringList peerIds() const { return pTcpNetwork->peerIds(); }
   bool canSendTo(QString* lpszReceiverId);
   void initSendFile(QString* lpszReceiverId, QString* lpszAddress, QString* lpszData, int nPort = 0);
   void initReceiveFile(QString* lpszSenderId, QString* lpszAddress, QString* lpszData);
