@@ -3,17 +3,35 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QStringList>
+#include <QSaveFile>
+#include <QTableWidget>
 
 namespace StabilityReport {
 inline QStringList headers() {
   return {"PC명","IP","상태","비정상 종료","자동 재실행","목록 복원","그룹 저장","백업",
-          "현재 실행 시작","실행 시간","재실행 요청","요청 실패","점검 시각","상세"};
+          "현재 실행 시작","실행 시간","재실행 요청","요청 실패","점검 시각","상세","마지막 비정상 종료(전체)","집계 시작","통계 기간"};
 }
 inline QString localTime(const QDateTime& time) {
   return time.toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
 }
-inline QStringList cells(const QJsonObject& data,bool& error) {
-  const auto r=data.value("report").toObject();
+inline QStringList periods() { return {"최근 24시간","최근 7일","최근 30일","전체 누적"}; }
+inline QString periodKey(int index) { return QStringList{"1","7","30","0"}.value(index,"1"); }
+inline QString displayTime(const QJsonValue& value) {
+  const auto date=QDateTime::fromString(value.toString(),Qt::ISODateWithMs);
+  return date.isValid()?localTime(date):QString("—");
+}
+inline QJsonObject timeoutResult() { return {{"message","응답 시간 초과"}}; }
+inline bool hidden(bool errorsOnly,bool error) { return errorsOnly && !error; }
+inline QStringList cells(const QJsonObject& data,bool& error,int period=0) {
+  auto r=data.value("report").toObject();
+  const auto stats=r.value("periods").toObject().value(periodKey(period)).toObject();
+  const bool unsupported=period!=0 && stats.isEmpty() && data.value("ok").toBool();
+  if(!stats.isEmpty()) {
+    for(const auto& key:{"abnormal","restarted","requested","failed","partial"}) r[key]=stats.value(key);
+  }
+  const auto last=displayTime(r.value("lastExit"));
+  const auto since=displayTime(r.value("since"));
+  const auto label=periods().value(period);
   const auto start=QDateTime::fromString(r.value("start").toString(),Qt::ISODateWithMs);
   const auto load=r.value("load").toString();
   const auto save=r.value("save").toString();
@@ -23,10 +41,10 @@ inline QStringList cells(const QJsonObject& data,bool& error) {
     valid=valid && r.value(k).toInt(-1)>=0;
   for(const auto& k:{"storageError","partial","primaryOk","backupOk","same"})
     valid=valid && r.value(k).isBool();
-  const auto now=localTime(QDateTime::currentDateTime());
-  if(!valid)
+  const auto now=data.value("checkedAt").toString(localTime(QDateTime::currentDateTime()));
+  if(!valid || unsupported)
     return {"조회 실패","—","—","—","—","—","—","—","—","—",now,
-            data.value("message").toString("응답 자료 없음 · 양쪽 버전 확인").left(300)};
+            unsupported?QString("기간 통계 미지원 · 대상 PC 업데이트 필요"):data.value("message").toString("응답 자료 없음 · 양쪽 버전 확인").left(300),last,since,label};
   const bool missing=!start.isValid() || r.value("storageError").toBool();
   const bool partial=r.value("partial").toBool();
   const bool same=r.value("same").toBool();
@@ -52,7 +70,7 @@ inline QStringList cells(const QJsonObject& data,bool& error) {
   const auto duration=seconds<0?QString("—"):QString("%1시간 %2분").arg(seconds/3600).arg(seconds/60%60);
   return {error?"오류":attention?"주의":"정상",count("abnormal"),count("restarted"),load,save,
           !backup?"검증 실패":same?"일치":"불일치",start.isValid()?localTime(start):QString("—"),
-          duration,count("requested"),count("failed"),now,notes.join(" · ")};
+          duration,count("requested"),count("failed"),now,notes.join(" · "),last,since,label};
 }
 inline QByteArray csvLine(const QStringList& values) {
   QStringList fields;
@@ -63,5 +81,18 @@ inline QByteArray csvLine(const QStringList& values) {
     fields.append("\"" + value.replace("\"","\"\"") + "\"");
   }
   return (fields.join(',')+"\r\n").toUtf8();
+}
+inline bool saveCsv(const QString& path,const QTableWidget* table) {
+  QByteArray data("\xef\xbb\xbf");
+  data+=csvLine(headers());
+  for(int row=0;row<table->rowCount();++row) {
+    if(table->isRowHidden(row)) continue;
+    QStringList values;
+    for(int c=0;c<table->columnCount();++c)
+      values.append(table->item(row,c)?table->item(row,c)->text():QString("—"));
+    data+=csvLine(values);
+  }
+  QSaveFile file(path);
+  return file.open(QIODevice::WriteOnly) && file.write(data)==data.size() && file.commit();
 }
 }
