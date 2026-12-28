@@ -48,6 +48,43 @@ private slots:
     for(const auto& key:{"abnormal","requested","failed","restarted"})
       QCOMPARE(after.value(key).toInt()-before.value(key).toInt(),1);
   }
+  void persistentCountsSurviveRetentionWithoutDuplicates() {
+    using namespace TerminationDiagnostics;
+    const auto oldName=QCoreApplication::applicationName();
+    QCoreApplication::setApplicationName(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const auto dir=directory();
+    QVERIFY(QDir().mkpath(dir));
+    const auto now=QDateTime::currentDateTimeUtc();
+    auto put=[&](const QString& path,const QJsonObject& data) {
+      QSaveFile target(path);
+      QVERIFY(target.open(QIODevice::WriteOnly));
+      QVERIFY(target.write(QJsonDocument(data).toJson())>0);
+      QVERIFY(target.commit());
+    };
+    for(int i=0;i<16;++i) {
+      const auto path=dir+"/"+QString("%1").arg(i,32,16,QChar('0'));
+      const int age=(i%4==0?0:i%4==1?2:i%4==2?14:40)*86400+60;
+      put(path+".start.json",{{"startUtc",now.addSecs(-age-10).toString(Qt::ISODateWithMs)},{"automaticRestart",true}});
+      put(path+".observer.json",{{"exitUtc",now.addSecs(-age).toString(Qt::ISODateWithMs)},
+          {"exitCode","0xC0000005"},{"recovery","자동 재실행 요청 실패"}});
+    }
+    for(int i=0;i<3;++i) {
+      start(false);
+      const auto result=stability();
+      finish(0);
+      QVERIFY(!result.value("storageError").toBool());
+      QCOMPARE(result.value("lastExit").toString(),now.addSecs(-60).toString(Qt::ISODateWithMs));
+      const auto periods=result.value("periods").toObject();
+      for(const auto& field:{"abnormal","restarted","requested","failed"}) {
+        QCOMPARE(periods.value("1").toObject().value(field).toInt(),4);
+        QCOMPARE(periods.value("7").toObject().value(field).toInt(),8);
+        QCOMPARE(periods.value("30").toObject().value(field).toInt(),12);
+        QCOMPARE(periods.value("0").toObject().value(field).toInt(),16);
+      }
+    }
+    QVERIFY(QFile::exists(dir+"/stability-history.json"));
+    QCoreApplication::setApplicationName(oldName);
+  }
   void restartOnlyForCrashesAndBoundTheAttempts() {
     using TerminationDiagnostics::shouldRelaunch;
     QVERIFY(shouldRelaunch(0xC0000005u,false,false,0));

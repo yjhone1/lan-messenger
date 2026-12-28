@@ -38,7 +38,7 @@
 #include <QSignalBlocker>
 #include <QApplication>
 #include <atomic>
-#include <QSaveFile>
+#include "stabilitysimulation.h"
 #include "stabilityreport.h"
 
 namespace {
@@ -121,9 +121,24 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   button(overview, tr("원격 화면 제어 신청"), [this] {if(!m_target.isEmpty())emit remoteRequested(m_target); });
 
   auto* stability=page(tr("전체 PC 안정성 점검"));
-  auto* hint=new QLabel(tr("최근 24시간 · 대상 PC에 보관된 최근 실행 10건 기준입니다. 자동 재실행은 실제 시작 횟수입니다. 오프라인 PC는 조회하지 않습니다."),this);
+  auto* hint=new QLabel(tr("종료·재실행 횟수는 선택 기간 기준입니다. 마지막 비정상 종료는 전체 기록 기준이며 목록·그룹은 점검 시점 상태입니다."),this);
   hint->setWordWrap(true);
   stability->addWidget(hint);
+  auto* options=new QHBoxLayout;
+  stability->addLayout(options);
+  m_period=new QComboBox(this);
+  m_period->setObjectName("stabilityPeriod");
+  m_period->addItems(StabilityReport::periods());
+  options->addWidget(new QLabel(tr("통계 기간"),this));
+  options->addWidget(m_period);
+  options->addStretch();
+  for(bool all:{false,true}) {
+    auto* simulation=new QPushButton(all?tr("전체 모의시험"):tr("항목별 모의시험"),this);
+    options->addWidget(simulation);
+    connect(simulation,&QPushButton::clicked,this,[this,all] {
+      if(!m_expired && m_consoleSession->designated()) StabilitySimulation::open(this,all);
+    });
+  }
   auto* bar=new QHBoxLayout;
   stability->addLayout(bar);
   m_runBatch=new QPushButton(tr("전체 PC 점검"),this);
@@ -146,6 +161,11 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_stability->setObjectName("stabilityTable");
   m_stability->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
   m_stability->horizontalHeader()->setStretchLastSection(false);
+  m_stability->horizontalHeader()->moveSection(14,5); // Show the last exit beside the counts.
+  connect(m_period,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this] {
+    for(auto it=m_reports.cbegin();it!=m_reports.cend();++it) renderStability(it.key(),it.value());
+    updateBatch();
+  });
   connect(m_runBatch,&QPushButton::clicked,this,&ManagementDialog::startBatch);
   connect(m_cancelBatch,&QPushButton::clicked,this,&ManagementDialog::stopBatch);
   connect(m_saveBatch,&QPushButton::clicked,this,&ManagementDialog::saveBatch);
@@ -716,6 +736,7 @@ void ManagementDialog::expireConsole() {
   stopBatch();
   m_stability->setRowCount(0);
   m_batchRows.clear();
+  m_reports.clear();
   updateBatch();
   updateCatalogControls();
   clearResults();
@@ -775,6 +796,7 @@ void ManagementDialog::startBatch() {
   if(m_expired || !m_batch.isEmpty() || !m_queue.isEmpty() || !m_consoleSession->designated()) return;
   m_stability->setRowCount(0);
   m_batchRows.clear();
+  m_reports.clear();
   const auto history=m_history.rows();
   for(auto it=history.begin();it!=history.end();++it) {
     const auto id=it.key();
@@ -809,7 +831,7 @@ void ManagementDialog::advanceBatch() {
     QTimer::singleShot(18000,this,[this,id,token] {
       if(!batchPending(id,token)) return;
       emit cancelInspection(id,token);
-      finishRow(id,{{"message",tr("응답 시간 초과")}});
+      finishRow(id,StabilityReport::timeoutResult());
     });
     emit operationRequested(id,token,{{"op","stability"}});
   }
@@ -819,15 +841,22 @@ void ManagementDialog::advanceBatch() {
 void ManagementDialog::finishRow(const QString& id,const QJsonObject& data) {
   if(!m_batch.remove(id)) return;
   const int row=m_batchRows.value(id);
+  auto report=data;
+  report["checkedAt"]=StabilityReport::localTime(QDateTime::currentDateTime());
+  m_reports.insert(row,report);
+  renderStability(row,report);
+  QTimer::singleShot(0,this,&ManagementDialog::advanceBatch);
+}
+
+void ManagementDialog::renderStability(int row,const QJsonObject& data) {
   bool error=false;
-  const auto cells=StabilityReport::cells(data,error);
+  const auto cells=StabilityReport::cells(data,error,m_period->currentIndex());
   for(int i=0;i<cells.size();++i) {
     auto* cell=m_stability->item(row,i+2);
     cell->setText(cells.at(i));
     cell->setToolTip(Qt::convertFromPlainText(cells.at(i)));
   }
   m_stability->item(row,2)->setData(Qt::UserRole,error);
-  QTimer::singleShot(0,this,&ManagementDialog::advanceBatch);
 }
 
 void ManagementDialog::stopBatch() {
@@ -852,7 +881,8 @@ void ManagementDialog::updateBatch() {
     if(error) ++errors;
     if(item->text()==tr("오프라인")) ++offline;
     if(item->text()==tr("중지")) ++stopped;
-    const bool hide=m_errorsOnly->isChecked() && !error;
+    if(!m_reports.contains(row)) m_stability->item(row,m_stability->columnCount()-1)->setText(m_period->currentText());
+    const bool hide=StabilityReport::hidden(m_errorsOnly->isChecked(),error);
     m_stability->setRowHidden(row,hide);
     if(!hide) ++visible;
   }
@@ -869,16 +899,7 @@ void ManagementDialog::saveBatch() {
   const auto path=QFileDialog::getSaveFileName(this,tr("표시 결과 저장"),
       "PC-stability-"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss")+".csv","CSV (*.csv)");
   if(path.isEmpty() || m_expired || !m_consoleSession->canSave()) return;
-  QByteArray data("\xef\xbb\xbf");
-  data+=StabilityReport::csvLine(StabilityReport::headers());
-  for(int row=0;row<m_stability->rowCount();++row) {
-    if(m_stability->isRowHidden(row)) continue;
-    QStringList values;
-    for(int c=0;c<m_stability->columnCount();++c) values.append(m_stability->item(row,c)->text());
-    data+=StabilityReport::csvLine(values);
-  }
-  QSaveFile file(path);
-  if(!file.open(QIODevice::WriteOnly) || file.write(data)!=data.size() || !file.commit())
-    QMessageBox::warning(this,tr("점검 결과 저장 실패"),file.errorString());
+  if(!StabilityReport::saveCsv(path,m_stability))
+    QMessageBox::warning(this,tr("점검 결과 저장 실패"),tr("파일의 쓰기 권한과 사용 여부를 확인하십시오."));
   else m_progress->setText(tr("저장 완료 · %1").arg(path));
 }

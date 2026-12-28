@@ -2,6 +2,7 @@
 #include <QtTest>
 #include <QCheckBox>
 #include "security/stabilityreport.h"
+#include "security/stabilitysimulation.h"
 #include <QTemporaryDir>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -47,6 +48,13 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void independentStabilitySimulations() {
+    for(int i=0;i<StabilitySimulation::names().size();++i) {
+      QString detail;
+      const bool passed=StabilitySimulation::run(i,detail);
+      QVERIFY2(passed,qPrintable(StabilitySimulation::names().at(i)+" "+detail));
+    }
+  }
   void stabilityBatchSeparatesOfflineFailuresAndStaleResults() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     auto* run=dialog.findChild<QPushButton*>("runStability");
@@ -81,7 +89,32 @@ private slots:
     QCOMPARE(table->item(1,2)->text(),QString("조회 실패"));
     errors->setChecked(true);
     QVERIFY(table->isRowHidden(0) && !table->isRowHidden(1) && table->isRowHidden(2));
+    auto* period=dialog.findChild<QComboBox*>("stabilityPeriod");
+    QVERIFY(period);
+    period->setCurrentIndex(1);
+    QCOMPARE(table->item(0,2)->text(),QString("조회 실패"));
+    period->setCurrentIndex(0);
+    QCOMPARE(table->item(0,2)->text(),QString("정상"));
+    QCOMPARE(spy.size(),4);
     bool error=false;
+    run->click();
+    QCOMPARE(spy.size(),6);
+    auto older=report;
+    older["abnormal"]=2;
+    report["lastExit"]="2025-12-31T01:00:00.000Z";
+    report["periods"]=QJsonObject{{"1",report},{"7",older},{"30",older},{"0",older}};
+    dialog.result("a",spy.at(4).at(1).toULongLong(),{{"ok",true},{"op","stability"},{"report",report}});
+    dialog.status("b",spy.at(5).at(1).toULongLong(),"인증 실패");
+    QTRY_VERIFY(run->isEnabled());
+    QVERIFY(table->isRowHidden(0));
+    for(int i=1;i<=3;++i) {
+      period->setCurrentIndex(i);
+      QVERIFY(!table->isRowHidden(0));
+      QCOMPARE(table->item(0,3)->text(),QString("2"));
+      QCOMPARE(table->item(0,14)->text(),StabilityReport::displayTime(report.value("lastExit")));
+      QCOMPARE(table->item(0,16)->text(),period->currentText());
+    }
+    QCOMPARE(spy.size(),6);
     report["same"]=false;
     QCOMPARE(StabilityReport::cells({{"ok",true},{"op","stability"},{"report",report}},error).first(),QString("오류"));
     QVERIFY(error);

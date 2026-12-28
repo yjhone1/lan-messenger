@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QCryptographicHash>
 #include "terminationdiagnostics.h"
+#include "stabilityhistory.h"
 #include "core/stdlocation.h"
 #include "core/trace.h"
 #include <QApplication>
@@ -85,17 +86,48 @@ void sample() {
   }
   if(!write(file(session, "activity"), object)) storageError = "마지막 앱 표본 저장 실패. 대상 PC의 로그 폴더 권한과 여유 공간을 확인하세요.";
 }
+QString historyPath() { return TerminationDiagnostics::directory()+"/stability-history.json"; }
+QJsonObject historyData(bool& valid) {
+  QFile f(historyPath());
+  if(!f.exists()) { valid=true; return {}; }
+  QJsonObject data;
+  if(f.size()<=16*1024*1024 && f.open(QIODevice::ReadOnly))
+    data=QJsonDocument::fromJson(f.readAll()).object();
+  valid=data.value("schema")==1 && data.value("totals").isObject() && data.value("recent").isArray()
+      && data.value("archived").isArray() && data.value("since").isDouble() && data.value("last").isDouble();
+  return valid?data:QJsonObject();
+}
+
 void retainSessions() {
   QDir dir(TerminationDiagnostics::directory());
-  const auto starts = dir.entryInfoList({"*.start.json"}, QDir::Files, QDir::Time);
-  // The newest runs cover the active process and any observer finishing after exit.
-  int retained = 0;
-  for(const auto& start : starts) {
-    const QString id = start.fileName().section('.', 0, 0);
+  const auto starts=dir.entryInfoList({"*.start.json"},QDir::Files,QDir::Time);
+  bool valid=false;
+  const auto saved=historyData(valid);
+  StabilityHistory history(QDateTime::currentDateTimeUtc(),saved);
+  const auto previous=saved.value("archived").toArray();
+  QJsonArray archived;
+  int retained=0;
+  for(const auto& start:starts) {
+    const QString id=start.fileName().section('.',0,0);
     if(!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch()) continue;
-    if(++retained <= 10) continue;
-    for(const auto& part : {"start", "activity", "observer", "finish", "remote", "evidence-admin"}) QFile::remove(file(id, part));
-    QFile::remove(dir.filePath(id + ".trace-tail.log"));
+    if(++retained<=10 && !previous.contains(id)) continue;
+    if(!previous.contains(id))
+      history.add(read(start.absoluteFilePath()),read(file(id,"observer")),!read(file(id,"finish")).isEmpty());
+    archived.append(id);
+  }
+  // Commit the checkpoint before removing detailed records. A restart between
+  // commit and removal must not count those sessions a second time.
+  auto data=history.save();
+  data["archived"]=archived;
+  if(!valid || QJsonDocument(data).toJson(QJsonDocument::Compact).size()>16*1024*1024 ||
+     (!archived.isEmpty() && !write(historyPath(),data))) {
+    storageError="누적 통계 저장 실패 · 기존 기록 유지";
+    return;
+  }
+  for(const auto& value:archived) {
+    const auto id=value.toString();
+    for(const auto& part:{"start","activity","observer","finish","remote","evidence-admin"}) QFile::remove(file(id,part));
+    QFile::remove(dir.filePath(id+".trace-tail.log"));
   }
 }
 void evidence(const QString& id, const QJsonObject& start) {
@@ -191,44 +223,32 @@ bool TerminationDiagnostics::shouldRelaunch(quint32 code,bool cleanExit,bool shu
 
 QJsonObject TerminationDiagnostics::stability() {
   const auto now=QDateTime::currentDateTimeUtc();
-  const auto cutoff=now.addSecs(-86400);
-  const auto files=QDir(directory()).entryInfoList({"*.start.json"},QDir::Files,QDir::Time);
-  int abnormal=0,restarted=0,requested=0,failed=0;
+  bool valid=false;
+  const auto saved=historyData(valid);
+  StabilityHistory history(now,saved);
+  const auto archived=saved.value("archived").toArray();
   QString started;
   qint64 uptime=-1;
-  bool partial=false;
-  for(const auto& entry:files.mid(0,10)) {
+  const auto files=QDir(directory()).entryInfoList({"*.start.json"},QDir::Files,QDir::Time);
+  for(const auto& entry:files) {
     const auto id=entry.fileName().section('.',0,0);
-    if(!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch()) { partial=true; continue; }
+    if(!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch() || archived.contains(id)) continue;
     const auto run=read(entry.absoluteFilePath());
-    const auto start=QDateTime::fromString(run.value("startUtc").toString(),Qt::ISODateWithMs);
-    if(!start.isValid() || start>now) { partial=true; continue; }
-    if(start>=cutoff && run.value("automaticRestart").toBool()) ++restarted;
     if(id==session) {
-      uptime=start.secsTo(now);
       started=run.value("startUtc").toString();
-      if(!run.value("observerLaunched").toBool()) partial=true;
-      continue;
+      uptime=QDateTime::fromString(started,Qt::ISODateWithMs).secsTo(now);
     }
-    const auto observed=read(file(id,"observer"));
-    const auto finish=read(file(id,"finish"));
-    const auto end=QDateTime::fromString(observed.value("exitUtc").toString(),Qt::ISODateWithMs);
-    if(!end.isValid() || end>now || end<start) {
-      if(finish.isEmpty()) partial=true;
-      continue;
-    }
-    if(end<cutoff) continue;
-    bool valid=false;
-    const auto code=observed.value("exitCode").toString().toUInt(&valid,16);
-    if(!valid) partial=true;
-    else if(code!=0 && finish.isEmpty()) ++abnormal;
-    const auto recovery=observed.value("recovery").toString();
-    if(recovery=="자동 재실행 요청 성공") ++requested;
-    if(recovery=="자동 재실행 요청 실패") { ++requested; ++failed; }
+    history.add(run,read(file(id,"observer")),!read(file(id,"finish")).isEmpty(),id==session);
   }
-  if(files.size()>=10 && files.at(9).lastModified()>=cutoff) partial=true;
-  return {{"uptime",double(uptime)},{"start",started},{"abnormal",abnormal},{"restarted",restarted},{"requested",requested},
-          {"failed",failed},{"partial",partial},{"storageError",!storageError.isEmpty() || started.isEmpty()}};
+  const auto periods=history.periods();
+  auto result=periods.value("1").toObject(); // v1.4.0.39 clients read the 24-hour fields.
+  result["periods"]=periods;
+  result["lastExit"]=history.lastExit();
+  result["since"]=history.firstStart();
+  result["uptime"]=double(uptime);
+  result["start"]=started;
+  result["storageError"]=!valid || !storageError.isEmpty() || started.isEmpty();
+  return result;
 }
 
 QString TerminationDiagnostics::directory() { return StdLocation::logDir() + "/termination-diagnostics"; }

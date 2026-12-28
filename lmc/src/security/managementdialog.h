@@ -9,6 +9,7 @@
 #include "peerhistory.h"
 class QTableWidget;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QTextBrowser;
 class QTabWidget;
@@ -64,6 +65,9 @@ private:
   QMap<QString,quint64> m_batch;
   QMap<QString,int> m_batchRows;
   QStringList m_queue;
+  void renderStability(int row,const QJsonObject& data);
+  QComboBox* m_period;
+  QMap<int,QJsonObject> m_reports;
   QTableWidget* m_stability;
   QPushButton *m_runBatch,*m_cancelBatch,*m_saveBatch;
   QCheckBox* m_errorsOnly;
