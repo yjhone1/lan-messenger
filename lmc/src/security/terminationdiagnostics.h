@@ -11,6 +11,7 @@ void finish(int exitCode);
 void remoteEvent(const QString& peer, const QString& nonce, const QString& event, quint64 pauseId = 0);
 QJsonObject remoteReport(const QString& peer);
 void activity(const QString& operation);
+QJsonObject stability();
 QJsonObject snapshot();
 QString directory();
 QJsonObject parseWindowsEvent(const QString& xml);

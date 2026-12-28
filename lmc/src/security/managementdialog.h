@@ -8,6 +8,7 @@
 #include "adminviewsession.h"
 #include "peerhistory.h"
 class QTableWidget;
+class QCheckBox;
 class QLabel;
 class QTextBrowser;
 class QTabWidget;
@@ -22,7 +23,7 @@ class ManagementDialog : public QDialog {
   Q_OBJECT
 public:
   explicit ManagementDialog(QWidget* parent = nullptr, AdminViewSession::AddressProvider addresses = {});
-  bool pending(const QString& target,quint64 generation) const { return !m_expired && m_waiting && target==m_target && generation==m_generation; }
+  bool pending(const QString& target,quint64 generation) const { return !m_expired && ((m_waiting && target==m_target && generation==m_generation) || batchPending(target,generation)); }
   lmcUserInfoWindow* diagnosticsView() const { return m_diagnostics; }
   AgentManagerDialog* agentsView() const { return m_agents; }
   bool auxiliaryCurrent(const QString& target, quint64 generation) const { return !m_expired && target==m_target && generation==m_auxGeneration; }
@@ -51,6 +52,22 @@ signals:
   void installerTransferRequested(const QString& target, const QString& path);
 
 private:
+  bool batchPending(const QString& id,quint64 token) const {
+    return token && m_batch.value(id)==token;
+  }
+  void startBatch();
+  void advanceBatch();
+  void stopBatch();
+  void finishRow(const QString& id,const QJsonObject& data);
+  void updateBatch();
+  void saveBatch();
+  QMap<QString,quint64> m_batch;
+  QMap<QString,int> m_batchRows;
+  QStringList m_queue;
+  QTableWidget* m_stability;
+  QPushButton *m_runBatch,*m_cancelBatch,*m_saveBatch;
+  QCheckBox* m_errorsOnly;
+  QLabel* m_progress;
   void renderPeers();
   void choose();
   bool submit(QJsonObject command, bool confirm = false);

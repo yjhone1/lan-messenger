@@ -189,6 +189,48 @@ bool TerminationDiagnostics::shouldRelaunch(quint32 code,bool cleanExit,bool shu
   }
 }
 
+QJsonObject TerminationDiagnostics::stability() {
+  const auto now=QDateTime::currentDateTimeUtc();
+  const auto cutoff=now.addSecs(-86400);
+  const auto files=QDir(directory()).entryInfoList({"*.start.json"},QDir::Files,QDir::Time);
+  int abnormal=0,restarted=0,requested=0,failed=0;
+  QString started;
+  qint64 uptime=-1;
+  bool partial=false;
+  for(const auto& entry:files.mid(0,10)) {
+    const auto id=entry.fileName().section('.',0,0);
+    if(!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch()) { partial=true; continue; }
+    const auto run=read(entry.absoluteFilePath());
+    const auto start=QDateTime::fromString(run.value("startUtc").toString(),Qt::ISODateWithMs);
+    if(!start.isValid() || start>now) { partial=true; continue; }
+    if(start>=cutoff && run.value("automaticRestart").toBool()) ++restarted;
+    if(id==session) {
+      uptime=start.secsTo(now);
+      started=run.value("startUtc").toString();
+      if(!run.value("observerLaunched").toBool()) partial=true;
+      continue;
+    }
+    const auto observed=read(file(id,"observer"));
+    const auto finish=read(file(id,"finish"));
+    const auto end=QDateTime::fromString(observed.value("exitUtc").toString(),Qt::ISODateWithMs);
+    if(!end.isValid() || end>now || end<start) {
+      if(finish.isEmpty()) partial=true;
+      continue;
+    }
+    if(end<cutoff) continue;
+    bool valid=false;
+    const auto code=observed.value("exitCode").toString().toUInt(&valid,16);
+    if(!valid) partial=true;
+    else if(code!=0 && finish.isEmpty()) ++abnormal;
+    const auto recovery=observed.value("recovery").toString();
+    if(recovery=="자동 재실행 요청 성공") ++requested;
+    if(recovery=="자동 재실행 요청 실패") { ++requested; ++failed; }
+  }
+  if(files.size()>=10 && files.at(9).lastModified()>=cutoff) partial=true;
+  return {{"uptime",double(uptime)},{"start",started},{"abnormal",abnormal},{"restarted",restarted},{"requested",requested},
+          {"failed",failed},{"partial",partial},{"storageError",!storageError.isEmpty() || started.isEmpty()}};
+}
+
 QString TerminationDiagnostics::directory() { return StdLocation::logDir() + "/termination-diagnostics"; }
 
 namespace {

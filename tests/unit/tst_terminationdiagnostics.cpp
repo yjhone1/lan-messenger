@@ -23,6 +23,31 @@ private slots:
     QCoreApplication::setOrganizationName("lmc-termination-tests");
     QCoreApplication::setApplicationName(QUuid::createUuid().toString(QUuid::WithoutBraces));
   }
+  void totalsUseObservedExitsAndActualStarts() {
+    const auto dir=TerminationDiagnostics::directory();
+    QVERIFY(QDir().mkpath(dir));
+    const auto now=QDateTime::currentDateTimeUtc();
+    QStringList created;
+    auto put=[&](char ch,const QString& part,const QJsonObject& data) {
+      const auto path=dir+"/"+QString(32,QChar(ch))+"."+part+".json";
+      QFile f(path);
+      QVERIFY(f.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+      created.append(path);
+      QVERIFY(f.write(QJsonDocument(data).toJson())>0);
+    };
+    const auto before=TerminationDiagnostics::stability();
+    for(char id:QByteArray("abc")) {
+      const int age=id=='c'?90000:600;
+      put(id,"start",{{"startUtc",now.addSecs(-age).toString(Qt::ISODateWithMs)},{"automaticRestart",id!='a'}});
+      put(id,"observer",{{"exitUtc",now.addSecs(10-age).toString(Qt::ISODateWithMs)},
+          {"exitCode","0xC0000005"},{"recovery",id=='b'?"":"자동 재실행 요청 실패"}});
+    }
+    put('b',"finish",{{"time",now.toString(Qt::ISODateWithMs)}});
+    const auto after=TerminationDiagnostics::stability();
+    for(const auto& path:created) QVERIFY(QFile::remove(path));
+    for(const auto& key:{"abnormal","requested","failed","restarted"})
+      QCOMPARE(after.value(key).toInt()-before.value(key).toInt(),1);
+  }
   void restartOnlyForCrashesAndBoundTheAttempts() {
     using TerminationDiagnostics::shouldRelaunch;
     QVERIFY(shouldRelaunch(0xC0000005u,false,false,0));
