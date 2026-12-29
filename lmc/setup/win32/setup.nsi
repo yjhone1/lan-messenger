@@ -57,7 +57,7 @@ SetCompressor /SOLID lzma
     !endif
   !endif
 
-  !define ProductUrl "https://github.com/yjhone1/lan-messenger"
+  !define ProductUrl "https://github.com/yjhone1/m-management"
   !define CompanyRegKey "SOFTWARE\${CompanyName}"
   !define AppRegKey "${CompanyRegKey}\${ProductName}"
   !define UninstKey "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${ProductName}"

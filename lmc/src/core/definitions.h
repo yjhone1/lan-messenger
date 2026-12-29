@@ -48,8 +48,8 @@
                         "always-active OpenSourceCapture, and Peer-Only Utility Tab with 11 AI Agent Process Blockers (including OpenCode)."
 #define IDA_COPYRIGHT "Copyright (C) 2010-2016 Qualia Digital Solutions."
 #define IDA_CONTACT "lanmsngr@gmail.com"
-#define IDA_DOMAIN "https://github.com/yjhone1/lan-messenger"
-#define IDA_UPDATE_URL "https://api.github.com/repos/yjhone1/lan-messenger/releases/latest"
+#define IDA_DOMAIN "https://github.com/yjhone1/m-management"
+#define IDA_UPDATE_URL "https://api.github.com/repos/yjhone1/m-management/releases/latest"
 
 #if defined Q_OS_WIN
 #define IDA_PLATFORM "Windows"
