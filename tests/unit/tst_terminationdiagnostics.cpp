@@ -14,6 +14,8 @@
 #include <windows.h>
 #endif
 #include "security/terminationdiagnostics.h"
+#include "security/resourcetrend.h"
+#include "security/crashdump.h"
 
 class TstTerminationDiagnostics : public QObject {
   Q_OBJECT
@@ -22,6 +24,33 @@ private slots:
     QStandardPaths::setTestModeEnabled(true);
     QCoreApplication::setOrganizationName("lmc-termination-tests");
     QCoreApplication::setApplicationName(QUuid::createUuid().toString(QUuid::WithoutBraces));
+  }
+  void resourceTrendUsesContiguousSamples() {
+    ResourceTrend trend;
+    for(int i=0;i<=30;++i) trend.add(i*10000,(100LL+2*i)*1048576,200+4*i);
+    const auto report=trend.report(300000);
+    QVERIFY(report.value("enough").toBool());
+    QVERIFY(report.value("handleGrowth").toBool());
+    QVERIFY(report.value("memoryGrowth").toBool());
+    QCOMPARE(report.value("handlesDelta").toInt(),120);
+    QVERIFY(trend.report(380000).isEmpty());
+    trend.add(380000,1000,50);
+    QVERIFY(!trend.report(380000).value("enough").toBool());
+    QCOMPARE(trend.report(380000).value("samples").toInt(),1);
+  }
+  void dumpMetadataExcludesOtherFilesAndContents() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QVERIFY(QDir(tmp.path()).mkdir("crashes"));
+    for(const auto& name:QStringList{"lmc-0123456789abcdef0123456789abcdef.dmp","unrelated.dmp"}) {
+      QFile f(tmp.filePath("crashes/"+name));
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("sentinel");
+    }
+    const auto meta=CrashDump::status(tmp.path());
+    QCOMPARE(meta.value("count").toInt(),1);
+    QVERIFY(!QJsonDocument(meta).toJson().contains("sentinel"));
+    QVERIFY(!QJsonDocument(meta).toJson().contains(".dmp"));
   }
   void totalsUseObservedExitsAndActualStarts() {
     const auto dir=TerminationDiagnostics::directory();

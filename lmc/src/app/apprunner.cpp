@@ -31,6 +31,7 @@
 #include <QMessageBox>
 #include <QLoggingCategory>
 #include "security/terminationdiagnostics.h"
+#include "security/crashdump.h"
 
 //	Define a unique application id. This is a combination of two GUIDs
 const QString appId = "93fab548-2cf5-4a1e-8758-a416a5ec2120-6fc5009f-84e8-4489-a444-7f934bcf9166";
@@ -126,6 +127,7 @@ int lmcRunApplication(int argc, char* argv[],
     return 0;
 
   initTrace(arguments);
+  CrashDump::install(TerminationDiagnostics::directory());
   TerminationDiagnostics::start();
   struct ExitRecord {
     int code = 0;

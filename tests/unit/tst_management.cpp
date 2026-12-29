@@ -48,6 +48,25 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void liveDiagnosticsRequireUnchangedPidAndMessageAck() {
+    QJsonObject report{{"pid",12},{"pidAfter",13},{"sameSession",true}};
+    const QJsonObject probe{{"observer",true},{"detected",true},{"restarted",true},{"eligible",true}};
+    QJsonObject data{{"ok",true},{"op","stability"},{"probe",probe},{"report",report},{"transport","verified"},{"rttMs",1}};
+    bool error=false;
+    auto cells=StabilityReport::liveCells(data,error);
+    QVERIFY(error);
+    QVERIFY(cells.at(6).contains("변경"));
+    report["pidAfter"]=12;
+    data["report"]=report;
+    data["rttMs"]=-1;
+    cells=StabilityReport::liveCells(data,error);
+    QVERIFY(error);
+    QCOMPARE(cells.at(7),QString("시간 초과"));
+    data["rttMs"]=0;
+    cells=StabilityReport::liveCells(data,error);
+    QVERIFY(!error);
+    QCOMPARE(cells.at(8),QString("0"));
+  }
   void liveBatchSeparatesTransportObserverAndRecovery() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     auto* live=dialog.findChild<QPushButton*>("runLiveStability");
@@ -68,7 +87,11 @@ private slots:
         {"abnormal",0},{"restarted",0},{"requested",0},{"failed",0},{"partial",false},
         {"storageError",false},{"primaryOk",true},{"backupOk",true},{"same",true}};
     QJsonObject probe{{"observer",true},{"detected",true},{"restarted",true},{"eligible",true}};
-    QJsonObject reply{{"ok",true},{"op","stability"},{"transport","verified"},{"report",report},{"probe",probe}};
+    auto measured=report;
+    measured["pid"]=123; measured["pidAfter"]=123; measured["sameSession"]=true;
+    measured["resources"]=QJsonObject{{"enough",true}};
+    measured["dump"]=QJsonObject{{"enabled",true},{"count",0}};
+    QJsonObject reply{{"ok",true},{"op","stability"},{"transport","verified"},{"report",measured},{"probe",probe},{"rttMs",14}};
     dialog.result("a",requests.at(0).at(1).toULongLong(),reply);
     probe["eligible"]=false;
     reply["probe"]=probe;
@@ -77,6 +100,11 @@ private slots:
     dialog.status("c",requests.at(2).at(1).toULongLong(),"응답 시간 초과");
     QTRY_VERIFY(run->isEnabled());
     QCOMPARE(table->columnCount(),int(StabilityReport::liveHeaders().size()));
+    QCOMPARE(table->item(0,2)->text(),QString("정상"));
+    QCOMPARE(table->item(0,23)->text(),QString("123 → 123 · 유지"));
+    QCOMPARE(table->item(0,24)->text(),QString("수신 확인"));
+    QCOMPARE(table->item(0,25)->text(),QString("14"));
+    QCOMPARE(table->item(2,2)->text(),QString("미확인"));
     QCOMPARE(table->item(0,17)->text(),QString("인증 왕복 성공"));
     QCOMPARE(table->item(0,19)->text(),QString("통과"));
     QCOMPARE(table->item(0,20)->text(),QString("통과"));

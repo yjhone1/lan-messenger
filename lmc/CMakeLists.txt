@@ -5,7 +5,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" _lmc_sub_ver LIMIT_COUNT 1)
     string(STRIP "${_lmc_sub_ver}" _lmc_sub_ver)
 else()
-    set(_lmc_sub_ver "1.4.0.41")
+    set(_lmc_sub_ver "1.4.0.42")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LmcVersion.cmake")
@@ -117,6 +117,7 @@ add_library(lmc_core STATIC
     src/security/admincredentials.h
     src/security/adminauth.cpp
     src/security/adminaudit.cpp
+    src/security/crashdump.cpp
     src/security/terminationdiagnostics.cpp
     src/security/utilitydialog.cpp
     src/security/cryptodiagnostics.cpp

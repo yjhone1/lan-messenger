@@ -367,6 +367,31 @@ private slots:
     };
     QVERIFY(announce(a,b)); QVERIFY(announce(b,a));
     QTRY_VERIFY_WITH_TIMEOUT(a.getUser(&b.localUser->id)!=nullptr && b.getUser(&a.localUser->id)!=nullptr,15000);
+    // Exercise the actual MT_Message and MT_Acknowledge socket path.
+    QSignalSpy acks(&a,&lmcMessaging::stabilityAck);
+    int displayed=0;
+    connect(&b,&lmcMessaging::messageReceived,&b,[&](MessageType type,QString*,XmlMessage*) {
+      if(type==MT_Message) ++displayed;
+    });
+    const auto token=b.armStabilityEcho(a.localUser->id);
+    const auto id=a.nextMessageId();
+    auto send=[&] {
+      XmlMessage testMessage;
+      testMessage.addData("stabilityecho",token);
+      testMessage.addData(XN_MESSAGE,"LMC-STABILITY-1");
+      a.sendMessage(MT_Message,&b.localUser->id,&testMessage);
+    };
+    send();
+    QTRY_COMPARE_WITH_TIMEOUT(acks.size(),1,4000);
+    QCOMPARE(acks.first().at(0).toString(),b.localUser->id);
+    QCOMPARE(acks.first().at(1).toString(),token);
+    QCOMPARE(acks.first().at(2).toLongLong(),id);
+    send();
+    XmlMessage chat;
+    chat.addData(XN_MESSAGE,"ordinary");
+    a.sendMessage(MT_Message,&b.localUser->id,&chat);
+    QTRY_COMPARE_WITH_TIMEOUT(displayed,1,4000);
+    QCOMPARE(acks.size(),1);
     // Simulate a lost roster entry while both transport sessions remain live.
     a.userList.clear();
     QVERIFY(a.visibleContacts().isEmpty());

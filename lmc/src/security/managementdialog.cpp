@@ -808,8 +808,9 @@ void ManagementDialog::startBatch(bool live) {
   m_stability->setHorizontalHeaderLabels(headers);
   if(live) {
     auto* header=m_stability->horizontalHeader();
-    for(int i=0;i<headers.size()-StabilityReport::headers().size();++i)
-      header->moveSection(header->visualIndex(StabilityReport::headers().size()+i),3+i);
+    int position=3;
+    for(int column:{17,24,25,23,18,19,20,21,26,27,28,29,30,31,22})
+      header->moveSection(header->visualIndex(column),position++);
   }
   const auto history=m_history.rows();
   for(auto it=history.begin();it!=history.end();++it) {
@@ -842,7 +843,7 @@ void ManagementDialog::advanceBatch() {
       continue;
     }
     m_stability->item(row,2)->setText(tr("점검 중"));
-    QTimer::singleShot(m_liveBatch?35000:18000,this,[this,id,token] {
+    QTimer::singleShot(m_liveBatch?40000:18000,this,[this,id,token] {
       if(!batchPending(id,token)) return;
       emit cancelInspection(id,token);
       finishRow(id,StabilityReport::timeoutResult());
@@ -870,7 +871,13 @@ void ManagementDialog::renderStability(int row,const QJsonObject& data) {
   if(m_liveBatch) {
     bool failed=false;
     cells+=StabilityReport::liveCells(data,failed);
-    if(failed && !error) cells[0]=tr("오류");
+    const auto report=data.value("report").toObject();
+    const auto resource=report.value("resources").toObject();
+    if(cells[0]==tr("조회 실패")) cells[0]=tr("미확인");
+    else if(error || failed) cells[0]=tr("오류");
+    else if(!resource.value("enough").toBool() || resource.value("memoryGrowth").toBool() ||
+            resource.value("handleGrowth").toBool() || !report.value("dump").toObject().value("enabled").toBool())
+      cells[0]=tr("주의");
     error=error || failed;
   }
   for(int i=0;i<cells.size();++i) {
@@ -909,7 +916,7 @@ void ManagementDialog::updateBatch() {
     if(!hide) ++visible;
   }
   const int pendingCount=m_batch.size()+m_queue.size();
-  m_progress->setText(tr("전체 %1 · 점검 완료 %2 · 오류(조회 실패 포함) %3 · 오프라인 %4 · 중지 %5 · 표시 %6")
+  m_progress->setText(tr("전체 %1 · 점검 완료 %2 · 오류(조회 미확인 포함) %3 · 오프라인 %4 · 중지 %5 · 표시 %6")
       .arg(total).arg(total-pendingCount-offline-stopped).arg(errors).arg(offline).arg(stopped).arg(visible));
   m_runBatch->setEnabled(!pendingCount && !m_expired);
   m_liveButton->setEnabled(!pendingCount && !m_expired);

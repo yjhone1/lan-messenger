@@ -12,25 +12,56 @@ inline QStringList headers() {
           "현재 실행 시작","실행 시간","재실행 요청","요청 실패","점검 시각","상세","마지막 비정상 종료(전체)","집계 시작","통계 기간"};
 }
 inline QStringList liveHeaders() {
-  return headers()+QStringList{"관리 통신","실행 중 감시","시험 종료 감지","시험 재실행","운영 자동 복구 조건","실동작 점검 상세"};
+  return headers()+QStringList{"관리 통신","실행 중 감시","시험 종료 감지","시험 재실행","운영 자동 복구 조건","실동작 점검 상세",
+    "PID 전후 · 세션","메시지 왕복","응답(ms)","전용 메모리 MiB (변화)","핸들 (변화)","관측 구간 · 표본","자원 추세","로컬 덤프","최근 덤프"};
+}
+inline QString signedDelta(double value,int decimals) {
+  return (value>0?QString("+"):QString())+QString::number(value,'f',decimals);
 }
 inline QStringList liveCells(const QJsonObject& data,bool& error) {
   const auto transport=data.value("transport").toString();
   const bool local=transport=="local";
   const bool received=local || transport=="verified";
   const auto p=data.value("probe").toObject();
+  const auto r=data.value("report").toObject();
   const bool valid=received && data.value("ok").toBool() && data.value("op")=="stability" && !p.isEmpty();
   const bool watching=valid && p.value("observer").toBool();
   const bool detected=watching && p.value("detected").toBool();
   const bool restarted=detected && p.value("restarted").toBool();
   const bool eligible=valid && p.value("eligible").toBool();
-  error=!restarted || !eligible;
+  const auto before=qint64(r.value("pid").toDouble()),after=qint64(r.value("pidAfter").toDouble());
+  const bool known=valid && before>0 && after>0 && r.value("sameSession").isBool();
+  const bool stable=known && before==after && r.value("sameSession").toBool();
+  const int ms=data.value("rttMs").toInt(-2);
+  const bool ack=!local && received && ms>=0;
+  const auto resource=r.value("resources").toObject(),dump=r.value("dump").toObject();
+  const bool sampled=!resource.isEmpty(), enough=resource.value("enough").toBool();
+  const bool growth=resource.value("memoryGrowth").toBool() || resource.value("handleGrowth").toBool();
+  const bool enabled=dump.value("enabled").toBool();
+  const auto latest=QDateTime::fromString(dump.value("latest").toString(),Qt::ISODateWithMs);
+  QStringList detail;
+  detail<< (valid?p.value("detail").toString().left(160):data.value("message").toString("실동작 결과 미수신").left(160));
+  if(valid && !stable) detail<<(known?"PID 또는 실행 세션 변경":"PID 비교 불가");
+  if(valid && !local && !ack) detail<<(ms==-1?"메시지 응답 시간 초과":"메시지 왕복 미확인");
+  if(valid && !enough) detail<<(sampled?"추세 표본 수집 중":"자원 측정 미확인");
+  if(growth) detail<<"자원 증가 · 누수 여부 추가 확인";
+  if(valid && !enabled) detail<<"덤프 수집 준비 미확인";
+  error=!restarted || !eligible || !stable || (!local && !ack);
+  const auto memory=sampled?QString("%1 (%2)").arg(resource.value("bytes").toDouble()/1048576,0,'f',1)
+      .arg(signedDelta(resource.value("bytesDelta").toDouble()/1048576,1)):QString("—");
+  const auto handles=sampled?QString("%1 (%2)").arg(resource.value("handles").toInt())
+      .arg(signedDelta(resource.value("handlesDelta").toDouble(),0)):QString("—");
   return {local?"로컬 · 통신 제외":received?"인증 왕복 성공":"미확인",
           !valid?"미확인":watching?"응답 확인":"응답 없음",
           !watching?"미확인":detected?"통과":"실패",
           !detected?"미확인":restarted?"통과":"실패",
           !valid || !p.contains("eligible")?"미확인":eligible?"충족":"제한",
-          valid?p.value("detail").toString().left(160):data.value("message").toString("실동작 결과 미수신").left(160)};
+          detail.join(" · "),known?QString("%1 → %2 · %3").arg(before).arg(after).arg(stable?"유지":"변경"):QString("미확인"),
+          local?"로컬 제외":ack?"수신 확인":ms==-1?"시간 초과":"미확인",ack?QString::number(ms):QString("—"),
+          memory,handles,sampled?QString("%1초 · %2개").arg(resource.value("seconds").toInt()).arg(resource.value("samples").toInt()):QString("—"),
+          !sampled?"미확인":!enough?"수집 중":growth?"증가 주의":"기준 이내",
+          dump.isEmpty()?QString("미확인"):QString("%1 · %2건").arg(enabled?"준비":"사용 불가").arg(dump.value("count").toInt()),
+          latest.isValid()?latest.toLocalTime().toString("yyyy-MM-dd HH:mm:ss"):QString("—")};
 }
 inline QString localTime(const QDateTime& time) {
   return time.toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
