@@ -1,0 +1,50 @@
+name: About version check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-about:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency: about-${{ github.repository }}
+    steps:
+      - name: Verify About write access without changing the version
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ABOUT_UPDATE_TOKEN: ${{ secrets.ABOUT_UPDATE_TOKEN }}
+        with:
+          script: |
+            const token = process.env.ABOUT_UPDATE_TOKEN;
+            if (!token) return core.setFailed('ABOUT_UPDATE_TOKEN is missing.');
+            const repo = context.repo;
+            const api = github.rest.repos;
+            const {data: release} = await api.getLatestRelease(repo);
+            const tag = release.tag_name;
+            if (!/^v\d+\.\d+\.\d+\.\d+$/.test(tag) || release.draft || release.prerelease)
+              return core.setFailed('Expected a published stable version.');
+            const required = ['win-setup.exe', 'win32.exe', 'win64.exe'].map(s => 'lmc-' + tag.slice(1) + '-' + s)
+              .concat(['lan-messenger-windows-x64.zip', 'lan-messenger-windows-x86.zip']);
+            if (!required.every(name => release.assets.some(a => a.name === name && a.state === 'uploaded' && a.size > 0)))
+              return core.setFailed('Latest is missing required files.');
+            const matches = async () => {
+              const {data: latest} = await api.getLatestRelease(repo);
+              return latest.id === release.id && latest.tag_name === tag && (await api.get(repo)).data.description === tag;
+            };
+            if (!await matches()) return core.setFailed('About or Latest differs. No write attempted.');
+            const response = await fetch('https://api.github.com/repos/' + repo.owner + '/' + repo.repo, {
+              method: 'PATCH', redirect: 'error',
+              headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+              body: JSON.stringify({description: tag})
+            });
+            if (response.status !== 200)
+              return core.setFailed('About write failed: HTTP ' + response.status + '. Check ABOUT_UPDATE_TOKEN.');
+            if ((await response.json()).description !== tag || !await matches())
+              return core.setFailed('About or Latest changed during verification.');
+            const result = 'About PATCH HTTP 200 verified for ' + tag + ' (5 release files checked).';
+            core.info(result);
+            await core.summary.addRaw(result).write();
