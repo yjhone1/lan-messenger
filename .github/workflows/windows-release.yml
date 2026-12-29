@@ -656,6 +656,63 @@ jobs:
           prerelease: false
           make_latest: true
 
+  sync-about:
+    name: Sync About with published release
+    needs: [build-win64, package-universal]
+    if: >-
+      needs.package-universal.result == 'success' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      contents: read
+    concurrency: about-${{ github.repository }}
+    steps:
+      # Keep the admin credential isolated from checkout, builds and cleanup.
+      - name: Verify Latest and update description only
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RELEASE_VERSION: ${{ needs.build-win64.outputs.version }}
+          ABOUT_UPDATE_TOKEN: ${{ secrets.ABOUT_UPDATE_TOKEN }}
+        with:
+          retries: 3
+          script: |
+            const version = process.env.RELEASE_VERSION;
+            const tag = 'v' + version;
+            const repo = context.repo;
+            const api = github.rest.repos;
+            const sync = async () => {
+              if (!/^\d+\.\d+\.\d+\.\d+$/.test(version) ||
+                  (context.ref.startsWith('refs/tags/') && context.ref !== 'refs/tags/' + tag))
+                return core.warning('About unchanged: invalid release version or ref.');
+              const required = ['win-setup.exe', 'win32.exe', 'win64.exe'].map(s => 'lmc-' + version + '-' + s)
+                .concat(['lan-messenger-windows-x64.zip', 'lan-messenger-windows-x86.zip']);
+              const {data: release} = await api.getLatestRelease(repo);
+              if (release.tag_name !== tag || release.draft !== false || release.prerelease !== false ||
+                  release.target_commitish !== context.sha ||
+                  !required.every(name => release.assets.some(a => a.name === name && a.state === 'uploaded' && a.size > 0)))
+                return core.warning('About unchanged: Latest or its files do not match this deployment.');
+              if ((await api.get(repo)).data.description !== tag) {
+                const token = process.env.ABOUT_UPDATE_TOKEN;
+                if (!token) return core.warning('About unchanged: ABOUT_UPDATE_TOKEN is missing.');
+                if ((await api.getLatestRelease(repo)).data.id !== release.id)
+                  return core.warning('About unchanged: Latest changed during verification.');
+                const response = await fetch('https://api.github.com/repos/' + repo.owner + '/' + repo.repo, {
+                  method: 'PATCH', redirect: 'error',
+                  headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+                  body: JSON.stringify({description: tag})
+                });
+                if (!response.ok) return core.warning('About update failed: HTTP ' + response.status + '. Check ABOUT_UPDATE_TOKEN.');
+              }
+              const {data: latest} = await api.getLatestRelease(repo);
+              if (latest.id !== release.id || latest.tag_name !== tag || (await api.get(repo)).data.description !== tag)
+                return core.warning('About and Latest could not be verified. Check the repository.');
+              core.info('About matches Latest: ' + tag);
+            };
+            try { await sync(); } catch { core.warning('About verification failed. Check GitHub API availability and permissions.'); }
+
   cleanup-old-runs:
     name: Clean earlier Actions runs after release
     needs: [build-win64, build-win32, package-universal]
