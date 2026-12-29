@@ -24,6 +24,15 @@
 
 #include "core/trace.h"
 #include "messaging.h"
+#include <QUuid>
+
+// Only a successful authenticated inspection can arm a one-use chat acknowledgement.
+QString lmcMessaging::armStabilityEcho(const QString& peer) {
+  echoPeer=peer;
+  echoToken=QUuid::createUuid().toString(QUuid::Id128);
+  echoExpiry=QDeadlineTimer(8000);
+  return echoToken;
+}
 
 //	A broadcast is to be sent
 void lmcMessaging::sendBroadcast(MessageType type, XmlMessage* pMessage) {
@@ -227,7 +236,7 @@ void lmcMessaging::prepareMessage(MessageType type, qint64 msgId, bool retry, QS
       break;
     }
     //	add message to pending list
-    if(!retry)
+    if(!retry && pMessage->data("stabilityecho").isEmpty())
       addPendingMsg(msgId, MT_Message, lpszUserId, pMessage);
     break;
   case MT_GroupMessage:
@@ -335,8 +344,13 @@ void lmcMessaging::processMessage(MessageHeader* pHeader, XmlMessage* pMessage) 
     updateUser(pHeader->type, pHeader->userId, data);
     break;
   case MT_Message:
-    //	add message to received message list
-    if(addReceivedMsg(pHeader->id, pHeader->userId)) {
+    if(!pMessage->data("stabilityecho").isEmpty()) {
+      if(echoPeer!=pHeader->userId || echoExpiry.hasExpired() ||
+         echoToken!=pMessage->data("stabilityecho") || pMessage->data(XN_MESSAGE)!="LMC-STABILITY-1") break;
+      reply.addData("stabilityecho",echoToken);
+      echoToken.clear();
+      echoPeer.clear();
+    } else if(addReceivedMsg(pHeader->id, pHeader->userId)) {
       emit messageReceived(pHeader->type, &pHeader->userId, pMessage);
     }
     //	send an acknowledgement
@@ -389,7 +403,11 @@ void lmcMessaging::processMessage(MessageHeader* pHeader, XmlMessage* pMessage) 
   case MT_Acknowledge:
     //	remove message from pending list
     msgId = pMessage->data(XN_MESSAGEID);
-    removePendingMsg(msgId.toLongLong());
+    if(!pMessage->data("stabilityecho").isEmpty()) {
+      bool ok=false;
+      const auto id=msgId.toLongLong(&ok);
+      if(ok) emit stabilityAck(pHeader->userId,pMessage->data("stabilityecho"),id);
+    } else removePendingMsg(msgId.toLongLong());
     break;
   case MT_File:
   case MT_Avatar:

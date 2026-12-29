@@ -112,7 +112,7 @@ QJsonObject AdminAuth::challenge(const QString& requester, const QString& target
   const QString id = QString::fromLatin1(nonce.toHex());
   m_pending[id] = {requester, target, action, now + 30000, setting("Security/AdminVerifier")};
   // Successful requests can follow each other within one authenticated console session.
-  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"stability-probe-v1","stability-v1","agent-scan-v1","managed-credentials-v1","remote-consent-v1"}}};
+  return {{"nonce", id}, {"salt", QString::fromLatin1(setting("Security/AdminSalt").toHex())}, {"action", action}, {"authorization", "password-source212-v1"}, {"features",QJsonArray{"stability-echo-v1","stability-probe-v1","stability-v1","agent-scan-v1","managed-credentials-v1","remote-consent-v1"}}};
 }
 
 bool AdminAuth::currentVerifier(const QByteArray& key) {

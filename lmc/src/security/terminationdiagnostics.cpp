@@ -2,6 +2,8 @@
 #include <QCryptographicHash>
 #include "terminationdiagnostics.h"
 #include "stabilityhistory.h"
+#include "resourcetrend.h"
+#include "crashdump.h"
 #include "core/stdlocation.h"
 #include "core/trace.h"
 #include <QApplication>
@@ -35,6 +37,7 @@ QString session;
 QJsonArray activities;
 QTimer* timer = nullptr;
 QString storageError;
+ResourceTrend trend;
 QString utc() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs); }
 QString file(const QString& id, const QString& part) { return TerminationDiagnostics::directory() + "/" + id + "." + part + ".json"; }
 QJsonObject read(const QString& path) {
@@ -75,6 +78,8 @@ void sample() {
   }
   DWORD handles;
   if(GetProcessHandleCount(GetCurrentProcess(), &handles)) object["handles"] = double(handles);
+  trend.add(QDateTime::currentMSecsSinceEpoch(),qint64(object.value("privateBytes").toDouble(-1)),
+            qint64(object.value("handles").toDouble(-1)));
 #endif
   if(qobject_cast<QApplication*>(QCoreApplication::instance())) {
     int visibleWindows = 0, visibleTrays = 0;
@@ -246,6 +251,9 @@ QJsonObject TerminationDiagnostics::stability() {
   result["periods"]=periods;
   result["lastExit"]=history.lastExit();
   result["since"]=history.firstStart();
+  result["pid"]=double(QCoreApplication::applicationPid());
+  result["resources"]=trend.report(now.toMSecsSinceEpoch());
+  result["dump"]=CrashDump::status(directory());
   result["uptime"]=double(uptime);
   result["start"]=started;
   result["storageError"]=!valid || !storageError.isEmpty() || started.isEmpty();
@@ -354,6 +362,7 @@ void TerminationDiagnostics::start(bool launchObserver) {
   remoteHistory = {};
   session = QUuid::createUuid().toString(QUuid::WithoutBraces).remove('-');
   storageError.clear();
+  trend=ResourceTrend();
   activities = {};
   QDir().mkpath(directory());
   retainSessions();

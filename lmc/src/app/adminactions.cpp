@@ -5,6 +5,8 @@
 #include "security/agentadministration.h"
 #include "security/cryptodiagnostics.h"
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QRegularExpression>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -200,7 +202,7 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       return;
     }
     if(m_management)m_management->authenticationProgress(*peer,tr("인증 준비 완료 → 비밀번호 증명 검증 및 조회 응답 대기 중"));
-    const auto feature=pending.command.value("probe").toBool()?"stability-probe-v1":"stability-v1";
+    const auto feature=pending.command.value("probe").toBool()?"stability-echo-v1":"stability-v1";
     if(pending.command.value("op")=="stability" && !challenge.value("features").toArray().contains(feature)) {
       const auto action=pending.action;
       const auto generation=pending.command.value("viewGeneration").toString().toULongLong();
@@ -327,6 +329,39 @@ void lmcCore::processAdminMessage(MessageType type, QString* peer, XmlMessage* m
       else if(m_management) {
         auto result=snapshot;
         if(pending.command.value("op")=="stability") result["transport"]="verified";
+        // Measure only chat send -> acknowledgement, excluding login and the observer delay.
+        const auto token=result.take("echoToken").toString();
+        if(pending.command.value("op")=="stability" && pending.command.value("probe").toBool() &&
+           result.value("ok").toBool() && QRegularExpression("^[a-f0-9]{32}$").match(token).hasMatch() &&
+           allowedRemotePeer(*peer) && AdminViewSession::isDesignatedPc()) {
+          const auto target=*peer;
+          auto* timeout=new QTimer(m_management.data());
+          timeout->setSingleShot(true);
+          const auto id=pMessaging->nextMessageId();
+          QElapsedTimer elapsed;
+          elapsed.start();
+          auto complete=[this,timeout,target,generation,result](int ms) mutable {
+            timeout->stop();
+            timeout->deleteLater();
+            if(!m_management || !m_management->pending(target,generation) ||
+               !AdminViewSession::isDesignatedPc()) return;
+            result["rttMs"]=ms;
+            m_management->result(target,generation,result);
+          };
+          connect(timeout,&QTimer::timeout,timeout,[complete]() mutable { complete(-1); });
+          connect(pMessaging,&lmcMessaging::stabilityAck,timeout,
+              [this,complete,timeout,elapsed,target,token,id](const QString& from,const QString& echo,qint64 number) mutable {
+            if(timeout->isActive() && from==target && token==echo && number==id && allowedRemotePeer(from))
+              complete(elapsed.elapsed()<4000?int(elapsed.elapsed()):-1);
+          });
+          timeout->start(4000);
+          XmlMessage probe;
+          probe.addData("stabilityecho",token);
+          probe.addData(XN_MESSAGE,"LMC-STABILITY-1");
+          QString recipient=target;
+          pMessaging->sendMessage(MT_Message,&recipient,&probe);
+          return;
+        }
         m_management->result(*peer,generation,result);
       }
       return;

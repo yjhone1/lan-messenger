@@ -203,7 +203,7 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
   m_managementBusy = true;
   const auto localAddress = pMessaging->connectedLocalAddress(peer), peerAddress = pMessaging->connectedPeerAddress(peer);
   auto* watcher = new QFutureWatcher<QJsonObject>(this);
-  connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, peer, local, controller, command, op, reply, key, self, peerAddress] {
+  connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, peer, local, controller, command, op, reply, key, self, peerAddress, commandSession=workerContext.value("session").toString()] {
     m_managementBusy = false;
     QScopedValueRollback<bool> busy(m_managementBusy, true);
     auto data = watcher->result();
@@ -216,6 +216,13 @@ void lmcCore::handleManagement(const QString& peer, const QString& action, const
       AdminAudit::record("management", "revoked-during-work", "actor=" + controller.left(16) + " op=" + op + " result=" + data.value("message").toString());
       reply(key, {{"ok", false}, {"message", tr("처리 중 관리 PC의 내부망 연결 조건이 변경되었습니다. 작업이 이미 실행되었을 수 있으므로 대상 PC 이력을 확인하십시오.")}});
       return;
+    }
+    if(op=="stability" && data.value("ok").toBool()) {
+      auto report=data.value("report").toObject();
+      report["pidAfter"]=double(QCoreApplication::applicationPid());
+      report["sameSession"]=TerminationDiagnostics::observerSession()==commandSession;
+      data["report"]=report;
+      if(!self) data["echoToken"]=pMessaging->armStabilityEcho(peer);
     }
     const auto staged = data.take("stagedPath").toString();
     QString launch;

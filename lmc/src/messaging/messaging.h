@@ -26,6 +26,7 @@
 #define MESSAGING_H
 
 #include <QObject>
+#include <QDeadlineTimer>
 #include <QTimer>
 #include "core/shared.h"
 #include "message.h"
@@ -152,6 +153,8 @@ public:
   User* getUser(QString* lpszUserId);
   bool isPeerReady(QString* lpszUserId);
   void sendBroadcast(MessageType type, XmlMessage* pMessage);
+  QString armStabilityEcho(const QString& peer);
+  qint64 nextMessageId() const { return msgId; }
   void sendMessage(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void sendWebMessage(MessageType type, XmlMessage* pMessage);
   void settingsChanged(void);
@@ -169,6 +172,7 @@ public:
   QList<Group> groupList;
 
 signals:
+  void stabilityAck(const QString& peer,const QString& token,qint64 id);
   void messageReceived(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void connectionStateChanged(void);
   void portNotice(const QString& message, bool recovered);
@@ -185,6 +189,8 @@ private slots:
   void timer_timeout(void);
 
 private:
+  QString echoPeer,echoToken;
+  QDeadlineTimer echoExpiry;
   QString createUserId(QString* lpszAddress, QString* lpszUserName);
   QString getUserName(void);
   void loadGroups(void);
