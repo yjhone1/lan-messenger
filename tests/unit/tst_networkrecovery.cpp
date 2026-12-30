@@ -341,6 +341,32 @@ private slots:
     QCOMPARE(departures,1);
     QVERIFY(messenger.userList.isEmpty());
   }
+  void partialDiscoveryBoundsRetriesAndCoalescesBroadcasts() {
+    PartialDiscovery policy;
+    const QSet<QString> missing{"b","c","d"}, active{"b"};
+    policy.announced(0);
+    QVERIFY(policy.poll(0,missing,active).direct.isEmpty());
+    const auto first=policy.poll(2000,missing,active);
+    QVERIFY(first.direct==active && !first.announce);
+    QVERIFY(policy.poll(11999,missing,active).direct.isEmpty());
+    QVERIFY(policy.poll(12000,missing,active).direct==active);
+    QVERIFY(!policy.poll(29999,missing,active).announce);
+    const auto shared=policy.poll(30000,missing,active);
+    QVERIFY(shared.announce && shared.direct.isEmpty());
+    QVERIFY(!policy.poll(89999,missing,active).announce);
+    QVERIFY(policy.poll(90000,missing,active).announce);
+    const auto exhausted=policy.poll(180000,missing,active);
+    QVERIFY(!exhausted.announce && exhausted.direct.isEmpty());
+    policy.found("b");
+    policy.poll(181000,missing,active);
+    QVERIFY(policy.poll(183000,missing,active).direct==active);
+    const QSet<QString> nowConnected{"b","c"};
+    policy.poll(184000,missing,nowConnected);
+    QVERIFY(policy.poll(186000,missing,nowConnected).direct==QSet<QString>{"c"});
+    policy.poll(187000,{},{});
+    const auto recovered=policy.poll(300000,{},{});
+    QVERIFY(recovered.direct.isEmpty() && !recovered.announce);
+  }
   void contactListsPopulateAfterLegacyDiscovery() {
     lmcSettings settings;
     settings.setValue(IDS_PROTOCOLMODE,"Legacy v1.0");
@@ -441,6 +467,27 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(restored.visibleContacts().size(),1,15000);
     QVERIFY(restored.offlineContacts().isEmpty());
     QCOMPARE(restored.visibleContacts().first().group,QString("new"));
+    // Two live sessions. Lose one contact without disconnecting either stream.
+    lmcMessaging c;
+    QVERIFY(setup(c,"c-legacy-fixture"));
+    QVERIFY(announce(restored,c)); QVERIFY(announce(c,restored));
+    QTRY_COMPARE_WITH_TIMEOUT(restored.visibleContacts().size(),2,15000);
+    QTest::qWait(2000); // Let startup announcements finish.
+    auto* network=restored.findChild<lmcNetwork*>();
+    QSignalSpy lost(network,&lmcNetwork::connectionLost);
+    QVERIFY(lost.isValid());
+    for(int i=restored.userList.size()-1;i>=0;--i)
+      if(restored.userList.at(i).id==b.localUser->id) restored.userList.removeAt(i);
+    QCOMPARE(restored.visibleContacts().size(),1);
+    QVERIFY(restored.isPeerReady(&c.localUser->id));
+    QTRY_COMPARE_WITH_TIMEOUT(restored.visibleContacts().size(),2,10000);
+    QVERIFY(restored.isPeerReady(&b.localUser->id));
+    QVERIFY(restored.isPeerReady(&c.localUser->id));
+    QCOMPARE(restored.getUser(&b.localUser->id)->group,QString("new"));
+    QCOMPARE(lost.count(),0);
+    c.stop();
+    QTRY_COMPARE_WITH_TIMEOUT(restored.visibleContacts().size(),1,6000);
+    QVERIFY(restored.isPeerReady(&b.localUser->id));
     b.stop();
     restored.stop();
   }

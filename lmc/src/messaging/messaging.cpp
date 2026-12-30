@@ -96,6 +96,9 @@ void lmcMessaging::init(XmlMessage* pInitParams) {
 
 void lmcMessaging::start(void) {
   lmcTrace::write("Messaging started");
+  discoveryClock.start();
+  partialDiscovery=PartialDiscovery{};
+  nextPartialCheck=2000;
   pNetwork->start();
   bootNetwork=isConnected() && canReceive()?"시작 시 통신 준비 완료":"시작 시 연결 대기 · 자동 재시도 중";
 
@@ -147,6 +150,7 @@ void lmcMessaging::update(void) {
 }
 
 void lmcMessaging::stop(void) {
+  discoveryClock.invalidate();
   sendBroadcast(MT_Depart, NULL);
   pNetwork->stop();
 
@@ -285,6 +289,36 @@ void lmcMessaging::network_connectionStateChanged(void) {
 void lmcMessaging::timer_timeout(void) {
   //	check if any pending message has timed out
   checkPendingMsg();
+  if(discoveryClock.isValid() && discoveryClock.elapsed()>=nextPartialCheck) {
+    nextPartialCheck=discoveryClock.elapsed()+1800;
+    recoverPartialContacts();
+  }
+}
+
+void lmcMessaging::recoverPartialContacts() {
+  if(!isConnected() || m_searchPending) return;
+  QSet<QString> visible;
+  for(const auto& user:visibleContacts()) visible.insert(user.id);
+  if(visible.isEmpty()) {
+    // Empty rosters already have a separate network-readiness and retry policy.
+    partialDiscovery.poll(discoveryClock.elapsed(),{},{});
+    return;
+  }
+  QSet<QString> missing,connected;
+  for(auto it=rememberedNames.cbegin();it!=rememberedNames.cend();++it)
+    if(it.key()!=localUser->id && !visible.contains(it.key())) missing.insert(it.key());
+  for(auto id:pNetwork->peerIds()) {
+    if(id==localUser->id || visible.contains(id) || !pNetwork->canSendTo(&id)) continue;
+    missing.insert(id);
+    connected.insert(id);
+  }
+  const auto requests=partialDiscovery.poll(discoveryClock.elapsed(),missing,connected);
+  for(auto id:requests.direct) {
+    if(!pNetwork->canSendTo(&id)) continue;
+    auto address=pNetwork->connectedPeerAddress(id).toString();
+    sendUserData(MT_UserData,QO_Get,&id,&address);
+  }
+  if(requests.announce) sendBroadcast(MT_Announce,nullptr);
 }
 
 QString lmcMessaging::createUserId(QString* lpszAddress, QString* lpszUserName) {
@@ -324,6 +358,7 @@ void lmcMessaging::rememberOnline(const User& user) {
   if(forgetOnExit || user.id.isEmpty() || user.id==localUser->id || user.name.trimmed().isEmpty()) return;
   const int index=Helper::statusIndexFromCode(user.status);
   if(index>=0 && statusType[index]==StatusTypeOffline) return;
+  partialDiscovery.found(user.id);
   if(rememberedNames.value(user.id)==user.name) return;
   rememberedNames[user.id]=user.name;
   if(!rosterFlush.isActive()) rosterFlush.start(500);

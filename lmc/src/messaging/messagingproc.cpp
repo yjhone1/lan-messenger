@@ -191,6 +191,7 @@ void lmcMessaging::prepareBroadcast(MessageType type, XmlMessage* pMessage) {
   if(pMessage)
     message = pMessage->clone();
   if(type == MT_Announce) {
+    if(discoveryClock.isValid()) partialDiscovery.announced(discoveryClock.elapsed());
     int tcpPort = pNetwork->tcpServerPort();
     if(tcpPort > 0)
       message.addData(XN_TCPPORT, QString::number(tcpPort));

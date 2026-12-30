@@ -27,6 +27,8 @@
 
 #include <QObject>
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
+#include "partialdiscovery.h"
 #include <QTimer>
 #include "core/shared.h"
 #include "message.h"
@@ -240,6 +242,10 @@ private:
   bool forgetOnExit=false;
   void rememberOnline(const User& user);
   void announceAndRequestMissing();
+  void recoverPartialContacts();
+  PartialDiscovery partialDiscovery;
+  QElapsedTimer discoveryClock;
+  qint64 nextPartialCheck=0;
   bool m_searchPending = false;
   bool m_discoveryScheduled = false;
   QMap<QString, QString> userGroupMap;
