@@ -17,6 +17,7 @@ function Confirm-Version($version) {
     $meta=(Get-Item $exe).VersionInfo
     $actual="$($meta.FileMajorPart).$($meta.FileMinorPart).$($meta.FileBuildPart).$($meta.FilePrivatePart)"
     $reg=Get-ItemProperty $key
+    Write-Host "Check $version actual=$actual registry=$($reg.DisplayVersion) hash=$((Get-FileHash $exe).Hash)"
     if ($actual -ne $version -or $reg.DisplayVersion -ne $version -or $reg.InstallLocation -ne $dir) { throw "Version/path mismatch: $actual $($reg.DisplayVersion)" }
     Write-Host "PASS binary and registry $actual ($bits bit)"
 }
@@ -115,9 +116,23 @@ Copy-Item $group "$group.bak" -Force
 $running=Start-Client
 Confirm-Groups
 $before=Get-RuleSnapshot $exe
-Write-Host 'Updating running 45 using the published universal installer'
+if ($env:APP_STATE -eq 'closed') {
+    Invoke-Checked $exe '/silent /term /quit'
+    if (!$running.WaitForExit(15000)) { throw '45 still running' }
+    Start-Sleep 10
+}
+Write-Host "UPGRADE $env:APP_STATE"
+Get-Process lmc -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Before: $($_.Id)" }
 Invoke-Checked $new '/S'
 if (!$running.WaitForExit(15000)) { throw '45 still running' }
+Start-Sleep 5
+Get-Process lmc -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "After: $($_.Id)" }
+Write-Host "Firewall unchanged: $((Get-RuleSnapshot $exe) -eq $before)"
+Confirm-Groups
+Write-Host "Hash changed: $((Get-FileHash $exe).Hash -ne $original)"
+$dup=Join-Path $env:RUNNER_TEMP 'version-copy.exe'
+Copy-Item $exe $dup
+Write-Host "Copy version: $((Get-Item $dup).VersionInfo.FileVersion)"
 Confirm-Version '1.4.0.46'
 if ((Get-FileHash $exe).Hash -eq $original) { throw 'Binary unchanged' }
 if ((Get-RuleSnapshot $exe) -ne $before) { throw 'Firewall rules changed during upgrade' }

@@ -10,6 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         bits: [32,64]
+        state: [running, closed]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -20,5 +21,6 @@ jobs:
         shell: pwsh
         env:
           LMC_RUNNER: ${{ runner.environment }}
+          APP_STATE: ${{ matrix.state }}
           BITS: ${{ matrix.bits }}
         run: ./tools/ci/verify-published-upgrade.ps1
