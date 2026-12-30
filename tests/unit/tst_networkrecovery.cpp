@@ -341,6 +341,21 @@ private slots:
     QCOMPARE(departures,1);
     QVERIFY(messenger.userList.isEmpty());
   }
+  void discoveryContinuesAfterDelayedPermissionWithoutKnownMissingPeers() {
+    PartialDiscovery policy;
+    policy.announced(1000);
+    QVERIFY(!policy.refreshDue(60999));
+    QVERIFY(policy.refreshDue(61000));
+    policy.announced(61000);
+    QVERIFY(!policy.refreshDue(61001));
+    policy.announced(110000); // manual or periodic refresh
+    QVERIFY(!policy.refreshDue(121000));
+    QVERIFY(policy.refreshDue(170000));
+    policy.poll(170001,{"lost"},{});
+    QVERIFY(policy.poll(185001,{"lost"},{}).announce);
+    QVERIFY(!policy.refreshDue(245000));
+    QVERIFY(policy.refreshDue(245001));
+  }
   void partialDiscoveryBoundsRetriesAndCoalescesBroadcasts() {
     PartialDiscovery policy;
     const QSet<QString> missing{"b","c","d"}, active{"b"};

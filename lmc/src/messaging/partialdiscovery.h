@@ -13,7 +13,11 @@ public:
   };
 
   void found(const QString& id) { pending.remove(id); }
-  void announced(qint64 now) { nextAnnouncement=now+30000; }
+  void announced(qint64 now) { lastAnnouncement=now; }
+
+  // A peer behind a temporarily closed firewall may have no local history.
+  // Share the interval with normal, manual and partial discovery broadcasts.
+  bool refreshDue(qint64 now) const { return now-lastAnnouncement>=60000; }
 
   Requests poll(qint64 now,const QSet<QString>& missing,const QSet<QString>& connected) {
     Requests requests;
@@ -28,7 +32,7 @@ public:
         retry=Retry{direct,0,now+(direct?2000:15000)};
       if(retry.sent>=2 || now<retry.due) continue;
       if(direct) requests.direct.insert(id);
-      else if(now>=nextAnnouncement) requests.announce=true;
+      else if(now-lastAnnouncement>=30000) requests.announce=true;
       else continue;
       ++retry.sent;
       retry.due=now+(direct?10000:60000);
@@ -39,5 +43,5 @@ public:
 private:
   struct Retry { bool direct=false; int sent=0; qint64 due=-1; };
   QHash<QString,Retry> pending;
-  qint64 nextAnnouncement=0;
+  qint64 lastAnnouncement=-30000;
 };
