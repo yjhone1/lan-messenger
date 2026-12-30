@@ -22,10 +22,10 @@ SetCompressor /SOLID lzma
   !define ProductName "LAN Messenger"
   !define CompanyName "LAN Messenger"
   !ifndef ProductVersion
-    !define ProductVersion "1.4.0.46"
+    !define ProductVersion "1.4.0.47"
   !endif
   !ifndef InstallerVersion
-    !define InstallerVersion "1.4.0.46"
+    !define InstallerVersion "1.4.0.47"
   !endif
   !ifndef UniversalBuild
     !define UniversalBuild 0
@@ -82,6 +82,7 @@ SetCompressor /SOLID lzma
   RequestExecutionLevel admin
 
   ;Show details in the installation/uninstallation pages by default
+  AllowSkipFiles off
   ShowInstDetails show
   ShowUninstDetails show
 
@@ -299,6 +300,17 @@ Section
   !endif
   File "..\..\src\resources\text\license.txt"
 
+  ; Do not update either registry version until the installed image matches.
+  ClearErrors
+  ${GetFileVersion} "$INSTDIR\${AppExec}" $0
+  ${If} ${Errors}
+  ${OrIf} $0 != "${InstallerVersion}"
+    DetailPrint "실행 파일 버전 불일치 ($0 / ${InstallerVersion})"
+    MessageBox MB_OK|MB_ICONSTOP "메신저 실행 파일 교체를 확인하지 못했습니다. 설치를 중단합니다." /SD IDOK
+    SetErrorLevel 3
+    Abort
+  ${EndIf}
+
   ;Create directories in user's Application Data folder
   CreateDirectory "${AppDataDir}\cache"
   CreateDirectory "${AppDataDir}\lang"
@@ -354,6 +366,17 @@ Section
   WriteRegStr HKLM "${UninstKey}" "URLUpdateInfo" "${ProductUrl}"
   WriteRegDWORD HKLM "${UninstKey}" "NoModify" 1
   WriteRegDWORD HKLM "${UninstKey}" "NoRepair" 1
+
+  ClearErrors
+  ReadRegStr $0 HKLM "${AppRegKey}" "Version"
+  ReadRegStr $1 HKLM "${UninstKey}" "DisplayVersion"
+  ${If} ${Errors}
+  ${OrIf} $0 != "${ProductVersion}"
+  ${OrIf} $1 != "${ProductVersion}"
+    MessageBox MB_OK|MB_ICONSTOP "메신저 설치 버전 등록을 확인하지 못했습니다." /SD IDOK
+    SetErrorLevel 4
+    Abort
+  ${EndIf}
 
   ${If} $UpgradeDir == ""
     !insertmacro PrivateFirewallRule install TCP
@@ -591,7 +614,7 @@ SectionEnd
     ExecWait '"$INSTDIR\${AppExec}" /inst' $0
     IfErrors CannotClose
     ${If} $0 == 0
-      Return
+      Goto WaitForImage
     ${EndIf}
     MessageBox MB_OKCANCEL|MB_ICONQUESTION "업데이트를 위해 메신저를 정상 종료합니다. 계속하시겠습니까?" /SD IDOK IDOK CloseRunning
     Abort
@@ -606,11 +629,26 @@ SectionEnd
     ExecWait '"$INSTDIR\${AppExec}" /inst' $0
     IfErrors CannotClose
     ${If} $0 == 0
-      Return
+      Goto WaitForImage
     ${EndIf}
     IntOp $1 $1 - 1
     IntCmp $1 0 CannotClose WaitForExit WaitForExit
+    ; /inst only reports the main instance. Its observer can still be
+    ; executing this image. OPEN_EXISTING probes write access without truncation.
+    WaitForImage:
+    DetailPrint "메신저 및 종료 감시 프로세스의 파일 사용 종료 대기 중..."
+    StrCpy $1 90
+    CheckImage:
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${AppExec}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+    ${If} $0 != -1
+      System::Call 'kernel32::CloseHandle(p r0)'
+      Return
+    ${EndIf}
+    Sleep 500
+    IntOp $1 $1 - 1
+    IntCmp $1 0 CannotClose CannotClose CheckImage
     CannotClose:
+    SetErrorLevel 2
     MessageBox MB_OK|MB_ICONSTOP "메신저 종료를 확인하지 못했습니다. 종료 후 다시 시도하십시오." /SD IDOK
     Abort
   FunctionEnd
