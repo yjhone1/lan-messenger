@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.42'
+  LMC_VERSION: '1.4.0.43'
 
 jobs:
   test-release-cleanup:
@@ -640,7 +640,7 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            메신저 안정성 진단과 통신 점검을 개선했습니다.
+            대화 상대 재검색을 개선하고 PC 점검 상태와 원인을 함께 표시합니다.
 
             LAN Messenger 서비스는 종료될 예정입니다.
 
