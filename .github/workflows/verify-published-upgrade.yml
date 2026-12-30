@@ -1,0 +1,24 @@
+name: Verify published 45 to 46 upgrade
+on:
+  push:
+    branches: [codex/verify-45-to-46-isolated]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        bits: [32,64]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify released installers, running upgrade and restart
+        shell: pwsh
+        env:
+          LMC_RUNNER: ${{ runner.environment }}
+          BITS: ${{ matrix.bits }}
+        run: ./tools/ci/verify-published-upgrade.ps1
