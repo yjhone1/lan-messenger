@@ -22,10 +22,10 @@ SetCompressor /SOLID lzma
   !define ProductName "LAN Messenger"
   !define CompanyName "LAN Messenger"
   !ifndef ProductVersion
-    !define ProductVersion "1.4.0.44"
+    !define ProductVersion "1.4.0.45"
   !endif
   !ifndef InstallerVersion
-    !define InstallerVersion "1.4.0.44"
+    !define InstallerVersion "1.4.0.45"
   !endif
   !ifndef UniversalBuild
     !define UniversalBuild 0
@@ -152,6 +152,30 @@ SetCompressor /SOLID lzma
   Var ArchLabel
 
 ;------------------------------------------------------------------------------
+; Manage only the installer-owned rules. A display name shared with Windows
+; prompts or administrator rules must never be used for bulk deletion.
+!macro PrivateFirewallRule operation proto
+  !define ManagedRule "${ProductName} (Setup - Private ${proto})"
+  !if "${operation}" == "install"
+    nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall show rule name="${ManagedRule}" dir=in'
+    Pop $0
+    ${If} $0 == 0
+      DetailPrint "기존 개인 네트워크 ${proto} 규칙 유지"
+    ${ElseIf} $0 == 1
+      nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="${ManagedRule}" dir=in action=allow program="$INSTDIR\${AppExec}" enable=yes profile=private protocol=${proto}'
+      Pop $0
+    ${EndIf}
+    ${If} $0 != 0
+      DetailPrint "개인 네트워크 ${proto} 규칙 미확인 ($0). Windows 방화벽 설정을 확인하십시오."
+    ${EndIf}
+  !else
+    nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="${ManagedRule}" dir=in program="$INSTDIR\${AppExec}" profile=private protocol=${proto}'
+    Pop $0
+    DetailPrint "개인 네트워크 ${proto} 규칙 삭제 결과 ($0)"
+  !endif
+  !undef ManagedRule
+!macroend
+
 ;Installer Section
 
 Section
@@ -324,27 +348,8 @@ Section
   WriteRegDWORD HKLM "${UninstKey}" "NoModify" 1
   WriteRegDWORD HKLM "${UninstKey}" "NoRepair" 1
 
-  ; Inbound allow (private profile)
-  ; netsh writes localized console bytes. Do not pass those bytes through the
-  ; install log's different codepage; show Unicode messages and exit codes.
-  DetailPrint "Windows 방화벽 규칙 설정 중 (개인 네트워크)..."
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="${ProductName}"'
-  Pop $0
-  DetailPrint "기존 방화벽 규칙 정리 결과 (종료 코드: $0)"
-  nsExec::Exec 'netsh advfirewall firewall add rule name="${ProductName}" dir=in action=allow program="$INSTDIR\${AppExec}" enable=yes profile=private protocol=TCP description="${ProductName} inbound TCP"'
-  Pop $0
-  ${If} $0 == 0
-    DetailPrint "방화벽 TCP 허용 규칙 추가 완료"
-  ${Else}
-    DetailPrint "방화벽 TCP 규칙 추가 실패 (종료 코드: $0). Windows 방화벽 설정을 확인하십시오."
-  ${EndIf}
-  nsExec::Exec 'netsh advfirewall firewall add rule name="${ProductName}" dir=in action=allow program="$INSTDIR\${AppExec}" enable=yes profile=private protocol=UDP description="${ProductName} inbound UDP"'
-  Pop $0
-  ${If} $0 == 0
-    DetailPrint "방화벽 UDP 허용 규칙 추가 완료"
-  ${Else}
-    DetailPrint "방화벽 UDP 규칙 추가 실패 (종료 코드: $0). Windows 방화벽 설정을 확인하십시오."
-  ${EndIf}
+  !insertmacro PrivateFirewallRule install TCP
+  !insertmacro PrivateFirewallRule install UDP
 
   ;Create Start menu shortcuts (for all users)
   DetailPrint "Adding Start menu shortcuts"
@@ -371,10 +376,8 @@ Section "Uninstall"
   RMDir "${StartMenuDir}"
   SetShellVarContext current
 
-  DetailPrint "Windows 방화벽 규칙 삭제 중..."
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="${ProductName}"'
-  Pop $0
-  DetailPrint "방화벽 규칙 삭제 결과 (종료 코드: $0)"
+  !insertmacro PrivateFirewallRule uninstall TCP
+  !insertmacro PrivateFirewallRule uninstall UDP
 
   ;Remove registry keys across both 64-bit and 32-bit views cleanly
   DetailPrint "Deleting registry entries and keys..."
@@ -569,14 +572,39 @@ SectionEnd
     StrCpy $SilentMode ""
     IfSilent +1 +2
     StrCpy $SilentMode "/S"
+    ; Through 1.4.0.44 the old uninstaller deletes every rule named after
+    ; the product. Protect this binary's public inbound choices during that
+    ; call, including on cancellation. Never change action, scope or enablement.
+    ReadRegStr $2 HKLM "${UninstKey}" "DisplayVersion"
+    StrCpy $3 "skip"
+    ${If} $2 != ""
+    ${AndIf} $R1 != ""
+      ${VersionCompare} "$2" "1.4.0.44" $4
+      ${If} $4 != 1
+        InitPluginsDir
+        GetTempFileName $5 "$PLUGINSDIR"
+        ${GetFileName} "$5" $5
+        StrCpy $5 "${ProductName} (Upgrade $5)"
+        nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall set rule name="${ProductName}" dir=in profile=public program="$R1\${AppExec}" new name="$5"'
+        Pop $3
+      ${EndIf}
+    ${EndIf}
+    ClearErrors
     ExecWait "$R0 $SilentMode _?=$R1" $0
+    IfErrors 0 +2
+    StrCpy $0 -1
+    ${If} $3 == 0
+      nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall set rule name="$5" dir=in profile=public program="$R1\${AppExec}" new name="${ProductName}"'
+      Pop $3
+      ${If} $3 != 0
+        DetailPrint "공용 네트워크 규칙 이름 복원 미확인 ($5)"
+      ${EndIf}
+    ${EndIf}
     IntCmp $0 0 0 UninstCancelled UninstCancelled
-    IfErrors UninstError
     Delete "$R0"
     RMDir "$R1"
     goto NotInstalled
 
-    UninstError:
     UninstCancelled:
     MessageBox MB_OK|MB_ICONSTOP "Uninstallation of the previous version was cancelled.$\n$\nSetup will now exit." /SD IDOK
     Abort
