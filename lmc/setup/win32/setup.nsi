@@ -22,10 +22,10 @@ SetCompressor /SOLID lzma
   !define ProductName "LAN Messenger"
   !define CompanyName "LAN Messenger"
   !ifndef ProductVersion
-    !define ProductVersion "1.4.0.45"
+    !define ProductVersion "1.4.0.46"
   !endif
   !ifndef InstallerVersion
-    !define InstallerVersion "1.4.0.45"
+    !define InstallerVersion "1.4.0.46"
   !endif
   !ifndef UniversalBuild
     !define UniversalBuild 0
@@ -104,6 +104,7 @@ SetCompressor /SOLID lzma
   !define MUI_WELCOMEPAGE_TITLE_3LINES
   !insertmacro MUI_PAGE_WELCOME
   !insertmacro MUI_PAGE_LICENSE "package\eula\license.txt"
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
   !insertmacro MUI_PAGE_DIRECTORY
   !insertmacro MUI_PAGE_INSTFILES
   !define MUI_FINISHPAGE_TITLE_3LINES
@@ -142,7 +143,7 @@ SetCompressor /SOLID lzma
   Var DeleteHistory
   Var DeleteSettings
   Var BrandText
-  Var SilentMode
+  Var UpgradeDir
   Var ConfigFile
   Var UseX64Build
   Var IsWin7System
@@ -280,6 +281,9 @@ Section
 
   ;----------------------------------------------------------------------------
   ; Copy Application Files
+  ${If} $UpgradeDir != ""
+    Call PrepareUpgrade
+  ${EndIf}
   ;----------------------------------------------------------------------------
   DetailPrint "Copying application files ($ArchLabel)..."
   SetOutPath $INSTDIR
@@ -333,8 +337,11 @@ Section
   IfErrors +2 +1
   StrCpy $ConfigFile "/config=$\"$R1$\""
 
-  ;Sync startup settings silently
-  ExecWait '"$INSTDIR\${AppExec}" $ConfigFile /silent /sync /quit'
+  ; Same path on update. Do not reopen or migrate user data as administrator.
+  ${If} $UpgradeDir == ""
+  ${OrIf} $ConfigFile != ""
+    ExecWait '"$INSTDIR\${AppExec}" $ConfigFile /silent /sync /quit'
+  ${EndIf}
 
   ;Write the uninstall keys for Windows
   WriteRegStr HKLM "${UninstKey}" "DisplayName" "${ProductName}"
@@ -348,8 +355,13 @@ Section
   WriteRegDWORD HKLM "${UninstKey}" "NoModify" 1
   WriteRegDWORD HKLM "${UninstKey}" "NoRepair" 1
 
-  !insertmacro PrivateFirewallRule install TCP
-  !insertmacro PrivateFirewallRule install UDP
+  ${If} $UpgradeDir == ""
+    !insertmacro PrivateFirewallRule install TCP
+    !insertmacro PrivateFirewallRule install UDP
+  ${Else}
+    DetailPrint "기존 방화벽 규칙 유지"
+  ${EndIf}
+  Call CheckFirewall
 
   ;Create Start menu shortcuts (for all users)
   DetailPrint "Adding Start menu shortcuts"
@@ -524,92 +536,107 @@ SectionEnd
       !endif
     !endif
 
-    ; Check if previous InstallDir exists in either 64-bit or 32-bit registry view
-    ${If} $UseX64Build == "1"
-      SetRegView 64
-      ReadRegStr $0 HKLM "${AppRegKey}" "InstallDir"
-      ${If} $0 != ""
-        StrCpy $INSTDIR $0
-      ${EndIf}
-    ${Else}
-      SetRegView 32
-      ReadRegStr $0 HKLM "${AppRegKey}" "InstallDir"
-      ${If} $0 != ""
-        StrCpy $INSTDIR $0
-      ${EndIf}
-    ${EndIf}
-
+    Call DetectUpgrade
     StrCpy $BrandText "${ProductName} v${ProductVersion} Setup ($ArchLabel)"
     Call CheckPrerequisites
-    Call IsAlreadyInstalled
   FunctionEnd
 
-  ;Check if the application is already installed across both 64-bit and 32-bit registry views
-  Function IsAlreadyInstalled
-    StrCpy $R0 ""
-    StrCpy $R1 ""
-
+  ; Keep the registered executable path. Calling older uninstallers here
+  ; would delete Windows firewall rules before the replacement is installed.
+  Function DetectUpgrade
+    StrCpy $UpgradeDir ""
+    StrCpy $0 "0"
     ${If} ${RunningX64}
       SetRegView 64
-      ReadRegStr $R0 HKLM "${UninstKey}" "UninstallString"
-      ReadRegStr $R1 HKLM "${UninstKey}" "InstallLocation"
+      ReadRegStr $UpgradeDir HKLM "${UninstKey}" "InstallLocation"
+      ${If} $UpgradeDir != ""
+        StrCpy $0 "1"
+      ${EndIf}
     ${EndIf}
-    ${If} $R0 == ""
+    ${If} $UpgradeDir == ""
       SetRegView 32
-      ReadRegStr $R0 HKLM "${UninstKey}" "UninstallString"
-      ReadRegStr $R1 HKLM "${UninstKey}" "InstallLocation"
+      ReadRegStr $UpgradeDir HKLM "${UninstKey}" "InstallLocation"
     ${EndIf}
-
-    StrCmp $R0 "" NotInstalled
-    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION \
-      "${ProductName} has already been installed on your computer.$\n$\n\
-      Click OK to remove the previous version and continue this installation or Cancel to quit." \
-      /SD IDOK IDOK Uninst
-    Abort
-
-    Uninst:
-    ClearErrors
-    StrCpy $SilentMode ""
-    IfSilent +1 +2
-    StrCpy $SilentMode "/S"
-    ; Through 1.4.0.44 the old uninstaller deletes every rule named after
-    ; the product. Protect this binary's public inbound choices during that
-    ; call, including on cancellation. Never change action, scope or enablement.
-    ReadRegStr $2 HKLM "${UninstKey}" "DisplayVersion"
-    StrCpy $3 "skip"
-    ${If} $2 != ""
-    ${AndIf} $R1 != ""
-      ${VersionCompare} "$2" "1.4.0.44" $4
-      ${If} $4 != 1
-        InitPluginsDir
-        GetTempFileName $5 "$PLUGINSDIR"
-        ${GetFileName} "$5" $5
-        StrCpy $5 "${ProductName} (Upgrade $5)"
-        nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall set rule name="${ProductName}" dir=in profile=public program="$R1\${AppExec}" new name="$5"'
-        Pop $3
+    ${If} $UpgradeDir == ""
+      Return
+    ${EndIf}
+    ReadRegStr $1 HKLM "${AppRegKey}" "InstallDir"
+    ${If} $1 != $UpgradeDir
+    ${OrIfNot} ${FileExists} "$UpgradeDir\${AppExec}"
+      MessageBox MB_OK|MB_ICONSTOP "기존 메신저 설치 경로를 확인할 수 없습니다. 기존 파일과 설정을 유지하고 업데이트를 중단합니다." /SD IDOK
+      Abort
+    ${EndIf}
+    !if ${UniversalBuild} == 1
+      ${If} $0 == "0"
+        StrCpy $UseX64Build "0"
+        StrCpy $ArchLabel "32-bit"
       ${EndIf}
+    !endif
+    ${If} $UseX64Build != $0
+      MessageBox MB_OK|MB_ICONSTOP "기존 메신저와 같은 비트수의 설치 파일 또는 통합 설치 파일을 사용하십시오." /SD IDOK
+      Abort
     ${EndIf}
+    StrCpy $INSTDIR $UpgradeDir
+  FunctionEnd
+
+  Function DirectoryPre
+    ${If} $UpgradeDir != ""
+      Abort
+    ${EndIf}
+  FunctionEnd
+
+  Function PrepareUpgrade
+    StrCpy $INSTDIR $UpgradeDir
     ClearErrors
-    ExecWait "$R0 $SilentMode _?=$R1" $0
-    IfErrors 0 +2
-    StrCpy $0 -1
-    ${If} $3 == 0
-      nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall set rule name="$5" dir=in profile=public program="$R1\${AppExec}" new name="${ProductName}"'
-      Pop $3
-      ${If} $3 != 0
-        DetailPrint "공용 네트워크 규칙 이름 복원 미확인 ($5)"
-      ${EndIf}
+    ExecWait '"$INSTDIR\${AppExec}" /inst' $0
+    IfErrors CannotClose
+    ${If} $0 == 0
+      Return
     ${EndIf}
-    IntCmp $0 0 0 UninstCancelled UninstCancelled
-    Delete "$R0"
-    RMDir "$R1"
-    goto NotInstalled
-
-    UninstCancelled:
-    MessageBox MB_OK|MB_ICONSTOP "Uninstallation of the previous version was cancelled.$\n$\nSetup will now exit." /SD IDOK
+    MessageBox MB_OKCANCEL|MB_ICONQUESTION "업데이트를 위해 메신저를 정상 종료합니다. 계속하시겠습니까?" /SD IDOK IDOK CloseRunning
     Abort
+    CloseRunning:
+    ClearErrors
+    ExecWait '"$INSTDIR\${AppExec}" /silent /term /quit' $0
+    IfErrors CannotClose
+    StrCpy $1 20
+    WaitForExit:
+    Sleep 500
+    ClearErrors
+    ExecWait '"$INSTDIR\${AppExec}" /inst' $0
+    IfErrors CannotClose
+    ${If} $0 == 0
+      Return
+    ${EndIf}
+    IntOp $1 $1 - 1
+    IntCmp $1 0 CannotClose WaitForExit WaitForExit
+    CannotClose:
+    MessageBox MB_OK|MB_ICONSTOP "메신저 종료를 확인하지 못했습니다. 종료 후 다시 시도하십시오." /SD IDOK
+    Abort
+  FunctionEnd
 
-    NotInstalled:
+  ; Read-only check. A rule match alone cannot prove end-to-end delivery.
+  Function CheckFirewall
+    System::Call 'kernel32::SetEnvironmentVariableW(w "LMC_SETUP_EXE", w "$INSTDIR\${AppExec}") i.r0'
+    ${If} $0 == 0
+      DetailPrint "방화벽 확인 불가"
+      Return
+    ${EndIf}
+    nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command \
+      "try { $$p=New-Object -ComObject HNetCfg.FwPolicy2; $$m=$$p.CurrentProfileTypes; $$tcp=$$udp=$$false; \
+      foreach($$r in $$p.Rules){ if($$r.Direction -eq 1 -and $$r.Enabled -and ($$m -band $$r.Profiles) -and $$r.ApplicationName -and \
+      [Environment]::ExpandEnvironmentVariables($$r.ApplicationName) -eq $$env:LMC_SETUP_EXE){ \
+      if(@(6,17,256) -notcontains $$r.Protocol){continue}; if($$r.Action -eq 0){exit 3}; \
+      if($$r.Protocol -ne 17){$$tcp=$$true}; if($$r.Protocol -ne 6){$$udp=$$true} }}; \
+      if($$tcp -and $$udp){exit 0}; exit 2 } catch {exit 4}"'
+    Pop $0
+    ${If} $0 == 0
+      DetailPrint "현재 네트워크의 실행 파일별 TCP·UDP 허용 규칙 확인"
+    ${ElseIf} $0 == 3
+      DetailPrint "현재 네트워크에 메신저 수신 차단 규칙이 있습니다. 적용 범위를 확인하십시오."
+    ${Else}
+      DetailPrint "메신저 수신 허용 규칙 미확인 ($0). 현재 네트워크와 방화벽 설정을 확인하십시오."
+    ${EndIf}
   FunctionEnd
 
   Function un.onInit

@@ -304,6 +304,10 @@ void lmcMessaging::recoverPartialContacts() {
     partialDiscovery.poll(discoveryClock.elapsed(),{},{});
     return;
   }
+  // Firewall consent can change without an adapter event. Send only the
+  // discovery handshake, without pinging or replacing healthy sessions.
+  const auto now=discoveryClock.elapsed();
+  const bool refresh=canReceive() && partialDiscovery.refreshDue(now);
   QSet<QString> missing,connected;
   for(auto it=rememberedNames.cbegin();it!=rememberedNames.cend();++it)
     if(it.key()!=localUser->id && !visible.contains(it.key())) missing.insert(it.key());
@@ -312,7 +316,11 @@ void lmcMessaging::recoverPartialContacts() {
     missing.insert(id);
     connected.insert(id);
   }
-  const auto requests=partialDiscovery.poll(discoveryClock.elapsed(),missing,connected);
+  const auto requests=partialDiscovery.poll(now,missing,connected);
+  if(refresh) {
+    announceAndRequestMissing();
+    return;
+  }
   for(auto id:requests.direct) {
     if(!pNetwork->canSendTo(&id)) continue;
     auto address=pNetwork->connectedPeerAddress(id).toString();
