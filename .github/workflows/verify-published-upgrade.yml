@@ -13,7 +13,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 22
     env:
-      LMC_RUNNER: ${{ runner.environment }}
       QT6_VERSION: '6.6.3'
       LMC_VERSION: '1.4.0.46'
     steps:
@@ -141,6 +140,8 @@ jobs:
           cmake --build build-x64 --target tst_networkrecovery --config Release --parallel
 
       - name: Exercise three peers against the installed client
+        env:
+          LMC_RUNNER: ${{ runner.environment }}
         shell: pwsh
         run: |
           $opensslBinDirs = @("C:\Program Files\OpenSSL\bin", "C:\Program Files\OpenSSL-Win64\bin")

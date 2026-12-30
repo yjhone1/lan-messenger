@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
+#include <QStandardPaths>
+#include <QProcess>
 #include "network/network.h"
 #include "messaging/messaging.h"
 #include "messaging/rosterfile.h"
@@ -23,6 +25,8 @@ private slots:
         lmcMessaging one,two,three;
         int n=0;
         for (auto *p : {&one,&two,&three}) {
+            cfg.setValue(IDS_TCPPORT,QString::number(48521+n));
+            cfg.sync();
             XmlMessage init;
             p->init(&init);
             const auto i=QString::number(++n);
