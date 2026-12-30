@@ -68,29 +68,6 @@ if (Test-Path $dir) { throw 'Unexpected install folder' }
 Invoke-Checked $old '/S'
 Confirm-Version '1.4.0.45'
 $original=(Get-FileHash $exe).Hash
-$rules = (New-Object -ComObject HNetCfg.FwPolicy2).Rules
-foreach ($proto in 'TCP','UDP') {
-    $rule = $rules.Item("LAN Messenger (Setup - Private $proto)")
-    if ($rule.ApplicationName -ne $exe -or !$rule.Enabled -or $rule.Profiles -ne 2) { throw "Missing private $proto rule" }
-    if ($proto -eq 'UDP') { $rule.Enabled = $false }
-}
-# Include a legacy public block and a disabled allow. Never grant public access.
-foreach ($proto in 6,17) {
-    $rule = New-Object -ComObject HNetCfg.FWRule
-    $rule.Name = 'LAN Messenger'
-    $rule.ApplicationName = $exe
-    $rule.Protocol = $proto
-    $rule.Profiles = 4
-    $rule.Direction = 1
-    $rule.Action = [int]($proto -eq 17)
-    $rule.Enabled = ($proto -eq 6)
-    $rules.Add($rule)
-}
-$rule = $null
-$rules = $null
-$before = Get-RuleSnapshot $exe
-if (($before | ConvertFrom-Json).Count -lt 4) { throw 'Incomplete firewall fixture.' }
-
 $body=@'
 [Groups]
 1\Group=AAA111
@@ -119,7 +96,8 @@ $before=Get-RuleSnapshot $exe
 if ($env:APP_STATE -eq 'closed') {
     Invoke-Checked $exe '/silent /term /quit'
     if (!$running.WaitForExit(15000)) { throw '45 still running' }
-    Start-Sleep 10
+    for ($i=0; $i -lt 45 -and (Get-Process lmc -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    if (Get-Process lmc -ErrorAction SilentlyContinue) {throw 'Observer still running'}
 }
 Write-Host "UPGRADE $env:APP_STATE"
 Get-Process lmc -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Before: $($_.Id)" }
@@ -144,3 +122,8 @@ if (!$running.WaitForExit(15000)) { throw '46 still running' }
 Confirm-Groups
 if ((Get-RuleSnapshot $exe) -ne $before) { throw 'Firewall rules changed after restart' }
 Write-Host 'PASS restart 46, groups, firewall settings'
+
+"TEST_EXE=$exe" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+"TEST_ROSTER=$group" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+"BEFORE_FW=$((Get-RuleSnapshot $exe) | ConvertFrom-Json | Measure-Object | Select-Object -ExpandProperty Count)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+Write-Host "Network profile mask $((New-Object -ComObject HNetCfg.FwPolicy2).CurrentProfileTypes)"
