@@ -204,19 +204,18 @@ void lmcMainWindow::rebuildContacts(QList<Group> groups,QList<User> contacts,boo
 QJsonObject lmcMainWindow::rosterDiagnostics(const QList<User>& contacts) const {
   QSet<QString> discovered,listed;
   for(const auto& user:contacts) discovered.insert(user.id);
-  int visible=0, total=0, offline=0;
+  int visible=0, total=0;
   for(int i=0;i<ui.tvUserList->topLevelItemCount();++i) {
     const auto* group=ui.tvUserList->topLevelItem(i);
     for(int j=0;j<group->childCount();++j) {
       const auto* child=group->child(j);
-      if(child->isDisabled()) { ++offline; continue; }
       listed.insert(child->data(0,IdRole).toString());
       ++total;
       if(group->isExpanded() && !group->isHidden() && !child->isHidden()) ++visible;
     }
   }
   const bool mismatch=discovered!=listed || total!=listed.size();
-  return {{"오프라인 보관 인원",offline},{"목록 불일치",mismatch},{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
+  return {{"목록 불일치",mismatch},{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
           {"그룹에 없는 인원",int((discovered-listed).size())},
           {"목록 점검",mismatch ? "목록 복구 권장" : total==0 ? "표시 대상 없음 · 통신 상태 확인" : visible<total ? "접힌 그룹 확인" : "일치"}};
 }
@@ -225,16 +224,7 @@ void lmcMainWindow::addUser(User* pUser,bool silent) {
   if(!pUser)
     return;
 
-  if(auto* existing=getUserItem(&pUser->id)) {
-    if(!existing->isDisabled()) { updateUser(pUser); return; }
-    existing->setDisabled(false);
-    existing->setData(0,CapsRole,pUser->caps);
-    existing->setToolTip(0,QString());
-    updateUser(pUser);
-    setUserAvatar(&pUser->id,&pUser->avatarPath);
-    if(!silent) sendAvatar(&pUser->id);
-    return;
-  }
+  if(getUserItem(&pUser->id)) { updateUser(pUser); return; }
   int index = qMax(0,Helper::statusIndexFromCode(pUser->status));
 
   lmcUserTreeWidgetUserItem* pItem = new lmcUserTreeWidgetUserItem();
@@ -293,27 +283,13 @@ void lmcMainWindow::updateUser(User* pUser) {
   }
 }
 
-void lmcMainWindow::restoreOffline(QList<User> users) {
-  for(auto& user:users) {
-    if(getUserItem(&user.id)) continue;
-    addUser(&user,true);
-    removeUser(&user.id,true);
-  }
-}
-
-void lmcMainWindow::removeUser(QString* id,bool silent) {
+void lmcMainWindow::removeUser(QString* id) {
   auto* item=getUserItem(id);
-  if(!item || item->isDisabled()) return;
+  if(!item) return;
   const auto name=item->text(0);
   if(ui.tvUserList->currentItem()==item) ui.tvUserList->setCurrentItem(nullptr);
-  item->setData(0,StatusRole,ST_COUNT-1);
-  item->setData(0,CapsRole,0);
-  item->setData(0,SubtextRole,QString());
-  item->setIcon(0,QIcon());
-  // Keep the original display name and avatar when connectivity changes.
-  item->setToolTip(0,tr("오프라인 · 다시 연결되면 온라인으로 전환됩니다."));
-  item->setDisabled(true);
-  if(!silent && pSoundPlayer && (isHidden() || !isActiveWindow())) {
+  delete item;
+  if(pSoundPlayer && (isHidden() || !isActiveWindow())) {
     showTrayMessage(TM_Status,tr("%1 is offline.").arg(name));
     pSoundPlayer->play(SE_UserOffline);
   }
@@ -418,10 +394,7 @@ QList<QTreeWidgetItem*> lmcMainWindow::getContactsList(void) {
   QList<QTreeWidgetItem*> contactsList;
   for(int index=0;index<ui.tvUserList->topLevelItemCount();++index) {
     auto* original=ui.tvUserList->topLevelItem(index);
-    auto* group=original->clone();
-    for(int i=group->childCount()-1;i>=0;--i)
-      if(original->child(i)->isDisabled()) delete group->takeChild(i);
-    contactsList.append(group);
+    contactsList.append(original->clone());
   }
 
   return contactsList;

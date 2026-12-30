@@ -160,7 +160,6 @@ void lmcCore::init(const QString& szCommandArgs) {
 
   pMessaging->init(pInitParams);
   pMainWindow->init(pMessaging->localUser, &pMessaging->groupList, pMessaging->isConnected());
-  pMainWindow->restoreOffline(pMessaging->offlineContacts());
   pPublicChatWindow->init(pMessaging->localUser, pMessaging->isConnected());
 }
 
@@ -645,7 +644,6 @@ void lmcCore::rebuildRoster() {
   pMessaging->repairGroups();
   pMessaging->saveGroups();
   pMainWindow->rebuildContacts(pMessaging->groupList,pMessaging->visibleContacts());
-  pMainWindow->restoreOffline(pMessaging->offlineContacts());
   pMessaging->rediscoverContacts();
 }
 

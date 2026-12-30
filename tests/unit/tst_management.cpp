@@ -126,7 +126,7 @@ private slots:
       QVERIFY2(passed,qPrintable(StabilitySimulation::names().at(i)+" "+detail));
     }
   }
-  void stabilityBatchSeparatesOfflineFailuresAndStaleResults() {
+  void stabilityBatchExcludesOfflineAndSeparatesFailuresAndStaleResults() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     auto* run=dialog.findChild<QPushButton*>("runStability");
     auto* table=dialog.findChild<QTableWidget*>("stabilityTable");
@@ -142,8 +142,7 @@ private slots:
     QSignalSpy spy(&dialog,&ManagementDialog::operationRequested);
     run->click();
     QCOMPARE(spy.size(),2);
-    QCOMPARE(table->rowCount(),3);
-    QCOMPARE(table->item(2,2)->text(),QString("오프라인"));
+    QCOMPARE(table->rowCount(),2);
     const auto old=spy.at(0).at(1).toULongLong();
     cancel->click();
     QVERIFY(!dialog.pending("a",old));
@@ -161,7 +160,7 @@ private slots:
     QCOMPARE(table->item(1,13)->text(),QString("인증 실패"));
     QCOMPARE(table->item(0,13)->text(),QString("점검 완료"));
     errors->setChecked(true);
-    QVERIFY(table->isRowHidden(0) && !table->isRowHidden(1) && table->isRowHidden(2));
+    QVERIFY(table->isRowHidden(0) && !table->isRowHidden(1));
     auto* period=dialog.findChild<QComboBox*>("stabilityPeriod");
     QVERIFY(period);
     period->setCurrentIndex(1);
@@ -555,13 +554,12 @@ private slots:
     dialog.restorePeers(restored);
     dialog.setPeers({});
     auto* table=dialog.findChild<QTableWidget*>("managementPeers");
-    QCOMPARE(table->rowCount(),1);
-    QVERIFY(table->item(0,3)->text().contains("오프라인"));
-    QVERIFY(!table->item(0,6)->text().isEmpty());
+    QCOMPARE(table->rowCount(),0);
     peer.address="192.168.1.44";
     dialog.setPeers({peer});
     QCOMPARE(table->rowCount(),1);
     QCOMPARE(table->item(0,1)->text(),peer.address);
+    QVERIFY(!table->item(0,6)->text().isEmpty());
     QVERIFY(table->item(0,3)->text().contains("재발견"));
     table->selectRow(0);
     dialog.showDiagnostics(peer.id,{{"목록연결설정점검",QJsonObject{{"UDP포트점검",QJsonObject{
@@ -581,6 +579,9 @@ private slots:
     dialog.showDiagnostics(peer.id,{{"목록연결설정점검",ports}});
     QVERIFY(table->item(0,7)->text().startsWith("정상"));
     dialog.setPeers({});
+    QCOMPARE(table->rowCount(),0);
+    dialog.setPeers({peer});
+    QCOMPARE(table->rowCount(),1);
     QVERIFY(!table->item(0,7)->text().contains("50000"));
     QVERIFY(!table->item(0,8)->text().contains("자동 복구 성공"));
   }
@@ -642,7 +643,7 @@ private slots:
     toggle();
     QTRY_VERIFY(!group->isExpanded());
   }
-  void offlineRowsAreDisplayOnlyAndReconnectInPlace() {
+  void departedContactsDisappearAndReturnToOriginalGroup() {
     lmcMainWindow window;
     QList<Group> groups{Group("team","영업부"),Group(GRP_DEFAULT_ID,GRP_DEFAULT)};
     User user("peer","","192.168.1.21","이름",statusCode[0],"team",-1,"","","7");
@@ -650,16 +651,12 @@ private slots:
     auto* tree=window.findChild<lmcUserTreeWidget*>("tvUserList");
     QVERIFY(tree);
     auto* team=tree->topLevelItem(0);
-    auto* item=team->child(0);
-    QVERIFY(item);
+    QVERIFY(team->child(0));
     for(int i=0;i<5;++i) {
       window.removeUser(&user.id);
       window.removeUser(&user.id);
-      QVERIFY(item->isDisabled());
-      QCOMPARE(item->text(0),user.name);
-      QVERIFY(item->toolTip(0).contains("오프라인"));
+      QCOMPARE(team->childCount(),0);
       auto stats=window.rosterDiagnostics({});
-      QCOMPARE(stats.value("오프라인 보관 인원").toInt(),1);
       QCOMPARE(stats.value("그룹 배치 인원").toInt(),0);
       QVERIFY(!stats.value("목록 불일치").toBool());
       auto targets=window.getContactsList();
@@ -667,15 +664,14 @@ private slots:
       qDeleteAll(targets);
       window.addUser(&user,true);
       QCOMPARE(team->childCount(),1);
-      QCOMPARE(team->child(0),item);
+      auto* item=team->child(0);
+      QVERIFY(item);
       QCOMPARE(item->text(0),user.name);
       QVERIFY(!item->isDisabled());
       QVERIFY(!window.rosterDiagnostics({user}).value("목록 불일치").toBool());
     }
     window.rebuildContacts(groups,{});
-    window.restoreOffline({user});
-    QCOMPARE(tree->topLevelItem(0)->childCount(),1);
-    QVERIFY(tree->topLevelItem(0)->child(0)->isDisabled());
+    QCOMPARE(tree->topLevelItem(0)->childCount(),0);
   }
   void rosterBackupSurvivesDamageAndMissingPrimary() {
     QTemporaryDir dir;
@@ -996,13 +992,12 @@ private slots:
     QVERIFY(!rows->isRowHidden(1));
     rows->selectRow(1);
     dialog.setPeers({b});
-    QCOMPARE(rows->rowCount(),2);
+    QCOMPARE(rows->rowCount(),1);
     QCOMPARE(rows->item(0,0)->text(),b.name);
     QCOMPARE(rows->currentRow(),0);
     QVERIFY(!rows->isRowHidden(0));
-    QVERIFY(rows->isRowHidden(1));
     search->clear();
-    QVERIFY(!rows->isRowHidden(1));
+    QCOMPARE(rows->rowCount(),1);
     a.address="192.168.10.53";
     dialog.setPeers({a,b});
     QCOMPARE(rows->rowCount(),2);
@@ -1016,7 +1011,7 @@ private slots:
     QCOMPARE(rows->item(1,1)->text(),b.address);
     QVERIFY(!rows->isRowHidden(1));
   }
-  void automaticRosterNeedsNoRegistrationAndRetainsDepartedPeers() {
+  void automaticRosterNeedsNoRegistrationAndRemovesDepartedPeers() {
     ManagementDialog dialog(nullptr,[]{return QStringList{"192.168.10.212"};});
     QVERIFY(dialog.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
     QVERIFY(dialog.windowFlags().testFlag(Qt::WindowMinimizeButtonHint));
@@ -1036,15 +1031,13 @@ private slots:
     dialog.result(peer.id,generation,{{"ok",true},{"op","health"},{"deviceId","auto-device"},{"collectedUtc","2026-12-14T00:00:00Z"}});
     QCOMPARE(rows->item(0,4)->text(),QString("2026-12-14T00:00:00Z"));
     dialog.setPeers({});
-    QCOMPARE(rows->rowCount(),1);
-    QVERIFY(rows->item(0,3)->text().contains("오프라인"));
-    QVERIFY(!(rows->item(0,0)->flags() & Qt::ItemIsEnabled));
+    QCOMPARE(rows->rowCount(),0);
     for(auto* button: dialog.findChildren<QPushButton*>()) if(button->text()==QString::fromUtf8("대상 PC 관리자 인증 후 종합 점검"))button->click();
     QCOMPARE(queries.size(),1);
     QVERIFY(dialog.findChild<QTextBrowser*>("managementHealth")->toPlainText().isEmpty());
     QVERIFY(!dialog.pending(peer.id,generation));
     User outside=peer;outside.address="10.0.0.20";
-    dialog.setPeers({outside}); QCOMPARE(rows->rowCount(),1); QCOMPARE(rows->item(0,1)->text(),peer.address);
+    dialog.setPeers({outside}); QCOMPARE(rows->rowCount(),0);
     dialog.setPeers({peer}); QCOMPARE(rows->rowCount(),1);
   }
   void administratorSourceAndReportPlacement() {

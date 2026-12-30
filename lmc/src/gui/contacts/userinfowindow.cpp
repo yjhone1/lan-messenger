@@ -60,7 +60,7 @@ QString rosterReport(const QJsonObject& snapshot,const QString& name) {
   row("목록 점검",RosterRecovery::listStatus(c));
   for(const auto& key:QStringList{"표시 대상 인원","그룹 배치 인원","현재 펼친 목록 인원","그룹에 없는 인원"})
     row(key,c.value(key).toVariant().toString());
-  for(const auto& key:QStringList{"오프라인 보관 인원","시작 통신 상태","그룹 불러오기","그룹 저장 및 백업"})
+  for(const auto& key:QStringList{"시작 통신 상태","그룹 불러오기","그룹 저장 및 백업"})
     if(c.contains(key)) row(key,c.value(key).toVariant().toString());
   const auto runs=snapshot.value("종료원인점검").toObject().value("runs").toArray();
   for(const auto& entry:runs) {

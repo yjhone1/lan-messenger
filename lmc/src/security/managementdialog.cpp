@@ -383,22 +383,19 @@ void ManagementDialog::renderPeers() {
   m_peers->setCurrentCell(-1,-1);
   const int scroll=m_peers->verticalScrollBar()->value();
   const auto history=m_history.rows();
-  QStringList ids = m_online.keys();
-  for(const auto& id:history.keys()) if(!m_online.contains(id)) ids.append(id);
+  const auto ids = m_online.keys();
   m_peers->setRowCount(ids.size());
   int selectedRow = -1;
   for(int r = 0; r < ids.size(); ++r) {
     const auto id = ids[r];
     const auto stored = m_observations.value(id).toObject();
     const auto row=history.value(id).toObject();
-    const bool online=m_online.contains(id);
     const auto seen=QDateTime::fromString(row.value("seen").toString(),Qt::ISODate).toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
-    const auto state=!online ? tr("오프라인 · 원인 미확인") :
-        m_returned.contains(id) ? tr("온라인 · 재발견") : tr("온라인 · 발견 확인");
+    const auto state=m_returned.contains(id) ? tr("온라인 · 재발견") : tr("온라인 · 발견 확인");
     QStringList values{row.value("name").toString(),row.value("ip").toString(),row.value("version").toString(),
         state,stored.value("verifiedUtc").toString(),stored.value("updateState").toString(),seen,
-        online ? stored.value("portSummary").toString(tr("미확인 · 조회 전")) : tr("미확인 · 재연결 필요"),
-        online ? stored.value("rosterSummary").toString(tr("미확인 · 조회 전")) : tr("미확인 · 재연결 필요")};
+        stored.value("portSummary").toString(tr("미확인 · 조회 전")),
+        stored.value("rosterSummary").toString(tr("미확인 · 조회 전"))};
     for(int c = 0; c < values.size(); ++c) {
       auto* item = new QTableWidgetItem(values[c]);
       item->setData(Qt::UserRole, id);
@@ -406,10 +403,9 @@ void ManagementDialog::renderPeers() {
       if(c==7) detail+=stored.value("portHistory").toString();
       if(c==8) detail+=stored.value("rosterHistory").toString();
       item->setToolTip("<qt>"+detail.toHtmlEscaped().replace("\n","<br>")+"</qt>");
-      if(!online) item->setFlags(Qt::NoItemFlags);
       m_peers->setItem(r, c, item);
     }
-    if(online && id == previous)
+    if(id == previous)
       selectedRow = r;
   }
   filterPeers();
@@ -843,17 +839,14 @@ void ManagementDialog::startBatch(bool live) {
     for(int column:{17,24,25,23,18,19,20,21,26,27,28,29,30,31,22})
       header->moveSection(header->visualIndex(column),position++);
   }
-  const auto history=m_history.rows();
-  for(auto it=history.begin();it!=history.end();++it) {
+  for(auto it=m_online.cbegin();it!=m_online.cend();++it) {
     const auto id=it.key();
     const int row=m_stability->rowCount();
     m_stability->insertRow(row);
     m_batchRows.insert(id,row);
-    const bool online=m_online.contains(id);
-    if(online) m_queue.append(id);
-    const auto peer=it.value().toObject();
-    const QStringList initial{peer.value("name").toString(),peer.value("ip").toString(),
-                              online?tr("대기"):tr("오프라인")};
+    m_queue.append(id);
+    const auto& peer=it.value();
+    const QStringList initial{peer.name,peer.address,tr("대기")};
     for(int c=0;c<m_stability->columnCount();++c)
       m_stability->setItem(row,c,new QTableWidgetItem(initial.value(c,"—")));
   }
@@ -947,7 +940,7 @@ void ManagementDialog::stopBatch() {
 }
 
 void ManagementDialog::updateBatch() {
-  int abnormal=0,unknown=0,attention=0,visible=0,offline=0,stopped=0;
+  int abnormal=0,unknown=0,attention=0,visible=0,stopped=0;
   const int total=m_stability->rowCount();
   for(int row=0;row<total;++row) {
     const auto* item=m_stability->item(row,2);
@@ -955,7 +948,6 @@ void ManagementDialog::updateBatch() {
     if(item->text()==tr("비정상")) ++abnormal;
     if(item->text()==tr("미확인")) ++unknown;
     if(item->text()==tr("확인 필요")) ++attention;
-    if(item->text()==tr("오프라인")) ++offline;
     if(item->text()==tr("중지")) ++stopped;
     if(!m_reports.contains(row)) m_stability->item(row,StabilityReport::headers().size()-1)->setText(m_period->currentText());
     const bool hide=StabilityReport::hidden(m_errorsOnly->isChecked(),error);
@@ -963,8 +955,8 @@ void ManagementDialog::updateBatch() {
     if(!hide) ++visible;
   }
   const int pendingCount=m_batch.size()+m_queue.size();
-  m_progress->setText(tr("전체 %1 · 점검 완료 %2 · 비정상 %3 · 확인 필요 %4 · 미확인 %5 · 오프라인 %6 · 중지 %7 · 표시 %8")
-      .arg(total).arg(m_reports.size()).arg(abnormal).arg(attention).arg(unknown).arg(offline).arg(stopped).arg(visible));
+  m_progress->setText(tr("전체 %1 · 점검 완료 %2 · 비정상 %3 · 확인 필요 %4 · 미확인 %5 · 중지 %6 · 표시 %7")
+      .arg(total).arg(m_reports.size()).arg(abnormal).arg(attention).arg(unknown).arg(stopped).arg(visible));
   m_runBatch->setEnabled(!pendingCount && !m_expired);
   m_liveButton->setEnabled(!pendingCount && !m_expired);
   m_cancelBatch->setEnabled(pendingCount>0);
