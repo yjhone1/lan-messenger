@@ -59,6 +59,8 @@ $digests = @{
     '45-32' = '4f947ff9116259ef54cd217b1da43ff605db3290a6303766b37009403eb3386a'
     '45-64' = 'fe125a937b8ea08a68bb7bb78e0db4c9bc1bcb94163e4dbdc7c08ae02129e87e'
     '46-32' = 'dc6b2486e6972553d108d78c9e2f68470aa1a44e6c9eed3d08a98750d81530dc'
+    '47-32' = '0946ac66ff134befe7ab30c442c6ca9b8e6e2e3a2d3f9dc9a900de0264667e78'
+    '47-64' = '71a5b69a5c17d1605ca921ce745a93498ec34597522edba24c95cbc10afd4cb2'
     '46-64' = '4b5dc48baf8d8a6d0e21abe5865817c0dc40462a3a5c33a15eab420a9d19982c'
 }
 $digest = $digests["$previous-$bits"]
@@ -106,7 +108,7 @@ Confirm-Groups
 $before=Get-RuleSnapshot $exe
 
 if (!$before) { throw 'Expected existing firewall rules' }
-if ($previous -eq '46') {
+if ($previous -in '46','47') {
     # Simulate an unrelated reader that outlives the main process and observer.
     # Deny writes until Setup exits. A lock timeout must leave the old version intact.
     $lock = [IO.File]::Open($exe,'Open','Read','Read')

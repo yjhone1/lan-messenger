@@ -64,8 +64,7 @@ public:
   void rebuildContacts(QList<Group> groups,QList<User> contacts,bool expand=true);
   QJsonObject rosterDiagnostics(const QList<User>& contacts) const;
   void updateUser(User* pUser);
-  void removeUser(QString* lpszUserId,bool silent=false);
-  void restoreOffline(QList<User> users);
+  void removeUser(QString* lpszUserId);
   void receiveMessage(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void connectionStateChanged(bool connected);
   void settingsChanged(bool init = false);
