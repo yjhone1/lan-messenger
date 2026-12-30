@@ -75,6 +75,7 @@ private:
   QCheckBox* m_errorsOnly;
   QLabel* m_progress;
   void renderPeers();
+  void filterPeers();
   void choose();
   bool submit(QJsonObject command, bool confirm = false);
   void refreshAuxiliary();

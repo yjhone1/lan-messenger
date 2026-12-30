@@ -4,6 +4,7 @@
 #include "security/adminaudit.h"
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QTemporaryDir>
 
 namespace {
 QString nowUtc() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs); }
@@ -17,22 +18,7 @@ QString counts(const QJsonObject& stats) {
 RosterRecovery::RosterRecovery(Mode mode):m_mode(mode) {
   if(mode==Mode::Simulation) return;
   lmcSettings settings;
-  settings.beginGroup("RosterRecovery");
-  for(const char* key:{"오류 UTC","오류 구분","복구 전","복구 후","결과","점검 UTC"}) {
-    if(settings.contains(key)) m_last[key]=settings.value(key).toString().left(120);
-  }
-  m_success=qMax(0,settings.value("success").toInt());
-  m_failure=qMax(0,settings.value("failure").toInt());
-  m_interrupted=qMax(0,settings.value("interrupted").toInt());
-  const auto history=QJsonDocument::fromJson(settings.value("history").toByteArray()).array();
-  for(const auto& entry:history) {
-    QJsonObject row;
-    for(const char* key:{"오류 UTC","오류 구분","복구 전","복구 후","결과","점검 UTC"})
-      if(entry.toObject().contains(key)) row[key]=entry.toObject().value(key).toString().left(120);
-    if(!row.isEmpty()) m_history.append(row);
-    if(m_history.size()==20) break;
-  }
-  settings.endGroup();
+  readStatistics(settings);
   settings.beginGroup("EmptyRoster");
   for(const char* key:{"점검 UTC","진단","재검색 UTC","재발견 UTC"})
     if(settings.contains(key)) m_empty[key]=settings.value(key).toString().left(160);
@@ -44,6 +30,27 @@ RosterRecovery::RosterRecovery(Mode mode):m_mode(mode) {
 QJsonObject RosterRecovery::diagnostics() const {
   return {{"성공",m_success},{"실패",m_failure},{"중단",m_interrupted},
           {"이력",m_history},{"최근 0명 점검",m_empty}};
+}
+
+QString RosterRecovery::listStatus(const QJsonObject& snapshot) {
+  const int found=snapshot.value("표시 대상 인원").toInt(-1);
+  const int placed=snapshot.value("그룹 배치 인원").toInt(-1);
+  if(found<0 || placed<0) return "미확인 · 목록 자료 없음";
+  if(found!=placed || snapshot.value("목록 불일치").toBool()) {
+    const int missing=snapshot.value("그룹에 없는 인원").toInt(qMax(0,found-placed));
+    return missing>0 ? QString("비정상 · 그룹에서 %1명 누락 · 목록 복구 필요").arg(missing)
+                     : QStringLiteral("비정상 · 그룹 배치 불일치 · 목록 복구 필요");
+  }
+  const auto detail=snapshot.value("목록 점검").toString();
+  if(!found) {
+    const bool blocked=detail.contains("수신 불가");
+    return (blocked ? QStringLiteral("비정상 · ") : QStringLiteral("미확인 · "))+
+        QStringLiteral("발견 0명 · ")+(detail.isEmpty()?QStringLiteral("통신 상태 확인"):detail);
+  }
+  if(!snapshot.value("목록 불일치").isBool()) return "미확인 · 그룹 일치 여부 확인 필요";
+  const int shown=snapshot.value("현재 펼친 목록 인원").toInt(placed);
+  if(shown>=0 && shown<placed) return QString("확인 필요 · %1명 숨김 · 접힌 그룹 확인").arg(placed-shown);
+  return QString("정상 · 발견 %1명 모두 그룹에 배치").arg(found);
 }
 
 QString RosterRecovery::emptyStatus(const QJsonObject& network) {
@@ -120,7 +127,8 @@ void RosterRecovery::monitorEmpty(bool empty,const QJsonObject& network,const st
   if(ready && m_emptyDelay.elapsed()<10000) return;
   const auto status=emptyStatus(network);
   const bool changed=m_empty.contains("재발견 UTC") || m_empty.value("진단").toString()!=status;
-  const bool search=ready && network.value("인식한사용자수").toInt()==0 &&
+  // The caller already checked visible contacts. Cached offline users still count in userList.
+  const bool search=ready &&
       (!m_lastSearch.isValid() || m_lastSearch.elapsed()>=60000);
   if(!changed && !search) return;
   if(m_empty.contains("재발견 UTC")) m_empty={};
@@ -137,6 +145,29 @@ void RosterRecovery::monitorEmpty(bool empty,const QJsonObject& network,const st
 void RosterRecovery::save() {
   if(m_mode==Mode::Simulation) return;
   lmcSettings settings;
+  writeStatistics(settings);
+}
+
+void RosterRecovery::readStatistics(QSettings& settings) {
+  settings.beginGroup("RosterRecovery");
+  for(const char* key:{"오류 UTC","오류 구분","복구 전","복구 후","결과","점검 UTC"}) {
+    if(settings.contains(key)) m_last[key]=settings.value(key).toString().left(120);
+  }
+  m_success=qMax(0,settings.value("success").toInt());
+  m_failure=qMax(0,settings.value("failure").toInt());
+  m_interrupted=qMax(0,settings.value("interrupted").toInt());
+  const auto history=QJsonDocument::fromJson(settings.value("history").toByteArray()).array();
+  for(const auto& entry:history) {
+    QJsonObject row;
+    for(const char* key:{"오류 UTC","오류 구분","복구 전","복구 후","결과","점검 UTC"})
+      if(entry.toObject().contains(key)) row[key]=entry.toObject().value(key).toString().left(120);
+    if(!row.isEmpty()) m_history.append(row);
+    if(m_history.size()==20) break;
+  }
+  settings.endGroup();
+}
+
+void RosterRecovery::writeStatistics(QSettings& settings) const {
   settings.beginGroup("RosterRecovery");
   settings.remove("");
   settings.setValue("success",m_success);
@@ -146,6 +177,33 @@ void RosterRecovery::save() {
   for(auto it=m_last.begin();it!=m_last.end();++it) settings.setValue(it.key(),it.value().toString());
   settings.endGroup();
   settings.sync();
+}
+
+bool RosterRecovery::verifyStatisticsStorage() {
+  QTemporaryDir dir;
+  if(!dir.isValid()) return false;
+  const auto path=dir.filePath("trial.ini");
+  RosterRecovery source(Mode::Simulation);
+  const QJsonObject missing{{"표시 대상 인원",3},{"그룹 배치 인원",2},{"목록 불일치",true}};
+  const QJsonObject complete{{"표시 대상 인원",3},{"그룹 배치 인원",3},{"목록 불일치",false}};
+  // Keep failure last because it starts the real recovery cooldown.
+  for(int i=0;i<4;++i) {
+    source.check(missing,true,[]{});
+    source.check(missing,true,[]{});
+    if(i==2) source.interrupt();
+    else source.check(i==3?missing:complete,true,[]{});
+  }
+  {
+    QSettings output(path,QSettings::IniFormat);
+    source.writeStatistics(output);
+    if(output.status()!=QSettings::NoError) return false;
+  }
+  QSettings input(path,QSettings::IniFormat);
+  RosterRecovery restored(Mode::Simulation);
+  restored.readStatistics(input);
+  return input.status()==QSettings::NoError && restored.m_success==2 &&
+      restored.m_failure==1 && restored.m_interrupted==1 && restored.m_history.size()==4 &&
+      restored.diagnostics()==source.diagnostics() && restored.report()==source.report();
 }
 
 void RosterRecovery::interrupt() {

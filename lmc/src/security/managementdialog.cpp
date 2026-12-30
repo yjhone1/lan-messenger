@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "managementdialog.h"
+#include "app/rosterrecovery.h"
 #include "terminationdiagnostics.h"
 #include <QDateTime>
 #include <QTextDocument>
@@ -93,11 +94,15 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   auto* leftLayout = new QVBoxLayout(left);
   auto* search = new QLineEdit(left);
   m_search=search;
+  search->setObjectName("managementPeerSearch");
   search->setPlaceholderText(tr("이름·IP 검색"));
+  search->setClearButtonEnabled(true);
   leftLayout->addWidget(search);
   m_peers = new QTableWidget(0, 9, left);
   m_peers->setObjectName("managementPeers");
-  m_peers->setHorizontalHeaderLabels({tr("대화명 / PC명"), tr("IP"), tr("버전"), tr("목록 상태"), tr("마지막 인증 조회"), tr("업데이트 확인"),tr("마지막 발견 (현지 시각)"),tr("최근 포트 오류 (인증 조회)"),tr("목록 자동 복구 (인증 조회)")});
+  m_peers->setHorizontalHeaderLabels({tr("대화명 / PC명"), tr("IP"), tr("버전"), tr("발견 상태"), tr("마지막 인증 조회"), tr("업데이트 확인"),tr("마지막 발견 (현지 시각)"),tr("통신 상태 (인증 조회)"),tr("대상 목록 점검 (인증 조회)")});
+  m_peers->horizontalHeader()->moveSection(3,1);
+  m_peers->horizontalHeader()->moveSection(8,3);
   m_peers->setColumnWidth(8,250);
   m_peers->setColumnWidth(3,165);
   m_peers->setColumnWidth(6,165);
@@ -148,7 +153,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   m_runBatch=new QPushButton(tr("전체 PC 점검"),this);
   m_runBatch->setObjectName("runStability");
   m_cancelBatch=new QPushButton(tr("중지"),this);
-  m_errorsOnly=new QCheckBox(tr("오류 PC만 표시"),this);
+  m_errorsOnly=new QCheckBox(tr("비정상·미확인만 표시"),this);
   m_saveBatch=new QPushButton(tr("표시 결과 저장"),this);
   m_errorsOnly->setObjectName("stabilityErrors");
   m_cancelBatch->setObjectName("stopStability");
@@ -311,7 +316,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   layout->addWidget(exportResult);
   connect(exportResult, &QPushButton::clicked, this, [this] {if(!m_resultSession->canSave()||m_result.isEmpty())return;QString html=m_result.value("op")=="health"?m_health->toHtml():"<h2>관리자 조회 결과</h2><pre>"+QString::fromUtf8(QJsonDocument(m_result).toJson(QJsonDocument::Indented)).toHtmlEscaped()+"</pre>";saveAdminView(this,m_resultSession,html,{{"target",m_target},{"result",m_result}}); });
   connect(m_peers, &QTableWidget::itemSelectionChanged, this, &ManagementDialog::choose);
-  connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {for(int r=0;r<m_peers->rowCount();++r){bool match=false;for(int c=0;c<2;++c)match=match||m_peers->item(r,c)->text().contains(text,Qt::CaseInsensitive);m_peers->setRowHidden(r,!match);} });
+  connect(search, &QLineEdit::textChanged, this, &ManagementDialog::filterPeers);
   connect(m_consoleSession, &AdminViewSession::expired, this, &ManagementDialog::expireConsole);
   connect(m_resultSession, &AdminViewSession::expired, this, &ManagementDialog::clearResults);
   auto* policy = new QTimer(this);
@@ -360,6 +365,18 @@ void ManagementDialog::setPeers(const QList<User>& peers) {
   }
   renderPeers();
 }
+void ManagementDialog::filterPeers() {
+  const auto query=m_search->text().trimmed();
+  for(int r=0;r<m_peers->rowCount();++r) {
+    const bool match=m_peers->item(r,0)->text().contains(query,Qt::CaseInsensitive) ||
+                     m_peers->item(r,1)->text().contains(query,Qt::CaseInsensitive);
+    m_peers->setRowHidden(r,!match);
+  }
+  if(m_peers->currentRow()>=0 && m_peers->isRowHidden(m_peers->currentRow())) {
+    m_peers->setCurrentCell(-1,-1);
+    choose();
+  }
+}
 void ManagementDialog::renderPeers() {
   const auto previous = m_target;
   QSignalBlocker block(m_peers);
@@ -377,25 +394,29 @@ void ManagementDialog::renderPeers() {
     const bool online=m_online.contains(id);
     const auto seen=QDateTime::fromString(row.value("seen").toString(),Qt::ISODate).toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
     const auto state=!online ? tr("오프라인 · 원인 미확인") :
-        m_returned.contains(id) ? tr("재발견 · 인증 조회 필요") : tr("대화 상대 목록에 있음");
+        m_returned.contains(id) ? tr("온라인 · 재발견") : tr("온라인 · 발견 확인");
     QStringList values{row.value("name").toString(),row.value("ip").toString(),row.value("version").toString(),
         state,stored.value("verifiedUtc").toString(),stored.value("updateState").toString(),seen,
-        online ? stored.value("portSummary").toString(tr("관리자 상태 조회에서 확인")) : tr("재연결 후 확인"),
-        online ? stored.value("rosterSummary").toString(tr("관리자 상태 조회에서 확인")) : tr("재연결 후 확인")};
-    const auto query=m_search->text();
-    m_peers->setRowHidden(r,!values[0].contains(query,Qt::CaseInsensitive) && !values[1].contains(query,Qt::CaseInsensitive));
+        online ? stored.value("portSummary").toString(tr("미확인 · 조회 전")) : tr("미확인 · 재연결 필요"),
+        online ? stored.value("rosterSummary").toString(tr("미확인 · 조회 전")) : tr("미확인 · 재연결 필요")};
     for(int c = 0; c < values.size(); ++c) {
       auto* item = new QTableWidgetItem(values[c]);
       item->setData(Qt::UserRole, id);
-      item->setToolTip(Qt::convertFromPlainText(values[c]));
+      QString detail=values[c];
+      if(c==7) detail+=stored.value("portHistory").toString();
+      if(c==8) detail+=stored.value("rosterHistory").toString();
+      item->setToolTip("<qt>"+detail.toHtmlEscaped().replace("\n","<br>")+"</qt>");
       if(!online) item->setFlags(Qt::NoItemFlags);
       m_peers->setItem(r, c, item);
     }
     if(online && id == previous)
       selectedRow = r;
   }
-  if(selectedRow >= 0)
+  filterPeers();
+  if(selectedRow >= 0 && !m_peers->isRowHidden(selectedRow))
     m_peers->selectRow(selectedRow);
+  else if(selectedRow>=0)
+    choose();
   m_peers->verticalScrollBar()->setValue(scroll);
 }
 void ManagementDialog::showDiagnostics(const QString& target,const QJsonObject& snapshot) {
@@ -403,27 +424,34 @@ void ManagementDialog::showDiagnostics(const QString& target,const QJsonObject& 
   m_diagnostics->showAdminDiagnostics(target,snapshot);
   const auto connection=snapshot.value("목록연결설정점검").toObject();
   QStringList issues;
-  bool available=false;
+  int listening=0;
+  QStringList pending;
+  QString history;
   for(const auto& protocol:QStringList{"UDP","TCP"}) {
     const auto info=connection.value(protocol+"포트점검").toObject();
-    if(info.isEmpty()) continue;
-    available=true;
+    const auto state=info.value("현재 상태").toString();
     if(info.contains("오류 포트"))
-      issues.append(QString("%1 %2 · %3 · %4").arg(protocol).arg(info.value("오류 포트").toInt())
-          .arg(info.value("오류 구분").toString(),info.contains("복구 UTC") ? tr("복구 기록 있음") : tr("복구 기록 없음")));
+      history+=tr("\n최근 기록 · %1 %2 · %3 · %4").arg(protocol).arg(info.value("오류 포트").toInt())
+          .arg(info.value("오류 구분").toString(),info.contains("복구 UTC")?tr("복구 완료"):tr("복구 미확인"));
+    if(state=="수신 중") ++listening;
+    else if(state=="자동 재시도 중")
+      issues << tr("%1 수신 불가 · %2 · 재시도 중").arg(protocol,info.value("오류 구분").toString(tr("포트 확인 필요")));
+    else pending << protocol+" "+(state.isEmpty()?tr("자료 없음"):state);
   }
   auto data=m_observations.value(target).toObject();
   const auto repair=connection.value("목록 자동 복구").toObject();
-  data["rosterSummary"]=connection.contains("목록 자동 복구")
-      ? repair.value("결과").toString(tr("자동 복구 기록 없음")) : tr("점검 자료 없음");
+  data["rosterSummary"]=RosterRecovery::listStatus(connection);
+  data["portHistory"]=history;
+  QString rosterHistory;
+  if(!repair.value("결과").toString().isEmpty())
+    rosterHistory=tr("\n최근 기록 · ")+repair.value("결과").toString();
   const auto totals=connection.value("목록 복구 통계").toObject();
-  if(!totals.isEmpty()) {
-    const auto prefix=connection.value("표시 대상 인원").toInt(-1)==0 && connection.value("그룹 배치 인원").toInt(-1)==0
-        ? tr("0명 · ")+connection.value("목록 점검").toString() : data.value("rosterSummary").toString();
-    data["rosterSummary"]=prefix+tr(" · 성공 %1 / 실패 %2 / 중단 %3").arg(totals.value("성공").toInt())
+  if(!totals.isEmpty())
+    rosterHistory+=tr("\n성공 %1 / 실패 %2 / 중단 %3").arg(totals.value("성공").toInt())
         .arg(totals.value("실패").toInt()).arg(totals.value("중단").toInt());
-  }
-  data["portSummary"]=!available ? tr("점검 자료 없음") : issues.isEmpty() ? tr("포트 오류 기록 없음") : issues.join(" / ");
+  data["rosterHistory"]=rosterHistory;
+  data["portSummary"]=!issues.isEmpty()?tr("비정상 · ")+issues.join(" / "):
+      listening==2?tr("정상 · UDP/TCP 수신 중"):tr("미확인 · ")+pending.join(" / ");
   data["verifiedUtc"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
   m_observations[target]=data;
   m_returned.remove(target);
@@ -806,9 +834,12 @@ void ManagementDialog::startBatch(bool live) {
   const auto headers=live?StabilityReport::liveHeaders():StabilityReport::headers();
   m_stability->setColumnCount(headers.size());
   m_stability->setHorizontalHeaderLabels(headers);
+  auto* header=m_stability->horizontalHeader();
+  header->moveSection(header->visualIndex(13),3);
+  header->setSectionResizeMode(13,QHeaderView::Interactive);
+  header->resizeSection(13,260);
   if(live) {
-    auto* header=m_stability->horizontalHeader();
-    int position=3;
+    int position=4;
     for(int column:{17,24,25,23,18,19,20,21,26,27,28,29,30,31,22})
       header->moveSection(header->visualIndex(column),position++);
   }
@@ -868,18 +899,32 @@ void ManagementDialog::finishRow(const QString& id,const QJsonObject& data) {
 void ManagementDialog::renderStability(int row,const QJsonObject& data) {
   bool error=false;
   auto cells=StabilityReport::cells(data,error,m_period->currentIndex());
+  const bool unknown=cells.first()==tr("조회 실패");
   if(m_liveBatch) {
     bool failed=false;
-    cells+=StabilityReport::liveCells(data,failed);
+    const auto live=StabilityReport::liveCells(data,failed);
+    cells+=live;
     const auto report=data.value("report").toObject();
     const auto resource=report.value("resources").toObject();
-    if(cells[0]==tr("조회 실패")) cells[0]=tr("미확인");
-    else if(error || failed) cells[0]=tr("오류");
-    else if(!resource.value("enough").toBool() || resource.value("memoryGrowth").toBool() ||
+    if(!resource.value("enough").toBool() || resource.value("memoryGrowth").toBool() ||
             resource.value("handleGrowth").toBool() || !report.value("dump").toObject().value("enabled").toBool())
       cells[0]=tr("주의");
+    if(!unknown && cells[11].isEmpty()) {
+      if(live.at(1)==tr("응답 없음")) cells[11]=tr("감시 프로세스 응답 없음");
+      else if(live.at(2)==tr("실패")) cells[11]=tr("시험 종료 감지 실패");
+      else if(live.at(3)==tr("실패")) cells[11]=tr("시험 재실행 실패");
+      else if(live.at(4)==tr("제한")) cells[11]=tr("자동 복구 조건 미충족");
+      else if(failed || cells[0]==tr("주의")) cells[11]=live.at(5);
+    }
     error=error || failed;
   }
+  if(unknown) cells[0]=tr("미확인");
+  else if(error) cells[0]=tr("비정상");
+  else if(cells[0]==tr("주의")) {
+    cells[0]=tr("확인 필요");
+    if(cells[11].isEmpty()) cells[11]=cells[3].contains("백업")?tr("백업에서 목록 복원"):tr("자동 재실행 기록 확인");
+  }
+  if(cells[11].isEmpty() && cells[0]==tr("정상")) cells[11]=tr("점검 완료");
   for(int i=0;i<cells.size();++i) {
     auto* cell=m_stability->item(row,i+2);
     cell->setText(cells.at(i));
@@ -902,12 +947,14 @@ void ManagementDialog::stopBatch() {
 }
 
 void ManagementDialog::updateBatch() {
-  int errors=0,visible=0,offline=0,stopped=0;
+  int abnormal=0,unknown=0,attention=0,visible=0,offline=0,stopped=0;
   const int total=m_stability->rowCount();
   for(int row=0;row<total;++row) {
     const auto* item=m_stability->item(row,2);
     const bool error=item->data(Qt::UserRole).toBool();
-    if(error) ++errors;
+    if(item->text()==tr("비정상")) ++abnormal;
+    if(item->text()==tr("미확인")) ++unknown;
+    if(item->text()==tr("확인 필요")) ++attention;
     if(item->text()==tr("오프라인")) ++offline;
     if(item->text()==tr("중지")) ++stopped;
     if(!m_reports.contains(row)) m_stability->item(row,StabilityReport::headers().size()-1)->setText(m_period->currentText());
@@ -916,8 +963,8 @@ void ManagementDialog::updateBatch() {
     if(!hide) ++visible;
   }
   const int pendingCount=m_batch.size()+m_queue.size();
-  m_progress->setText(tr("전체 %1 · 점검 완료 %2 · 오류(조회 미확인 포함) %3 · 오프라인 %4 · 중지 %5 · 표시 %6")
-      .arg(total).arg(total-pendingCount-offline-stopped).arg(errors).arg(offline).arg(stopped).arg(visible));
+  m_progress->setText(tr("전체 %1 · 점검 완료 %2 · 비정상 %3 · 확인 필요 %4 · 미확인 %5 · 오프라인 %6 · 중지 %7 · 표시 %8")
+      .arg(total).arg(m_reports.size()).arg(abnormal).arg(attention).arg(unknown).arg(offline).arg(stopped).arg(visible));
   m_runBatch->setEnabled(!pendingCount && !m_expired);
   m_liveButton->setEnabled(!pendingCount && !m_expired);
   m_cancelBatch->setEnabled(pendingCount>0);

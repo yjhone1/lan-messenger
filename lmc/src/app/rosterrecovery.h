@@ -5,18 +5,24 @@
 #include <QJsonArray>
 #include <functional>
 
+class QSettings;
+
 class RosterRecovery {
 public:
   enum class Mode { Live, Simulation };
   explicit RosterRecovery(Mode mode=Mode::Live);
   static QString emptyStatus(const QJsonObject& network);
+  static QString listStatus(const QJsonObject& snapshot);
   static QString emptyDetails(const QJsonObject& network);
   void monitorEmpty(bool empty,const QJsonObject& network,const std::function<void()>& rediscover);
   QJsonObject diagnostics() const;
   void check(const QJsonObject& stats, bool connected, const std::function<void()>& repair);
   QJsonObject report() const { return m_last; }
   void interrupt();
+  static bool verifyStatisticsStorage();
 private:
+  void readStatistics(QSettings& settings);
+  void writeStatistics(QSettings& settings) const;
   void save();
   void finish(const QString& result, const QJsonObject& stats);
   void saveEmpty();
