@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.46'
+  LMC_VERSION: '1.4.0.47'
 
 jobs:
   test-release-cleanup:
@@ -547,8 +547,8 @@ jobs:
             stage-win32/**
             lan-messenger-windows-x86.zip
 
-  package-universal:
-    name: Package Universal 32/64-bit & Win7 Installers
+  package-installers:
+    name: Build and test Windows installers
     needs: [build-win64, build-win32, test-release-cleanup]
     runs-on: windows-latest
 
@@ -637,8 +637,43 @@ jobs:
             lan-messenger-windows-x64.zip
             lan-messenger-windows-x86.zip
 
+  verify-running-upgrade:
+    name: Verify live upgrade from 1.4.0.${{ matrix.previous }} (${{ matrix.bits }}-bit)
+    needs: package-installers
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        previous: [45, 46]
+        bits: [32, 64]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: lan-messenger-windows-v${{ env.LMC_VERSION }}
+      - name: Verify release hashes, live replacement and restart
+        shell: pwsh
+        env:
+          LMC_RUNNER: ${{ runner.environment }}
+          BITS: ${{ matrix.bits }}
+          PREVIOUS: ${{ matrix.previous }}
+        run: ./tools/ci/test-running-upgrade.ps1
+
+  package-universal:
+    name: Package Universal 32/64-bit & Win7 Installers
+    needs: [package-installers, verify-running-upgrade]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: lan-messenger-windows-v${{ env.LMC_VERSION }}
       - name: Publish GitHub Release
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: "v${{ env.LMC_VERSION }}"
@@ -647,7 +682,7 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            업데이트 시 기존 방화벽 설정과 설치 경로를 유지합니다. 통신이 늦게 허용된 경우에도 기존 연결과 그룹을 유지하면서 대화 상대를 다시 찾습니다.
+            실행 중 업데이트할 때 메신저 파일이 사용 중이면 기다립니다. 실행 파일 교체와 버전 등록을 확인한 후 설치를 완료합니다.
 
             LAN Messenger 서비스는 종료될 예정입니다.
 
