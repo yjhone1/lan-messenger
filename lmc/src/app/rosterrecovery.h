@@ -13,7 +13,6 @@ public:
   explicit RosterRecovery(Mode mode=Mode::Live);
   static QString emptyStatus(const QJsonObject& network);
   static QString listStatus(const QJsonObject& snapshot);
-  static QString emptyDetails(const QJsonObject& network);
   void monitorEmpty(bool empty,const QJsonObject& network,const std::function<void()>& rediscover);
   QJsonObject diagnostics() const;
   void check(const QJsonObject& stats, bool connected, const std::function<void()>& repair);
@@ -30,6 +29,7 @@ private:
   QJsonObject m_empty;
   QElapsedTimer m_emptyDelay;
   QElapsedTimer m_lastSearch;
+  bool m_startupRetry=false;
   QJsonArray m_history;
   int m_success=0, m_failure=0, m_interrupted=0;
   QJsonObject m_last;

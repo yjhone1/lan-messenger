@@ -26,7 +26,6 @@
 #define MAINWINDOW_H
 
 #include <QWidget>
-#include <functional>
 #include <QSystemTrayIcon>
 #include <QMenuBar>
 #include <QMenu>
@@ -64,7 +63,6 @@ public:
   void addUser(User* pUser,bool silent=false);
   void rebuildContacts(QList<Group> groups,QList<User> contacts,bool expand=true);
   QJsonObject rosterDiagnostics(const QList<User>& contacts) const;
-  void openRosterDialog(std::function<QList<User>()> contacts,std::function<QJsonObject()> network);
   void updateUser(User* pUser);
   void removeUser(QString* lpszUserId,bool silent=false);
   void restoreOffline(QList<User> users);
@@ -81,7 +79,6 @@ signals:
   void chatRoomStarting(QString* lpszThreadId);
   void showManagement();
   void recoverContacts();
-  void showAllContacts();
   void showTransfers(void);
   void showHistory(void);
   void showSettings(void);
@@ -168,9 +165,6 @@ private:
   QMenu* pHelpMenu;
   QMenu* pStatusMenu;
   QMenu* pAvatarMenu;
-  QMenu* pMoveUserMenu;
-  QAction* groupMoveUp;
-  QAction* groupMoveDown;
   QMenu* pGroupMenu;
   QMenu* pUserMenu;
   QToolButton* btnStatus;

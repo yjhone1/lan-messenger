@@ -14,7 +14,7 @@ permissions:
 env:
   QT6_VERSION: '6.6.3'
   QT5_VERSION: '5.15.2'
-  LMC_VERSION: '1.4.0.44'
+  LMC_VERSION: '1.4.0.45'
 
 jobs:
   test-release-cleanup:
@@ -640,7 +640,7 @@ jobs:
           body: |
             LAN Messenger v${{ env.LMC_VERSION }}
 
-            기존 연결을 유지하면서 목록에서 일부 누락된 대화 상대를 자동으로 다시 찾도록 개선했습니다.
+            시작 시 대화 상대 자동 재검색과 업데이트 시 방화벽 규칙 처리를 개선했습니다. 그룹 이동은 드래그로 통일하고 목록 복구 메뉴를 정리했습니다.
 
             LAN Messenger 서비스는 종료될 예정입니다.
 

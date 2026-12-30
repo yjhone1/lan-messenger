@@ -23,11 +23,6 @@
 
 
 #include <QDesktopServices>
-#include <QListWidget>
-#include <QPushButton>
-#include <QScrollBar>
-#include <QVBoxLayout>
-#include "app/rosterrecovery.h"
 #include <QJsonObject>
 #include <QSet>
 #include <QTimer>
@@ -224,114 +219,6 @@ QJsonObject lmcMainWindow::rosterDiagnostics(const QList<User>& contacts) const 
   return {{"오프라인 보관 인원",offline},{"목록 불일치",mismatch},{"표시 대상 인원",int(discovered.size())},{"그룹 배치 인원",total},{"현재 펼친 목록 인원",visible},
           {"그룹에 없는 인원",int((discovered-listed).size())},
           {"목록 점검",mismatch ? "목록 복구 권장" : total==0 ? "표시 대상 없음 · 통신 상태 확인" : visible<total ? "접힌 그룹 확인" : "일치"}};
-}
-
-void lmcMainWindow::openRosterDialog(std::function<QList<User>()> getContacts,
-                                     std::function<QJsonObject()> network) {
-  if(auto* existing=findChild<QDialog*>("rosterDialog")) {
-    if(auto* search=existing->findChild<QLineEdit*>()) search->clear();
-    existing->showNormal();
-    existing->raise();
-    existing->activateWindow();
-    return;
-  }
-  auto* dialog=new QDialog(this);
-  dialog->setObjectName("rosterDialog");
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setWindowTitle(tr("목록 복구"));
-  dialog->resize(520,520);
-  auto* layout=new QVBoxLayout(dialog);
-  auto* summary=new QLabel(dialog);
-  summary->setWordWrap(true);
-  layout->addWidget(summary);
-  auto* search=new QLineEdit(dialog);
-  search->setPlaceholderText(tr("이름 또는 IP 검색"));
-  search->setClearButtonEnabled(true);
-  layout->addWidget(search);
-  auto* list=new QListWidget(dialog);
-  layout->addWidget(list,1);
-  auto* empty=new QLabel(dialog);
-  empty->setObjectName("rosterEmpty");
-  empty->setTextFormat(Qt::PlainText);
-  empty->setWordWrap(true);
-  empty->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  layout->addWidget(empty,1);
-  auto* result=new QLabel(dialog);
-  result->setObjectName("rosterResult");
-  result->setWordWrap(true);
-  result->hide();
-  layout->addWidget(result);
-  auto* repair=new QPushButton(tr("목록 복구 및 다시 검색"),dialog);
-  repair->setAutoDefault(false);
-  layout->addWidget(repair);
-  const auto refresh=[this,summary,list,search,empty,getContacts,network,result,repair] {
-    const auto contacts=getContacts();
-    const auto stats=rosterDiagnostics(contacts);
-    if(repair->isEnabled() && (result->property("discovered").toInt()!=contacts.size() ||
-       result->property("placed").toInt()!=stats.value("그룹 배치 인원").toInt() ||
-       result->property("mismatch").toBool()!=stats.value("목록 불일치").toBool())) result->hide();
-    summary->setText(tr("발견 %1명 · 그룹 배치 %2명 · 펼친 목록 %3명 · 오프라인 %5명\n%4")
-        .arg(contacts.size()).arg(stats.value("그룹 배치 인원").toInt())
-        .arg(stats.value("현재 펼친 목록 인원").toInt()).arg(stats.value("목록 점검").toString()).arg(stats.value("오프라인 보관 인원").toInt()));
-    const auto selected=list->currentItem()?list->currentItem()->data(Qt::UserRole).toString():QString();
-    const int scroll=list->verticalScrollBar()->value();
-    list->clear();
-    for(const auto& user:contacts) {
-      const auto text=user.name+"    "+user.address;
-      if(!text.contains(search->text().trimmed(),Qt::CaseInsensitive)) continue;
-      auto* row=new QListWidgetItem(text,list);
-      row->setData(Qt::UserRole,user.id);
-      if(user.id==selected) list->setCurrentItem(row);
-    }
-    for(int i=0;i<ui.tvUserList->topLevelItemCount();++i) {
-      const auto* group=ui.tvUserList->topLevelItem(i);
-      for(int j=0;j<group->childCount();++j) {
-        const auto* item=group->child(j);
-        if(!item->isDisabled()) continue;
-        const auto text=item->text(0)+"    "+group->text(0)+tr(" · 오프라인");
-        if(!text.contains(search->text().trimmed(),Qt::CaseInsensitive)) continue;
-        auto* row=new QListWidgetItem(text,list);
-        row->setFlags(Qt::NoItemFlags);
-      }
-    }
-    list->verticalScrollBar()->setValue(scroll);
-    list->setVisible(list->count()>0);
-    empty->setVisible(contacts.isEmpty() || list->count()==0);
-    if(contacts.isEmpty()) empty->setText(RosterRecovery::emptyDetails(network()));
-    else if(!list->count()) empty->setText(tr("검색 조건에 맞는 사용자가 없습니다. 이름이나 IP 검색어를 지워 보세요."));
-  };
-  connect(list,&QListWidget::itemActivated,dialog,[this,getContacts](QListWidgetItem* row) {
-    if(!row || !(row->flags() & Qt::ItemIsEnabled)) return;
-    QString id=row->data(Qt::UserRole).toString();
-    for(const auto& user:getContacts())
-      if(user.id==id) { emit chatStarting(&id); return; }
-  });
-  connect(repair,&QPushButton::clicked,dialog,[this,dialog,repair,search,refresh,getContacts,result] {
-    repair->setEnabled(false);
-    result->setText(tr("목록을 복구하고 대화 상대를 다시 검색하고 있습니다."));
-    result->show();
-    search->clear();
-    emit recoverContacts();
-    refresh();
-    QTimer::singleShot(getContacts().isEmpty()?6000:2000,dialog,[this,repair,refresh,getContacts,result] {
-      refresh();
-      const auto contacts=getContacts();
-      const auto stats=rosterDiagnostics(contacts);
-      result->setProperty("discovered",int(contacts.size()));
-      result->setProperty("placed",stats.value("그룹 배치 인원").toInt());
-      result->setProperty("mismatch",stats.value("목록 불일치").toBool());
-      result->setText(contacts.isEmpty() ? tr("재검색 결과 · 현재 발견된 사용자가 없습니다.") :
-          stats.value("목록 불일치").toBool() ? tr("복구 후에도 사용자 목록이 일치하지 않습니다.") :
-          tr("복구 후 확인 · 발견 %1명과 그룹 배치가 일치합니다.").arg(contacts.size()));
-      repair->setEnabled(true);
-    });
-  });
-  connect(search,&QLineEdit::textChanged,dialog,refresh);
-  auto* timer=new QTimer(dialog);
-  connect(timer,&QTimer::timeout,dialog,refresh);
-  timer->start(1000);
-  refresh();
-  dialog->show();
 }
 
 void lmcMainWindow::addUser(User* pUser,bool silent) {
@@ -716,9 +603,6 @@ void lmcMainWindow::tvUserList_itemContextMenu(QTreeWidgetItem* pItem, QPoint& p
 
     bool defGroup = (pItem->data(0, IdRole).toString().compare(GRP_DEFAULT_ID) == 0);
     groupDeleteAction->setEnabled(!defGroup);
-    const int row=ui.tvUserList->indexOfTopLevelItem(pItem);
-    groupMoveUp->setEnabled(row>0);
-    groupMoveDown->setEnabled(row+1<ui.tvUserList->topLevelItemCount());
     pGroupMenu->exec(pos);
   } else if(pItem->data(0, TypeRole).toString().compare("User") == 0) {
     for(int index = 0; index < pUserMenu->actions().count(); index++)
@@ -729,19 +613,6 @@ void lmcMainWindow::tvUserList_itemContextMenu(QTreeWidgetItem* pItem, QPoint& p
     bool folderCap = ((pItem->data(0, CapsRole).toUInt() & UC_Folder) == UC_Folder);
     pUserMenu->actions()[2]->setEnabled(folderCap);
     userRemoteAction->setVisible(AdminViewSession::isDesignatedPc());
-    pMoveUserMenu->clear();
-    const auto id=pItem->data(0,IdRole).toString();
-    for(int i=0;i<ui.tvUserList->topLevelItemCount();++i) {
-      auto* group=ui.tvUserList->topLevelItem(i);
-      auto* action=pMoveUserMenu->addAction(group->text(0).replace("&","&&"));
-      action->setEnabled(group!=pItem->parent());
-      const auto destination=group->data(0,IdRole).toString();
-      connect(action,&QAction::triggered,this,[this,id,destination] {
-        QString userId=id,groupId=destination;
-        auto* target=getGroupItem(&groupId);
-        if(target) ui.tvUserList->moveRosterItem(getUserItem(&userId),target);
-      });
-    }
     pUserMenu->exec(pos);
   }
 }
@@ -957,8 +828,6 @@ void lmcMainWindow::createMainMenu(void) {
                                               QKeySequence(static_cast<int>(Qt::CTRL) | static_cast<int>(Qt::Key_J)));
 #endif
   pToolsMenu->addSeparator();
-  pToolsMenu->addAction(tr("목록 복구"),this,&lmcMainWindow::showAllContacts);
-  pToolsMenu->addSeparator();
   settingsAction = ActionHelper::createAction(pToolsMenu, "&Preferences", this,
                                               &lmcMainWindow::traySettingsAction_triggered,
                                               QIcon(QPixmap(IDR_TOOLS, "PNG")), QKeySequence::Preferences);
@@ -1062,19 +931,6 @@ void lmcMainWindow::createGroupMenu(void) {
                                                  &lmcMainWindow::groupRenameAction_triggered);
   groupDeleteAction = ActionHelper::createAction(pGroupMenu, "&Delete This Group", this,
                                                  &lmcMainWindow::groupDeleteAction_triggered);
-  pGroupMenu->addSeparator();
-  groupMoveUp=pGroupMenu->addAction(tr("그룹 위로 이동"));
-  groupMoveDown=pGroupMenu->addAction(tr("그룹 아래로 이동"));
-  for(auto* action:{groupMoveUp,groupMoveDown}) {
-    connect(action,&QAction::triggered,this,[this,action] {
-      QString id=action->data().toString();
-      auto* group=getGroupItem(&id);
-      if(!group) return;
-      const int row=ui.tvUserList->indexOfTopLevelItem(group);
-      auto* target=ui.tvUserList->topLevelItem(row+(action==groupMoveUp?-1:1));
-      if(target) ui.tvUserList->moveRosterItem(group,target);
-    });
-  }
 }
 
 void lmcMainWindow::createUserMenu(void) {
@@ -1094,7 +950,6 @@ void lmcMainWindow::createUserMenu(void) {
   pUserMenu->addSeparator();
   userInfoAction = ActionHelper::createAction(pUserMenu, "Get &Information", this,
                                               &lmcMainWindow::userInfoAction_triggered);
-  pMoveUserMenu=pUserMenu->addMenu(tr("그룹으로 이동"));
 }
 
 void lmcMainWindow::createToolBar(void) {

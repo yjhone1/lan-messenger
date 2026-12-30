@@ -104,7 +104,6 @@ lmcCore::lmcCore(void) {
       });
     m_rosterRecovery.check(stats,pMessaging->isConnected(),[this]{ rebuildRoster(); });
   });
-  connect(pMainWindow,&lmcMainWindow::showAllContacts,this,&lmcCore::showAllContacts);
   connect(pMainWindow, &lmcMainWindow::groupUpdated, this, &lmcCore::updateGroup);
   pPublicChatWindow = new lmcChatRoomWindow();
   connect(pPublicChatWindow, &lmcChatRoomWindow::messageSent, this, &lmcCore::sendMessage);
@@ -425,7 +424,7 @@ void lmcCore::sendMessage(MessageType type, QString* lpszUserId, XmlMessage* pMe
     routeGroupMessage(type, lpszUserId, pMessage);
     break;
   case MT_Refresh:
-    pMessaging->update();
+    pMessaging->rediscoverContacts();
     break;
   default:
     break;
@@ -648,12 +647,6 @@ void lmcCore::rebuildRoster() {
   pMainWindow->rebuildContacts(pMessaging->groupList,pMessaging->visibleContacts());
   pMainWindow->restoreOffline(pMessaging->offlineContacts());
   pMessaging->rediscoverContacts();
-}
-
-void lmcCore::showAllContacts() {
-  if(pMessaging->visibleContacts().isEmpty()) pMessaging->rediscoverContacts();
-  pMainWindow->openRosterDialog([this]{ return pMessaging->visibleContacts(); },
-                                [this]{ return pMessaging->connectionDiagnostics(); });
 }
 
 void lmcCore::updateGroup(GroupOp op, QVariant value1, QVariant value2) {
