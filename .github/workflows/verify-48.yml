@@ -169,7 +169,12 @@ jobs:
           }
           $env:QT_QPA_FONTDIR = Join-Path $env:WINDIR "Fonts"
           $env:QT_LOGGING_TO_CONSOLE="1"
-          & ./build-x64/tests/tst_networkrecovery.exe -o result.txt,txt
-          $code=$LASTEXITCODE
-          Get-Content result.txt
-          if ($code -ne 0) { exit $code }
+          $p=Start-Process -FilePath ./build-x64/tests/tst_networkrecovery.exe -ArgumentList '-o result.txt,txt' -PassThru -WindowStyle Hidden
+          if (!$p.WaitForExit(540000)) {throw 'Timed out'}
+          Write-Host "Fixture exit $($p.ExitCode)"
+          for($i=0;$i -lt 60;$i++){
+            try { $report=Get-Content -Raw result.txt -ErrorAction Stop; break } catch {Start-Sleep -Seconds 1}
+          }
+          if (!$report){throw 'Report unavailable'}
+          Write-Host $report
+          if ($p.ExitCode -ne 0 -or $report -notmatch 'PASS round 3' -or $report -notmatch '0 failed, 0 skipped') {throw 'Missing validation or failed tests'}
