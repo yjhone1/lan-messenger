@@ -28,7 +28,6 @@
 #include <QTimer>
 #include <QRandomGenerator>
 #include <QUrl>
-#include <QShortcut>
 #include "mainwindow.h"
 #include "security/adminviewsession.h"
 #include "security/utilitydialog.h"
@@ -36,7 +35,6 @@
 #include "gui/widgets/actionhelper.h"
 #include "gui/chat/messagelog.h"
 #include "messaging/history.h"
-#include "capture/capturewindow.h"
 
 lmcMainWindow::lmcMainWindow(QWidget* parent, Qt::WindowFlags flags)
     : QWidget(parent, flags) {
@@ -108,8 +106,6 @@ void lmcMainWindow::init(User* pLocalUser, QList<Group>* pGroupList, bool connec
 
   rebuildContacts(*pGroupList,{},false);
 
-  new QShortcut(QKeySequence(Qt::Key_Print), this, SLOT(captureAction_triggered()));
-  new QShortcut(QKeySequence(Qt::Key_F11), this, SLOT(captureAction_triggered()));
 }
 
 void lmcMainWindow::start(void) {
@@ -585,7 +581,6 @@ void lmcMainWindow::tvUserList_itemContextMenu(QTreeWidgetItem* pItem, QPoint& p
     pUserMenu->actions()[1]->setEnabled(fileCap);
     bool folderCap = ((pItem->data(0, CapsRole).toUInt() & UC_Folder) == UC_Folder);
     pUserMenu->actions()[2]->setEnabled(folderCap);
-    userRemoteAction->setVisible(AdminViewSession::isDesignatedPc());
     pUserMenu->exec(pos);
   }
 }
@@ -719,11 +714,6 @@ void lmcMainWindow::userFolderAction_triggered(void) {
   }
 }
 
-void lmcMainWindow::userRemoteAction_triggered(void) {
-  if(!ui.tvUserList->currentItem() || ui.tvUserList->currentItem()->isDisabled() || !ui.tvUserList->currentItem()->parent()) return;
-  QString userId = ui.tvUserList->currentItem()->data(0, IdRole).toString();
-  emit remoteStarting(&userId);
-}
 
 void lmcMainWindow::userInfoAction_triggered(void) {
   if(!ui.tvUserList->currentItem() || ui.tvUserList->currentItem()->isDisabled() || !ui.tvUserList->currentItem()->parent()) return;
@@ -761,11 +751,7 @@ void lmcMainWindow::createMainMenu(void) {
   exitAction = ActionHelper::createAction(pFileMenu, "E&xit", this, &lmcMainWindow::trayExitAction_triggered,
                                           QIcon(QPixmap(IDR_CLOSE, "PNG")));
   pToolsMenu = pMainMenu->addMenu("&Tools");
-  auto* managementAction = pToolsMenu->addAction(tr("관리자 PC 관리…"),this,[this]{emit showManagement();});
-  managementAction->setObjectName("pcManagementAction");
-  managementAction->setVisible(AdminViewSession::isDesignatedPc());
   auto* managementPolicy = new QTimer(this);
-  connect(managementPolicy, &QTimer::timeout, this, [managementAction] { managementAction->setVisible(AdminViewSession::isDesignatedPc()); });
   managementPolicy->start(1000);
   QMenu* utilities = pToolsMenu->addMenu(tr("&Utilities (This PC)"));
   utilities->setObjectName("localUtilitiesMenu");
@@ -776,10 +762,6 @@ void lmcMainWindow::createMainMenu(void) {
   auto* passwordAction=utilities->addAction(tr("Administrator Password..."),this,[this]{configureLocalAdminPassword(this);});
   passwordAction->setObjectName("localAdminPasswordAction");passwordAction->setVisible(AdminViewSession::isDesignatedPc());
   connect(managementPolicy,&QTimer::timeout,this,[passwordAction]{passwordAction->setVisible(AdminViewSession::isDesignatedPc());});
-  captureAction = ActionHelper::createAction(pToolsMenu, "Screen &Capture (OpenSourceCapture)...", this,
-                                             &lmcMainWindow::captureAction_triggered,
-                                             QIcon(QPixmap(IDR_TOOLS, "PNG")),
-                                             QKeySequence(Qt::Key_Print));
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
   historyAction = ActionHelper::createAction(pToolsMenu, "&History", this,
@@ -830,10 +812,6 @@ void lmcMainWindow::createTrayMenu(void) {
   pTrayMenu->addSeparator();
   trayStatusAction = pTrayMenu->addMenu(pStatusMenu);
   trayStatusAction->setText("&Change Status");
-  pTrayMenu->addSeparator();
-  trayCaptureAction = ActionHelper::createAction(pTrayMenu, "Screen &Capture (OpenSourceCapture)...", this,
-                                                 &lmcMainWindow::captureAction_triggered,
-                                                 QIcon(QPixmap(IDR_TOOLS, "PNG")));
   pTrayMenu->addSeparator();
   trayHistoryAction = ActionHelper::createAction(pTrayMenu, "&History", this,
                                                  &lmcMainWindow::trayHistoryAction_triggered,
@@ -915,8 +893,6 @@ void lmcMainWindow::createUserMenu(void) {
                                               &lmcMainWindow::userFileAction_triggered);
   userFolderAction = ActionHelper::createAction(pUserMenu, "Send a Fol&der", this,
                                                 &lmcMainWindow::userFolderAction_triggered);
-  userRemoteAction = ActionHelper::createAction(pUserMenu, "Remote &Desktop...", this,
-                                                &lmcMainWindow::userRemoteAction_triggered);
   pUserMenu->addSeparator();
   userBroadcastAction = ActionHelper::createAction(pUserMenu, "Send &Broadcast Message", this,
                                                    &lmcMainWindow::userBroadcastAction_triggered);
@@ -957,10 +933,6 @@ void lmcMainWindow::createToolBar(void) {
   toolPublicChatAction = ActionHelper::createAction(pToolBar, "&Public Chat", this,
                                                     &lmcMainWindow::publicChatAction_triggered,
                                                     QIcon(QPixmap(IDR_CHATROOM, "PNG")));
-  pToolBar->addSeparator();
-  toolCaptureAction = ActionHelper::createAction(pToolBar, "Screen &Capture (OpenSourceCapture)", this,
-                                                 &lmcMainWindow::captureAction_triggered,
-                                                 QIcon(QPixmap(IDR_TOOLS, "PNG")));
 
   QToolButton* pButton = (QToolButton*)pToolBar->widgetForAction(toolChatAction);
   pButton->setAutoRaise(false);
@@ -971,8 +943,6 @@ void lmcMainWindow::createToolBar(void) {
   pButton = (QToolButton*)pToolBar->widgetForAction(toolChatRoomAction);
   pButton->setAutoRaise(false);
   pButton = (QToolButton*)pToolBar->widgetForAction(toolPublicChatAction);
-  pButton->setAutoRaise(false);
-  pButton = (QToolButton*)pToolBar->widgetForAction(toolCaptureAction);
   pButton->setAutoRaise(false);
 }
 
@@ -1014,7 +984,6 @@ void lmcMainWindow::setUIText(void) {
   userBroadcastAction->setText(tr("Send &Broadcast Message"));
   userFileAction->setText(tr("Send &File"));
   userFolderAction->setText(tr("Send Fol&der"));
-  userRemoteAction->setText(tr("Remote &Desktop..."));
   userInfoAction->setText(tr("Get &Information"));
   avatarBrowseAction->setText(tr("&Browse for more pictures..."));
   toolChatAction->setText(tr("&Conversation"));
@@ -1022,9 +991,6 @@ void lmcMainWindow::setUIText(void) {
   toolBroadcastAction->setText(tr("Send &Broadcast Message"));
   toolChatRoomAction->setText(tr("&New Chat Room"));
   toolPublicChatAction->setText(tr("&Public Chat"));
-  captureAction->setText(tr("Screen &Capture (OpenSourceCapture)..."));
-  trayCaptureAction->setText(tr("Screen &Capture (OpenSourceCapture)..."));
-  toolCaptureAction->setText(tr("Screen &Capture (OpenSourceCapture)"));
 
   for(int index = 0; index < statusGroup->actions().count(); index++)
     statusGroup->actions()[index]->setText(lmcStrings::statusDesc()[index]);
@@ -1236,13 +1202,5 @@ void lmcMainWindow::setTrayTooltip(void) {
     QString msg = tr("%1 - Not Connected");
     pTrayIcon->setToolTip(msg.arg(lmcStrings::appName()));
   }
-}
-
-void lmcMainWindow::captureAction_triggered(void) {
-  TerminationDiagnostics::activity("화면 캡처 창 열기");
-  lmcCaptureWindow* pWnd = lmcCaptureWindow::instance();
-  pWnd->show();
-  pWnd->raise();
-  pWnd->activateWindow();
 }
 

@@ -369,13 +369,6 @@
           </widget>
          </item>
          <item>
-          <widget class="QPushButton" name="btnScreenCapture">
-           <property name="text">
-            <string>Screen Capture (Always Active)</string>
-           </property>
-          </widget>
-         </item>
-         <item>
           <spacer name="horizontalSpacerSystemActions">
            <property name="orientation">
             <enum>Qt::Horizontal</enum>

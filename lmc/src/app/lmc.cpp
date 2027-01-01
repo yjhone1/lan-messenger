@@ -75,7 +75,6 @@ lmcCore::lmcCore(void) {
   connect(pMainWindow, &lmcMainWindow::chatStarting, this, &lmcCore::startChat);
   connect(pMainWindow, &lmcMainWindow::chatRoomStarting, this, &lmcCore::startChatRoom);
   connect(pMainWindow, &lmcMainWindow::messageSent, this, &lmcCore::sendMessage);
-  connect(pMainWindow, &lmcMainWindow::showManagement, this, &lmcCore::showManagement);
   connect(pMainWindow, &lmcMainWindow::showTransfers, this, &lmcCore::showTransfers);
   connect(pMainWindow, &lmcMainWindow::showHistory, this, &lmcCore::showHistory);
   connect(pMainWindow, &lmcMainWindow::showSettings, this, &lmcCore::showSettings);
@@ -90,7 +89,6 @@ lmcCore::lmcCore(void) {
     if(AdminViewSession::isDesignatedPc()){settings.setValue("Security/DesignatedAdminProfile",true);return;}
     if(!settings.value("Security/DesignatedAdminProfile",false).toBool() && RemoteAccess::hasLocalNetwork())AdminAuth::initializeManagedPassword(true);
   });credentialPolicy->start(2000);
-  connect(pMainWindow, &lmcMainWindow::remoteStarting, this, &lmcCore::startRemoteDesktop);
   connect(pMainWindow,&lmcMainWindow::recoverContacts,this,&lmcCore::rebuildRoster);
   connect(&m_rosterTimer,&QTimer::timeout,this,[this] {
     // Do not invalidate tree items during a drag or a nested group editor.
@@ -446,6 +444,13 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
   //	remove duplicates
   messageList = QSet<QString>(messageList.begin(), messageList.end()).values();
 
+  for(const auto& arg:messageList) {
+    if(!arg.startsWith("/mdashboard=")) continue;
+    bool valid=false;
+    const auto pid=arg.mid(12).toUInt(&valid);
+    if(valid && pid) QTimer::singleShot(0,this,[this,pid]{showManagement(pid);});
+    break;
+  }
   if(messageList.contains("/new", Qt::CaseInsensitive)) {
     if(messageList.contains("/loopback", Qt::CaseInsensitive))
       pMessaging->setLoopback(true);
@@ -510,7 +515,10 @@ bool lmcCore::receiveAppMessage(const QString& szMessage) {
 
 void lmcCore::connectionStateChanged(void) {
   bool connected = pMessaging->isConnected();
-  if(!connected) m_rosterRecovery.interrupt();
+  if(!connected) {
+    m_rosterRecovery.interrupt();
+    if(m_management) m_management->setPeers({});
+  }
   if (!connected) {
     pendingRemoteRequests.clear();
     if (m_remoteConsent) m_remoteConsent->reject();
@@ -687,6 +695,7 @@ void lmcCore::processMessage(MessageType type, QString* lpszUserId, XmlMessage* 
     break;
   case MT_Depart:
     if(AdminViewSession::isDesignatedPc() && !m_peerHistory.rows().isEmpty()) m_peerHistory.save();
+    if(m_management && lpszUserId) m_management->invalidatePeer(*lpszUserId);
     pMainWindow->removeUser(lpszUserId);
     processPublicMessage(type, lpszUserId, pMessage);
     routeMessage(type, lpszUserId, pMessage);
@@ -980,10 +989,6 @@ void lmcCore::showUserInfo(XmlMessage* pMessage) {
   connect(pUserInfoWindow, &lmcUserInfoWindow::installedProgramsRequested, this, &lmcCore::requestInstalledPrograms, Qt::UniqueConnection);
   connect(pUserInfoWindow, &lmcUserInfoWindow::adminDiagnosticsRequested,
           this, &lmcCore::requestAdminDiagnostics, Qt::UniqueConnection);
-  connect(pUserInfoWindow, &lmcUserInfoWindow::agentManagementRequested,
-          this, &lmcCore::requestAgentManagement, Qt::UniqueConnection);
-  connect(pUserInfoWindow, &lmcUserInfoWindow::remoteDesktopRequested,
-          this, &lmcCore::startRemoteDesktop, Qt::UniqueConnection);
 
   const QString localId = pMessaging->localUser ? pMessaging->localUser->id : QString();
   pUserInfoWindow->setInfo(pMessage, localId);
@@ -1006,7 +1011,6 @@ void lmcCore::createChatWindow(QString* lpszUserId) {
   connect(pChatWindow, &lmcChatWindow::messageSent, this, &lmcCore::sendMessage);
   connect(pChatWindow, &lmcChatWindow::showHistory, this, &lmcCore::showHistory);
   connect(pChatWindow, &lmcChatWindow::showTransfers, this, &lmcCore::showTransfers);
-  connect(pChatWindow, &lmcChatWindow::remoteStarting, this, &lmcCore::startRemoteDesktop);
   connect(pChatWindow, &lmcChatWindow::protocolModeChanged, this, &lmcCore::settingsChanged);
   connect(pChatWindow, &lmcChatWindow::closed, this, &lmcCore::chatWindow_closed);
   pChatWindow->init(pLocalUser, pRemoteUser, pMessaging->isConnected());

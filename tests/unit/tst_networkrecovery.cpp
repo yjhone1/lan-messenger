@@ -383,6 +383,19 @@ private slots:
     QVERIFY(recovered.direct.isEmpty() && !recovered.announce);
   }
   void contactListsPopulateAfterLegacyDiscovery() {
+    // QSettings::setPath does not isolate the QStandardPaths roster or its backup.
+    // Keep all simulated restarts in this run together, independent of previous runs.
+    const QString appName=QCoreApplication::applicationName();
+    const auto root=QFileInfo(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).absolutePath();
+    QVERIFY(QDir().mkpath(root));
+    QTemporaryDir roster(root+"/roster-XXXXXX");
+    QVERIFY(roster.isValid());
+    struct RestoreName {
+      QString name;
+      ~RestoreName() { QCoreApplication::setApplicationName(name); }
+    } restoreName{appName};
+    QCoreApplication::setApplicationName(QFileInfo(roster.path()).fileName());
+    QCOMPARE(QFileInfo(StdLocation::groupFile()).absolutePath(),roster.path());
     lmcSettings settings;
     settings.setValue(IDS_PROTOCOLMODE,"Legacy v1.0");
     settings.setValue(IDS_LEGACYCOMPAT,true);

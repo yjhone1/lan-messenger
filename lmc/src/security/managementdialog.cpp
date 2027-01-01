@@ -189,7 +189,7 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   checks->addWidget(checkHelp);
   button(checks, tr("원격제어 요청"), [this] {
     if(m_expired) return;
-    if(m_target.isEmpty()) m_status->setText(tr("왼쪽 목록에서 대상 PC를 선택하세요."));
+    if(m_target.isEmpty()) m_status->setText(tr("대시보드에서 대상 PC를 선택하세요."));
     else if(m_waiting) m_status->setText(tr("진행 중인 조회가 끝난 뒤 다시 요청하세요."));
     else emit remoteRequested(m_target);
   });
@@ -250,7 +250,12 @@ ManagementDialog::ManagementDialog(QWidget* parent, AdminViewSession::AddressPro
   button(discoveries,tr("선택한 발견 PC의 AI 설정 열기"),[this]{
     const int row=m_dailyReports->currentRow();if(row<0||!m_dailyReports->item(row,0))return;
     const auto id=m_dailyReports->item(row,0)->data(Qt::UserRole).toString();
-    for(int i=0;i<m_peers->rowCount();++i)if(m_online.contains(id) && m_peers->item(i,0)->data(Qt::UserRole).toString()==id){m_peers->selectRow(i);m_tabs->setCurrentWidget(m_agentPage);m_status->setText(tr("대상 PC를 선택했습니다. AI 설정에서 비밀번호로 조회한 뒤 차단을 지정하십시오."));return;}
+    if(m_online.contains(id) && m_keys.contains(id)) {
+      selectTarget(id);
+      m_tabs->setCurrentWidget(m_agentPage);
+      m_status->setText(tr("대상 PC를 선택했습니다. AI 설정에서 비밀번호로 조회한 뒤 차단을 지정하십시오."));
+      return;
+    }
     m_status->setText(tr("현재 대화 상대 목록에 없는 PC입니다. 대상 PC가 연결된 뒤 다시 선택하십시오."));
   });
   auto* credentials=page(tr("대상 비밀번호"));
@@ -336,11 +341,15 @@ void ManagementDialog::setPeers(const QList<User>& peers) {
   m_online.clear();
   for(const auto& user : peers) {
     if(!PeerHistory::visible(user)) continue;
-    if(previous.contains(user.id) && previous.value(user.id).address!=user.address) moved.insert(user.id);
+    if(previous.contains(user.id) && (!m_keys.contains(user.id) || previous.value(user.id).address!=user.address)) moved.insert(user.id);
     if(moved.contains(user.id)) m_returned.insert(user.id);
     m_online[user.id]=user;
     m_history.remember(user);
   }
+  for(const auto& id:previous.keys())
+    if(!m_online.contains(id) || moved.contains(id)) invalidatePeer(id);
+  for(const auto& id:m_online.keys())
+    if(!m_keys.contains(id)) m_keys.insert(id,++m_nextKey);
   for(const auto& id:known.keys()) if(!m_online.contains(id)) m_returned.insert(id);
   for(auto it=previous.cbegin();it!=previous.cend();++it)
     if(!m_online.contains(it.key()) || moved.contains(it.key())) m_observations.remove(it.key());
@@ -356,6 +365,7 @@ void ManagementDialog::setPeers(const QList<User>& peers) {
     if(m_agents) { m_agents->setStatus(tr("대상 PC 연결 끊김")); m_agents->setEnabled(false); }
     ++m_auxGeneration;
     m_target.clear();
+    if(m_attached) setWindowTitle(tr("M Dashboard · 상세 작업"));
     m_targetPassword->clear(); m_credentialStatus->clear();
     m_authStatus->setText(tr("연결 끊김 · 재연결 후 인증 필요"));
     clearResults();
@@ -365,6 +375,72 @@ void ManagementDialog::setPeers(const QList<User>& peers) {
   }
   renderPeers();
 }
+void ManagementDialog::invalidatePeer(const QString& id) {
+  m_keys.remove(id);
+  m_checkedKeys.remove(id);
+  if(m_attached && id==m_target) hide();
+}
+
+void ManagementDialog::attachDashboard() {
+  m_attached=true;
+  setAttribute(Qt::WA_DeleteOnClose,false);
+  delete m_search->parentWidget();
+  m_search=nullptr;
+  m_peers=nullptr;
+  setWindowTitle(tr("M Dashboard · 상세 작업"));
+}
+
+QByteArray ManagementDialog::dashboardRows(const QList<Group>& groups,const QString& self) const {
+  if(m_expired || !m_consoleSession->canSave()) return {};
+  QMap<QString,QString> names;
+  for(const auto& g:groups) names.insert(g.id,g.name);
+  QJsonArray rows;
+  for(auto it=m_online.cbegin();it!=m_online.cend();++it) {
+    const auto& u=it.value();
+    const auto key=m_keys.value(it.key());
+    if(!key) continue;
+    QString state=tr("미확인"), reason=tr("점검 전");
+    int row=m_batchRows.value(it.key(),-1);
+    if(row>=0 && m_checkedKeys.value(it.key())==key && m_stability->item(row,2)) {
+      state=m_stability->item(row,2)->text();
+      reason=m_stability->item(row,13)->text().simplified().left(100);
+      if(state==tr("미확인")) reason=tr("응답 또는 인증 확인");
+      if(reason.isEmpty()) reason=state;
+    }
+    auto group=names.value(u.group);
+    if(group.isEmpty() || group==GRP_DEFAULT) group=tr("기본 그룹");
+    const auto verified=m_observations.value(it.key()).toObject();
+    QStringList notes;
+    for(auto field:{"portSummary","rosterSummary","updateState"}) {
+      auto summary=verified.value(field).toString().simplified().left(150);
+      if(!summary.isEmpty()) notes.append(summary);
+    }
+    rows.append(QJsonObject{{"details",notes.join("\n")},{"key",qint64(key)},{"local",it.key()==self},{"name",u.name},
+      {"group",group},{"ip",u.address},{"version",u.version},{"state",state},{"reason",reason}});
+  }
+  return QJsonDocument(rows).toJson(QJsonDocument::Compact)+'\n';
+}
+
+bool ManagementDialog::openPanel(quint64 key,int page) {
+  if(!m_attached || m_expired || !m_consoleSession->canSave() || QApplication::activeModalWidget()) return false;
+  if(page==1 && key==0) {
+    m_tabs->setCurrentIndex(1);
+  } else {
+    if(!key || (page!=0 && page!=2 && page!=3 && page!=4)) return false;
+    const auto id=m_keys.key(key);
+    if(id.isEmpty() || !m_online.contains(id)) return false;
+    m_tabs->setCurrentIndex(0);
+    selectTarget(id);
+    if(m_target!=id) return false;
+    if(page==4) m_tabs->setCurrentWidget(m_agentPage);
+    else m_tabs->setCurrentIndex(page);
+  }
+  showNormal();
+  raise();
+  activateWindow();
+  return true;
+}
+
 void ManagementDialog::filterPeers() {
   const auto query=m_search->text().trimmed();
   for(int r=0;r<m_peers->rowCount();++r) {
@@ -378,6 +454,7 @@ void ManagementDialog::filterPeers() {
   }
 }
 void ManagementDialog::renderPeers() {
+  if(m_attached) return;
   const auto previous = m_target;
   QSignalBlocker block(m_peers);
   m_peers->setCurrentCell(-1,-1);
@@ -456,10 +533,14 @@ void ManagementDialog::showDiagnostics(const QString& target,const QJsonObject& 
 void ManagementDialog::choose() {
   const int row = m_peers->currentRow();
   const auto target = row >= 0 && m_peers->item(row, 0) ? m_peers->item(row, 0)->data(Qt::UserRole).toString() : QString();
+  selectTarget(target);
+}
+void ManagementDialog::selectTarget(const QString& target) {
   if(!target.isEmpty() && !m_online.contains(target)) return;
   if(target == m_target)
     return;
   m_target = target;
+  if(m_attached) setWindowTitle(tr("M Dashboard · %1  %2").arg(m_online.value(target).name,m_online.value(target).address));
   m_targetPassword->clear();m_credentialStatus->clear();
   m_authStatus->setText(tr("인증 상태: 대상 변경 / 조회 전"));
   clearResults();
@@ -762,8 +843,11 @@ void ManagementDialog::expireConsole() {
   if(m_expired)
     return;
   m_expired = true;
+  setAttribute(Qt::WA_DeleteOnClose,true);
+  if(m_attached) hide();
   stopBatch();
   m_stability->setRowCount(0);
+  m_checkedKeys.clear();
   m_batchRows.clear();
   m_reports.clear();
   updateBatch();
@@ -773,12 +857,12 @@ void ManagementDialog::expireConsole() {
   if(m_agents) { m_agents->setStatus(tr("관리자 세션 만료")); m_agents->setEnabled(false); }
   ++m_auxGeneration;
   m_observations={};
-  m_targetPassword->clear();m_peers->setRowCount(0);
+  m_targetPassword->clear();if(m_peers) m_peers->setRowCount(0);
   m_dailyReports->setRowCount(0);
   m_status->setText(tr("관리자 세션이 만료되었거나 내부망 연결이 해제되었습니다. 다시 인증하여 여십시오."));
   auto* pendingClose = new QTimer(this);
   pendingClose->setInterval(100);
-  connect(pendingClose, &QTimer::timeout, this, [this, pendingClose] {if(QApplication::activeModalWidget())return;pendingClose->stop();pendingClose->deleteLater();close(); });
+  connect(pendingClose, &QTimer::timeout, this, [this, pendingClose] {if(QApplication::activeModalWidget())return;pendingClose->stop();pendingClose->deleteLater();if(m_attached) deleteLater();else close(); });
   pendingClose->start();
 }
 
@@ -824,6 +908,7 @@ void ManagementDialog::updateCatalogControls() {
 void ManagementDialog::startBatch(bool live) {
   if(m_expired || !m_batch.isEmpty() || !m_queue.isEmpty() || !m_consoleSession->designated()) return;
   m_stability->setRowCount(0);
+  m_checkedKeys.clear();
   m_batchRows.clear();
   m_reports.clear();
   m_liveBatch=live;
@@ -843,6 +928,7 @@ void ManagementDialog::startBatch(bool live) {
     const auto id=it.key();
     const int row=m_stability->rowCount();
     m_stability->insertRow(row);
+    m_checkedKeys[id]=m_keys.value(id);
     m_batchRows.insert(id,row);
     m_queue.append(id);
     const auto& peer=it.value();

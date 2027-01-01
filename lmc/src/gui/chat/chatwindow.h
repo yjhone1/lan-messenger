@@ -72,7 +72,6 @@ signals:
   void messageSent(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void showHistory(void);
   void showTransfers(void);
-  void remoteStarting(QString* lpszUserId);
   void closed(QString* lpszUserId);
 
 protected:
@@ -87,9 +86,7 @@ private slots:
   void btnFontColor_clicked(void);
   void btnFile_clicked(void);
   void btnFolder_clicked(void);
-  void btnRemote_clicked(void);
   void btnSave_clicked(void);
-  void btnCapture_clicked(void);
   void btnHistory_clicked(void);
   void btnTransfers_clicked(void);
   void btnProtocolMode_clicked(void);
@@ -132,9 +129,7 @@ private:
   lmcToolButton* pbtnSmiley;
   QAction* pFileAction;
   QAction* pFolderAction;
-  QAction* pRemoteAction;
   QAction* pSaveAction;
-  QAction* pCaptureAction;
   QToolBar* pRightBar;
   QAction* pHistoryAction;
   QAction* pTransferAction;

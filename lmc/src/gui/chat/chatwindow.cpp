@@ -28,7 +28,6 @@
 #include "chatwindow.h"
 #include <QMessageBox>
 #include "gui/widgets/actionhelper.h"
-#include "capture/capturewindow.h"
 #include "security/adminviewsession.h"
 
 const qint64 pauseTime = 5000;
@@ -261,7 +260,6 @@ void lmcChatWindow::receiveMessage(MessageType type, QString* lpszUserId, XmlMes
 
 void lmcChatWindow::connectionStateChanged(bool connected) {
   bConnected = connected;
-  pRemoteAction->setVisible(AdminViewSession::isDesignatedPc());
   bConnected ? showStatus(IT_Disconnected, false) : showStatus(IT_Disconnected, true);
 }
 
@@ -438,9 +436,6 @@ void lmcChatWindow::btnFolder_clicked(void) {
   }
 }
 
-void lmcChatWindow::btnRemote_clicked(void) {
-  emit remoteStarting(&peerId);
-}
 
 void lmcChatWindow::btnSave_clicked(void) {
   QString dir = pSettings->value(IDS_SAVEPATH, IDS_SAVEPATH_VAL).toString();
@@ -460,20 +455,6 @@ void lmcChatWindow::btnSave_clicked(void) {
       stream << pMessageLog->prepareMessageLogForSave(TextFormat);
     file.close();
   }
-}
-
-void lmcChatWindow::btnCapture_clicked(void) {
-  lmcCaptureWindow* pWnd = lmcCaptureWindow::instance();
-  connect(pWnd, &lmcCaptureWindow::imageCaptured, this, [this](const QString& filePath) {
-    if (QFile::exists(filePath)) {
-      QString path = filePath;
-      sendFile(&path);
-    }
-  }, Qt::UniqueConnection);
-
-  pWnd->show();
-  pWnd->raise();
-  pWnd->activateWindow();
 }
 
 void lmcChatWindow::btnHistory_clicked(void) {
@@ -576,13 +557,6 @@ void lmcChatWindow::createToolBar(void) {
   bool folderCap = ((peerCaps.value(peerId) & UC_Folder) == UC_Folder);
   pFolderAction->setEnabled(folderCap);
 
-  pRemoteAction = ActionHelper::createAction(pLeftBar, "Remote &Desktop...", this, &lmcChatWindow::btnRemote_clicked,
-                                             QIcon(QPixmap(IDR_NETWORKSET, "PNG")));
-  pRemoteAction->setVisible(AdminViewSession::isDesignatedPc());
-  pCaptureAction = ActionHelper::createAction(pLeftBar, "Screen &Capture (OpenSourceCapture)...", this,
-                                              &lmcChatWindow::btnCapture_clicked,
-                                              QIcon(QPixmap(IDR_TOOLS, "PNG")),
-                                              QKeySequence(Qt::Key_Print));
 
   pLeftBar->addSeparator();
 
@@ -632,9 +606,6 @@ void lmcChatWindow::setUIText(void) {
   pbtnSmiley->setToolTip(tr("Insert Smiley"));
   pFileAction->setText(tr("Send A &File..."));
   pFolderAction->setText(tr("Send A Fol&der..."));
-  pRemoteAction->setText(tr("Remote &Desktop..."));
-  pCaptureAction->setText(tr("Screen &Capture (OpenSourceCapture)..."));
-  pCaptureAction->setToolTip(tr("Screen Capture (OpenSourceCapture)"));
   pSaveAction->setText(tr("&Save As..."));
   pHistoryAction->setText(tr("&History"));
   pTransferAction->setText(tr("File &Transfers"));

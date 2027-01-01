@@ -25,7 +25,6 @@
 #include "userinfowindow.h"
 #include "app/rosterrecovery.h"
 #include "gui/main/mainwindow.h"
-#include "capture/capturewindow.h"
 #include <QFrame>
 #include <QTextCursor>
 #include <QJsonDocument>
@@ -395,7 +394,6 @@ void lmcUserInfoWindow::init(bool adminPages) {
 
 
   connect(ui.btnRemoteDesktop, &QPushButton::clicked, this, &lmcUserInfoWindow::requestRemoteDesktop);
-  connect(ui.btnScreenCapture, &QPushButton::clicked, this, &lmcUserInfoWindow::onScreenCaptureClicked);
 
   if(!adminPages) { m_programs->hide(); setUIText(); return; }
   auto* adminTab = new QWidget(ui.tabWidget);
@@ -404,12 +402,6 @@ void lmcUserInfoWindow::init(bool adminPages) {
   m_adminRefresh = new QPushButton(tr("관리자 비밀번호로 상태 조회 / 새로고침"), adminTab);
   m_adminRefresh->setObjectName("adminDiagnosticsRefresh");
   adminLayout->addWidget(m_adminRefresh);
-  auto* agents = new QPushButton(tr("AI 에이전트 허용·차단 / 항목 관리…"), adminTab);
-  agents->setObjectName("agentManagementButton");
-  adminLayout->addWidget(agents);
-  connect(agents, &QPushButton::clicked, this, [this] {
-    if(!m_targetUserId.isEmpty()) emit agentManagementRequested(&m_targetUserId);
-  });
   m_adminViews = new QTabWidget(adminTab);
   m_adminReport = new QTextBrowser(m_adminViews);
   m_adminReport->setObjectName("adminDiagnosticsReport");
@@ -522,8 +514,7 @@ void lmcUserInfoWindow::setInfo(XmlMessage* pMessage, const QString& localUserId
 
   ++m_diagnosticsGeneration;
   clearAdminDiagnostics(tr("잠김: 관리자 비밀번호를 입력하여 상태를 조회하십시오."));
-  ui.btnRemoteDesktop->setVisible(!m_isLocalUser && AdminViewSession::isDesignatedPc());
-  ui.btnScreenCapture->setVisible(m_isLocalUser);
+  ui.btnRemoteDesktop->hide();
 
   setUIText();
   ui.tabWidget->setCurrentIndex(0);
@@ -585,14 +576,6 @@ void lmcUserInfoWindow::setUIText(void) {
   ui.lblVersion->setText(ver.isEmpty() ? "N/A" : ver);
 }
 
-void lmcUserInfoWindow::onScreenCaptureClicked(void) {
-  TerminationDiagnostics::activity("화면 캡처 창 열기");
-  auto* window = lmcCaptureWindow::instance();
-  window->show();
-  window->raise();
-  window->activateWindow();
-}
-
 void lmcUserInfoWindow::requestRemoteDesktop(void) {
   if(!m_isLocalUser && !m_targetUserId.isEmpty())
     emit remoteDesktopRequested(&m_targetUserId);
@@ -629,8 +612,6 @@ void lmcUserInfoWindow::clearAdminDiagnostics(const QString& text) {
 void lmcUserInfoWindow::moveAdminPages(QTabWidget* destination) {
   // The existing report renderer remains the owner of authentication/session state.
   // Only the report pages are reparented into the administrator console.
-  auto* agents = findChild<QPushButton*>("agentManagementButton");
-  if(agents) agents->hide();
   if(auto* duplicateSave=findChild<QPushButton*>("terminationDiagnosticsSave")) duplicateSave->hide();
   const int programs = m_adminViews->indexOf(m_programs);
   if(programs >= 0) { m_adminViews->removeTab(programs); m_programs->hide(); }

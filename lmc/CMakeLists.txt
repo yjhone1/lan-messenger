@@ -5,7 +5,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" _lmc_sub_ver LIMIT_COUNT 1)
     string(STRIP "${_lmc_sub_ver}" _lmc_sub_ver)
 else()
-    set(_lmc_sub_ver "1.4.0.48")
+    set(_lmc_sub_ver "1.4.0.49")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/LmcVersion.cmake")
@@ -64,7 +64,6 @@ add_library(lmc_core STATIC
     src/app/lmc.cpp
     src/app/rosterrecovery.cpp
     src/core/lmcstrings.cpp
-    src/capture/capturewindow.cpp
     src/gui/main/mainwindow.cpp
     src/messaging/message.cpp
     src/gui/chat/messagelog.cpp
@@ -142,8 +141,6 @@ add_library(lmc_core STATIC
     src/gui/chat/broadcastwindow.h
     src/gui/chat/chatdefinitions.h
     src/gui/chat/chatwindow.h
-    src/capture/capturedefinitions.h
-    src/capture/capturewindow.h
     src/gui/chat/chathelper.h
     src/gui/chat/chatroomwindow.h
     src/core/crypto.h

@@ -406,11 +406,6 @@ void lmcCore::agentManagementResult(const QString& target, const QJsonObject& re
   if(m_management && m_management->agentsView() && m_management->agentsView()->target()==target) m_management->agentsView()->setResult(result);
 }
 
-void lmcCore::requestAgentManagement(QString* id) {
-  Q_UNUSED(id);
-  showManagement();
-}
-
 void lmcCore::requestInstalledPrograms(const QString& target, quint64 generation) {
   beginAdminAction(target, "installed-programs", {{"viewGeneration", QString::number(generation)}});
 }
