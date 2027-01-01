@@ -11,7 +11,6 @@
 #include <sys/prctl.h>
 #endif
 
-#include "capture/capturewindow.h"
 #include "security/aiagentblocker.h"
 #include "security/cryptodiagnostics.h"
 #include "core/settings.h"
@@ -36,7 +35,6 @@ private slots:
   void defaultPolicyAllowsAllAgents();
   void policySerializationRoundTrip();
   void processMatchingDetectsBlockedAgentsAndAllowsBrowsers();
-  void captureIsAlwaysEnabledUponInstall();
   void customAgentLifecycleAndValidation();
   void diagnosticsReportPreservesRecordsAndClearsOnLock();
   void agentManagerWaitsForVerifiedResultsAndLocks();
@@ -111,11 +109,6 @@ void tst_Security::processMatchingDetectsBlockedAgentsAndAllowsBrowsers() {
   // Allowed when toggled ON
   policy[QStringLiteral("opencode")] = true;
   QVERIFY(AiAgentBlocker::matchBlockedAgentKey(QStringLiteral("opencode.exe"), QString(), policy).isEmpty());
-}
-
-void tst_Security::captureIsAlwaysEnabledUponInstall() {
-  QVERIFY(lmcCaptureWindow::isCaptureEnabled());
-  QVERIFY(lmcCaptureWindow::isUserCaptureEnabled(QStringLiteral("peer-any")));
 }
 
 void tst_Security::diagnosticsReportPreservesRecordsAndClearsOnLock() {

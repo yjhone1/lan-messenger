@@ -56,6 +56,8 @@ if ((Test-Path $group) -or (Test-Path $keys[0]) -or (Test-Path $keys[1])) { thro
 
 $previous = $env:PREVIOUS
 $digests = @{
+    '48-32' = 'c63a104ff4f6b5d9e95bed90e4c7a8de50778fb8864dbc5b0d683d7dfe9a7798'
+    '48-64' = '08c4f7ba09102950cd22823dd7a015e6e6689fa7bb364f1d2205013d453519b2'
     '45-32' = '4f947ff9116259ef54cd217b1da43ff605db3290a6303766b37009403eb3386a'
     '45-64' = 'fe125a937b8ea08a68bb7bb78e0db4c9bc1bcb94163e4dbdc7c08ae02129e87e'
     '46-32' = 'dc6b2486e6972553d108d78c9e2f68470aa1a44e6c9eed3d08a98750d81530dc'

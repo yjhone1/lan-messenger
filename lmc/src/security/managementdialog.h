@@ -32,6 +32,11 @@ public:
   void refreshDailyReports();
   void scheduleRemoteCheck(const QString& peer);
   void remotePending(const QString& peer);
+  QByteArray dashboardRows(const QList<Group>& groups, const QString& self) const;
+  bool openPanel(quint64 key, int page);
+  void attachDashboard();
+  void endDashboard() { expireConsole(); }
+  void invalidatePeer(const QString& id);
   void setPeers(const QList<User>& peers);
   void restorePeers(const PeerHistory& history) { m_history=history; }
   void showDiagnostics(const QString& target,const QJsonObject& snapshot);
@@ -77,6 +82,7 @@ private:
   void renderPeers();
   void filterPeers();
   void choose();
+  void selectTarget(const QString& target);
   bool submit(QJsonObject command, bool confirm = false);
   void refreshAuxiliary();
   void clearResults();
@@ -115,6 +121,9 @@ private:
   quint64 m_generation = 0;
   bool m_waiting = false;
   bool m_expired = false;
+  bool m_attached = false;
+  quint64 m_nextKey = 0;
+  QMap<QString,quint64> m_keys, m_checkedKeys;
   QJsonObject m_result;
   QString m_operation;
 };

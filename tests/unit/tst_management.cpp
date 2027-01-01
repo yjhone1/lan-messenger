@@ -2,6 +2,7 @@
 #include <QtTest>
 #include <QCheckBox>
 #include "security/stabilityreport.h"
+#include "security/dashboardlauncher.h"
 #include "security/stabilitysimulation.h"
 #include <QTemporaryDir>
 #include <QJsonDocument>
@@ -47,6 +48,77 @@ class TstManagement : public QObject {
   Q_OBJECT
   QTemporaryDir settings;
 private slots:
+  void dashboardRejectsUnapprovedImage() {
+    DashboardLauncher launcher;
+    QVERIFY(!launcher.verify(0));
+    QVERIFY(!launcher.verify(quint32(QCoreApplication::applicationPid())));
+    QVERIFY(launcher.executable().isEmpty());
+  }
+  void dashboardTracksConnections() {
+    bool designated=true;
+    ManagementDialog d(nullptr,[&]{return QStringList{designated?"192.168.10.212":"192.168.10.20"};});
+    d.attachDashboard();
+    User a{}; a.id="a"; a.name="개발실"; a.address="192.168.10.8"; a.group="g";
+    User b=a; b.id="b";
+    User local=a; local.id="self"; local.address="192.168.10.212";
+    User invalid=a; invalid.id="blocked";invalid.address="203.0.113.45";
+    const auto rows=[&]{return QJsonDocument::fromJson(d.dashboardRows({Group("g","업무 그룹")},"self")).array();};
+    d.setPeers({a,b,local,a,invalid});
+    auto before=rows();
+    QCOMPARE(before.size(),3);
+    QVERIFY(before.at(2).toObject()["local"].toBool());
+    const auto first=before.at(0).toObject()["key"].toInt();
+    QCOMPARE(before.at(0).toObject()["state"].toString(),QString("미확인"));
+    QVERIFY(d.openPanel(first,0));
+    QVERIFY(!d.findChild<QTableWidget*>("managementPeers"));
+    QVERIFY(d.windowTitle().contains(a.address));
+    QVERIFY(!d.openPanel(first,9));
+    d.close();
+    QVERIFY(d.openPanel(first,3));
+    d.setPeers({b,local});
+    QVERIFY(!d.isVisible());
+    QCOMPARE(rows().size(),2);
+    QCOMPARE(rows().at(0),before.at(1));
+    d.setPeers({a,b,local});
+    QCOMPARE(rows().size(),3);
+    QCOMPARE(rows().at(0).toObject()["group"].toString(),QString("업무 그룹"));
+    QVERIFY(!d.openPanel(first,0));
+    const auto next=rows().at(0).toObject()["key"].toInt();
+    QVERIFY(d.openPanel(next,4));
+    a.address="192.168.10.9";
+    d.setPeers({a,b,local});
+    QVERIFY(!d.openPanel(next,0));
+    QVERIFY(d.openPanel(0,1));
+    designated=false;
+    QVERIFY(!d.openPanel(0,1));
+    QVERIFY(d.dashboardRows({},{}).isEmpty());
+  }
+  void dashboardExecutable() {
+    const QString path=qEnvironmentVariable("LMC_TEST_DASHBOARD");
+    if(path.isEmpty()) QSKIP("Local Windows bundle integration test");
+    ManagementDialog d(nullptr,[]{return QStringList{"192.168.10.212"};});
+    d.attachDashboard();
+    QList<User> peers;
+    for(int i=0;i<200;++i) {
+      User u{};u.id=QString::number(i);u.name="한국어 PC";u.address="192.168.10."+QString::number(i+1);
+      peers.append(u);
+    }
+    QProcess app;
+    app.start(path,QStringList{"--linked"});
+    QVERIFY(app.waitForStarted());
+    DashboardLauncher launcher;
+    QVERIFY(launcher.verify(quint32(app.processId())));
+    QVERIFY(QFileInfo(launcher.executable())==QFileInfo(path));
+    for(int n:{200,199,200,0}) {
+      d.setPeers(peers.mid(0,n));
+      app.write(d.dashboardRows({},{}));
+      QTRY_VERIFY_WITH_TIMEOUT(app.canReadLine(),10000);
+      QCOMPARE(app.readLine().trimmed(),QByteArray("ready ")+QByteArray::number(n));
+    }
+    app.closeWriteChannel();
+    QVERIFY(app.waitForFinished(5000));
+    QCOMPARE(app.exitCode(),0);
+  }
   void liveDiagnosticsRequireUnchangedPidAndMessageAck() {
     QJsonObject report{{"pid",12},{"pidAfter",13},{"sameSession",true}};
     const QJsonObject probe{{"observer",true},{"detected",true},{"restarted",true},{"eligible",true}};

@@ -4,6 +4,7 @@
 #include "messaging/rosterfile.h"
 #include "core/stdlocation.h"
 #include "security/managementaccess.h"
+#include "security/dashboardlauncher.h"
 #include "security/managedpc.h"
 #include "security/installedprograms.h"
 #include "security/agentdailymonitor.h"
@@ -25,6 +26,7 @@
 #include <QVBoxLayout>
 #include <QLabel>
 #include <QProcess>
+#include <QApplication>
 #include <QUuid>
 #include <QScopedValueRollback>
 #ifdef Q_OS_WIN
@@ -74,11 +76,27 @@ void lmcCore::recordRoster() {
   if(!m_peerHistory.save()) qWarning("Could not save management roster");
 }
 
-void lmcCore::showManagement() {
+void lmcCore::showManagement(quint32 pid) {
+  // The launcher stays alive until ACK. Resolve and lock its image before releasing it.
+  DashboardLauncher launcher;
+  const bool verified=AdminViewSession::isDesignatedPc() && launcher.verify(pid);
+#ifdef Q_OS_WIN
+  const auto name=QStringLiteral("Local\\LmcDashboardStartedV2-%1").arg(pid).toStdWString();
+  if(HANDLE event=OpenEventW(EVENT_MODIFY_STATE,FALSE,name.c_str())) {
+    SetEvent(event);
+    CloseHandle(event);
+  }
+#endif
+  static bool opening=false;
+  if(opening) return;
+  QScopedValueRollback<bool> guard(opening,true);
   if(m_management) {
-    m_management->show();
-    m_management->raise();
-    m_management->activateWindow();
+    QMessageBox::information(pMainWindow,tr("M Dashboard"),tr("이미 실행 중입니다. 작업 표시줄에서 M Dashboard를 선택하세요."));
+    return;
+  }
+  if(!AdminViewSession::isDesignatedPc()) return;
+  if(!verified) {
+    QMessageBox::warning(pMainWindow,tr("M Dashboard"),tr("대시보드를 확인할 수 없습니다. 호환되는 MDashboard.exe를 로컬 디스크에서 실행하세요."));
     return;
   }
   if(!authenticateAdministrator(true)) return;
@@ -107,7 +125,44 @@ void lmcCore::showManagement() {
   connect(dialog, &ManagementDialog::agentOperationRequested, this, [this](const QString& target, quint64 generation, QJsonObject command) {command["viewGeneration"]=QString::number(generation);beginAdminAction(target,command.value("op").toString().isEmpty()?"agents-read":"agents-write",command);});
   connect(dialog, &ManagementDialog::diagnosticsRequested, this, [this](const QString& target, quint64 generation) {beginAdminAction(target,"diagnostics",{{"viewGeneration",QString::number(generation)}});});
   connect(dialog, &ManagementDialog::installerTransferRequested, this, [this](QString target, const QString& path) {if(!pMessaging->localUser || (target!=pMessaging->localUser->id && !allowedRemotePeer(target)))return;XmlMessage message;message.addData(XN_MODE,FileModeNames[FM_Send]);message.addData(XN_FILETYPE,FileTypeNames[FT_Normal]);message.addData(XN_FILEOP,FileOpNames[FO_Request]);message.addData(XN_FILEPATH,path);sendMessage(MT_File,&target,&message); });
-  dialog->show();
+  dialog->attachDashboard();
+  auto* child=new QProcess(dialog);
+  auto publish=[this,child,dialog] {
+    const auto rows=dialog->dashboardRows(pMessaging->groupList,pMessaging->localUser?pMessaging->localUser->id:QString());
+    if(rows.isEmpty()) {
+      child->closeWriteChannel();
+      dialog->endDashboard();
+    } else if(child->bytesToWrite()==0) {
+      child->write(rows);
+    }
+  };
+  connect(child,&QProcess::started,dialog,publish);
+  connect(roster,&QTimer::timeout,dialog,publish);
+  connect(child,&QProcess::readyReadStandardOutput,dialog,[child,dialog,refresh] {
+    while(child->canReadLine()) {
+      const auto line=child->readLine(128).trimmed();
+      if(line.startsWith("ready ")) continue;
+      auto parts=line.split(' ');
+      if(parts.size()!=3 || parts[0]!="open") continue;
+      if(QApplication::activeModalWidget()) {child->write("busy\n");continue;}
+      bool keyOk=false,pageOk=false;
+      auto key=parts[1].toULongLong(&keyOk);
+      auto page=parts[2].toInt(&pageOk);
+      refresh();
+      if(!keyOk || !pageOk || !dialog->openPanel(key,page)) child->write("stale\n");
+    }
+  });
+  connect(child,&QProcess::errorOccurred,dialog,[dialog](QProcess::ProcessError){dialog->endDashboard();});
+  connect(child,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),dialog,[dialog](int,QProcess::ExitStatus) {dialog->endDashboard();});
+  connect(dialog,&QObject::destroyed,child,[child] {
+    child->closeWriteChannel();
+    if(child->state()!=QProcess::NotRunning && !child->waitForFinished(800)) child->kill();
+  });
+  child->start(launcher.executable(),QStringList{"--linked"});
+  if(!child->waitForStarted(5000)) {
+    dialog->endDashboard();
+    QMessageBox::warning(pMainWindow,tr("M Dashboard"),tr("대시보드를 시작하지 못했습니다."));
+  }
 }
 void lmcCore::handleManagement(const QString& peer, const QString& action, const QString& nonce, const QByteArray& proof, const QByteArray& payload, quint64 generation, bool self) {
   if(!pMessaging->localUser || (action != "management-read" && action != "management-write"))

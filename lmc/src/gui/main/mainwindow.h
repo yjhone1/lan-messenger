@@ -76,7 +76,6 @@ signals:
   void messageSent(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void chatStarting(QString* lpszUserId);
   void chatRoomStarting(QString* lpszThreadId);
-  void showManagement();
   void recoverContacts();
   void showTransfers(void);
   void showHistory(void);
@@ -86,7 +85,6 @@ signals:
   void showAbout(void);
   void showBroadcast(void);
   void showPublicChat(void);
-  void remoteStarting(QString* lpszUserId);
   void groupUpdated(GroupOp op, QVariant value1, QVariant value2);
 
 protected:
@@ -124,11 +122,9 @@ private slots:
   void userBroadcastAction_triggered(void);
   void userFileAction_triggered(void);
   void userFolderAction_triggered(void);
-  void userRemoteAction_triggered(void);
   void userInfoAction_triggered(void);
   void txtNote_returnPressed(void);
   void txtNote_lostFocus(void);
-  void captureAction_triggered(void);
 
 private:
   void createMainMenu(void);
@@ -213,12 +209,8 @@ private:
   QAction* userBroadcastAction;
   QAction* userFileAction;
   QAction* userFolderAction;
-  QAction* userRemoteAction;
   QAction* userInfoAction;
   QAction* avatarBrowseAction;
-  QAction* captureAction;
-  QAction* trayCaptureAction;
-  QAction* toolCaptureAction;
   bool windowLoaded;
 };
 

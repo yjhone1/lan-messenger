@@ -81,7 +81,7 @@ private slots:
   void receiveMessage(MessageType type, QString* lpszUserId, XmlMessage* pMessage);
   void connectionStateChanged(void);
   void showTransfers(void);
-  void showManagement();
+  void showManagement(quint32 pid);
   void showPowerNotice(const QString& controller,const QString& operation,int seconds);
   void showHistory(void);
   void showSettings(void);
@@ -100,7 +100,6 @@ private slots:
   void startRemoteDesktop(QString* lpszUserId);
   void requestAdminDiagnostics(QString* lpszUserId);
   void requestInstalledPrograms(const QString& target, quint64 generation);
-  void requestAgentManagement(QString* lpszUserId);
   void onViewerClosed(const QString& targetUserId);
   void onAgentProcessBlocked(const QString& agentKey,
                              const QString& agentName,
